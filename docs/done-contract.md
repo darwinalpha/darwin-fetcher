@@ -1,7 +1,8 @@
 # Done-Tier Checkpoint Contract
 
 > Authoritative spec for the checkpoint tree and its four-prefix protocol.
-> **The shell wrapper tier is the writer** (implemented in stage 3); the
+> **The shell wrapper tier is the writer** (implemented in stage 3:
+> `scripts/lib/done.sh` + `scripts/fetch_wrapper.sh`); the
 > Python tier (`run_fetch()`) never reads or writes `data/done`. User
 > decisions: `docs/HANDOFF.md` section 10 (2026-12-01, incl. D19). Chinese
 > version: [done-contract.cn.md](done-contract.cn.md).

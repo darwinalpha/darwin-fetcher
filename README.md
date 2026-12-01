@@ -11,6 +11,16 @@ keeps the raw-data contract (parquet + manifest).
 > CN tushare > baostock > ohlcvault > tickflow > ftshare; HK ohlcvault > tickflow;
 > US massive > yfinance > finzdata. Backups stay disabled at download time (D13/D14);
 > primary/backup arbitration happens in the select stage.
+>
+> **Stage 3 shipped**: three-tier batch pipeline (`scripts/fetch_batch.sh` ->
+> `fetch_wrapper.sh` -> `darwin-fetch`), done-tier checkpoints owned by the
+> wrapper per D19, twice-a-day cron schedule sample in `cron/`. See
+> docs/batch-guide.md.
+>
+> **Stage 3 shipped**: three-tier batch pipeline (`scripts/fetch_batch.sh` ->
+> `fetch_wrapper.sh` -> `darwin-fetch`), done-tier checkpoints owned by the
+> wrapper per D19, twice-a-day cron schedule sample in `cron/`. See
+> docs/batch-guide.md.
 > Shell batch tier not started.**
 > See [project structure & decisions](docs/project-structure.md),
 > [development plan](docs/development-plan.md),

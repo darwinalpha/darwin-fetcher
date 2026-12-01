@@ -82,8 +82,30 @@ def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:
     return {str(auth.get("cred_key", "api_key")): value}
 
 
+def _params_for_paths(
+    args: Dict[str, Any], source: str, fetch_type: str
+) -> Dict[str, Any]:
+    """Normalize CLI args into the template context used for path rendering.
+
+    Shared by ``run_fetch`` and the ``--resolve-paths`` helper so the shell
+    wrapper always sees exactly the paths the writer will produce.
+    """
+    params: Dict[str, Any] = {
+        key: value
+        for key, value in canonicalize_param_keys(args).items()
+        if value is not None and key != "root"
+    }
+    # Path templates legitimately reference {source} and {type}.
+    params["source"] = source
+    params["type"] = fetch_type
+    params = normalize_dates_in_params(params)
+    params = expand_date_range_in_params(params)
+    params = ensure_year_month_in_params(params)
+    params = compact_dates_in_params(params)
+    return params
+
+
 def run_fetch(args: Dict[str, Any]) -> int:
-    """Run one collection task. Returns a fetch-stage exit code."""
     started = datetime.now(timezone.utc)
 
     if args.get("list-types"):
@@ -114,6 +136,39 @@ def run_fetch(args: Dict[str, Any]) -> int:
         return EXIT_UNSUPPORTED
 
     root = Path(args.get("root") or Path.cwd()).resolve()
+
+    if args.get("resolve-paths"):
+        # Shell-tier helper: print resolved paths as one TSV line and exit
+        # before any auth/network work, so fetch_wrapper.sh can locate the
+        # manifest and checkpoint coordinates without duplicating the path
+        # templates in bash.
+        params_for_paths = _params_for_paths(args, source, fetch_type)
+        data_path, manifest_path = resolve_paths(
+            params=params_for_paths,
+            type_config=type_config,
+            root=root,
+            outfile=args.get("outfile"),
+            manifest=args.get("manifest"),
+        )
+
+        def _rel(p: Path) -> str:
+            try:
+                return p.relative_to(root).as_posix()
+            except ValueError:
+                return p.as_posix()
+
+        print(
+            "\t".join(
+                [
+                    _rel(data_path),
+                    _rel(manifest_path),
+                    data_path.parent.name,
+                    data_path.stem,
+                ]
+            )
+        )
+        return EXIT_OK
+
     writer = Writer(root)
     manager = AdapterManager()
     _register_adapters(manager)
@@ -124,18 +179,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
 
     try:
         # Build request from normalized + rendered params.
-        params_for_paths: Dict[str, Any] = {
-            key: value
-            for key, value in canonicalize_param_keys(args).items()
-            if value is not None and key != "root"
-        }
-        # Path templates legitimately reference {source} and {type}.
-        params_for_paths["source"] = source
-        params_for_paths["type"] = fetch_type
-        params_for_paths = normalize_dates_in_params(params_for_paths)
-        params_for_paths = expand_date_range_in_params(params_for_paths)
-        params_for_paths = ensure_year_month_in_params(params_for_paths)
-        params_for_paths = compact_dates_in_params(params_for_paths)
+        params_for_paths = _params_for_paths(args, source, fetch_type)
 
         rate_limit_cfg = {}
         source_cfg = config_loader.setting(f"adapter.{source}.fetch", {}) or {}

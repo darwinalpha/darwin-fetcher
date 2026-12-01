@@ -60,6 +60,10 @@
       "list-types": {
         "type": "bool",
         "help": "List supported types and exit"
+      },
+      "resolve-paths": {
+        "type": "bool",
+        "help": "Print resolved data/manifest paths as TSV and exit (shell wrapper helper)"
       }
     },
     "other_args": {
@@ -80,10 +84,10 @@
       {
         "rule": "mutually_exclusive",
         "params": [
-          "date",
-          "list-types"
+          "list-types",
+          "resolve-paths"
         ],
-        "message": "--date and --list-types are mutually exclusive"
+        "message": "--list-types and --resolve-paths are mutually exclusive"
       },
       {
         "rule": "together",
