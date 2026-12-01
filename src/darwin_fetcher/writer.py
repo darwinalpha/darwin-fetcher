@@ -19,6 +19,27 @@ import pandas as pd
 from .constants import MANIFEST_SUFFIX, SCHEMA_VERSION
 
 
+def atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
+    """Atomically write a JSON object as UTF-8 + LF.
+
+    Shared by the manifest writer and the done-tier checkpoint records so
+    both stay crash-safe under the same contract.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        tmp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 @dataclass
 class WriteResult:
     """Outcome of a write operation."""
@@ -169,18 +190,7 @@ class Writer:
 
     @staticmethod
     def _write_manifest(path: Path, payload: Dict[str, Any]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-        try:
-            tmp.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-                newline="\n",
-            )
-            os.replace(tmp, path)
-        finally:
-            if tmp.exists():
-                tmp.unlink()
+        atomic_write_json(path, payload)
 
 
-__all__ = ["Writer", "WriteResult"]
+__all__ = ["Writer", "WriteResult", "atomic_write_json"]

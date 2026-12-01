@@ -16,7 +16,9 @@ from darwin_collector.adapters.massive import MassiveAdapter
 from darwin_collector.adapters.yfinance import YfinanceAdapter
 
 from . import config_loader
+from . import done as done_tier
 from .constants import (
+    DEFAULT_DONE_DIR,
     EXIT_CONFIG,
     EXIT_EXISTS,
     EXIT_OK,
@@ -133,8 +135,33 @@ def run_fetch(args: Dict[str, Any]) -> int:
     manager = AdapterManager()
     _register_adapters(manager)
 
+    dry_run = bool(args.get("dry-run"))
     data_path: Optional[Path] = None
     manifest_path: Optional[Path] = None
+    done_base: Optional[Path] = None
+    # Set when the checkpoint itself short-circuits the run: the on-disk
+    # manifest belongs to the earlier completed run and must stay untouched.
+    checkpoint_hit = False
+
+    def write_checkpoint(prefix: Optional[str], *, exit_code: int, status: str,
+                         error: str = "", rows: int = 0) -> None:
+        """Persist one checkpoint record unless dry-run or not applicable."""
+        if done_base is None or prefix is None or dry_run or checkpoint_hit:
+            return
+        done_tier.write_unit_record(
+            done_base,
+            prefix,
+            {
+                "stage": "fetch",
+                "unit": done_base.name,
+                "exit_code": exit_code,
+                "status": status,
+                "rows": rows,
+                "error": error,
+            },
+            manifest_path=manifest_path,
+        )
+
     try:
         # Build request from normalized + rendered params.
         params_for_paths: Dict[str, Any] = {
@@ -179,6 +206,29 @@ def run_fetch(args: Dict[str, Any]) -> int:
             manifest=args.get("manifest"),
         )
 
+        # Checkpoint tier: mirror the raw tree (date_key is the rendered
+        # path_dir's last segment), skip processed units, reset on overwrite.
+        # Custom --outfile runs bypass checkpoints entirely. The configured
+        # storage.done_dir already includes the stage segment ("data/done/fetch").
+        if not args.get("outfile"):
+            done_dir_setting = (
+                config_loader.setting("fetcher.storage.done_dir")
+                or f"{DEFAULT_DONE_DIR}/fetch"
+            )
+            done_base = done_tier.done_base_path(
+                root,
+                source=source,
+                ftype=fetch_type,
+                date_key=data_path.parent.name,
+                filename=data_path.stem,
+                done_dir=str(done_dir_setting),
+            )
+            if args.get("overwrite"):
+                done_tier.clear_unit(done_base)
+            elif done_tier.is_processed(done_base):
+                checkpoint_hit = True
+                raise ExistsError(f"checkpoint record already exists: {done_base.name}")
+
         # mindate gate follows the reference implementation: compare the
         # compacted end_date only. Single-date types get end_date from the
         # date-expansion step above, so etf_daily (mindate) is gated as well.
@@ -201,13 +251,19 @@ def run_fetch(args: Dict[str, Any]) -> int:
             manifest_path=manifest_path,
             started_at=started,
             overwrite=bool(args.get("overwrite")),
-            dry_run=bool(args.get("dry-run")),
+            dry_run=dry_run,
             csv=bool(args.get("csv")),
+        )
+        write_checkpoint(
+            done_tier.prefix_for_exit_code(EXIT_OK, rows=written.rows),
+            exit_code=EXIT_OK,
+            status="empty" if written.empty else "success",
+            rows=written.rows,
         )
         return EXIT_OK
 
     except KeyboardInterrupt:
-        if manifest_path is not None:
+        if manifest_path is not None and not dry_run:
             writer.write_manifest_only(
                 manifest_path=manifest_path,
                 status="interrupted",
@@ -217,18 +273,24 @@ def run_fetch(args: Dict[str, Any]) -> int:
             )
         return 130
     except FetchError as exc:
-        if manifest_path is not None:
+        if manifest_path is not None and not checkpoint_hit and not dry_run:
             writer.write_manifest_only(
                 manifest_path=manifest_path,
-                status="failed",
+                status="skipped" if exc.exit_code == EXIT_SKIP else "failed",
                 exit_code=exc.exit_code,
                 started_at=started,
                 error=str(exc),
             )
+        write_checkpoint(
+            done_tier.prefix_for_exit_code(exc.exit_code),
+            exit_code=exc.exit_code,
+            status="skipped" if exc.exit_code == EXIT_SKIP else "failed",
+            error=str(exc),
+        )
         return exc.exit_code
     except Exception as exc:  # noqa: BLE001 - mapped to the fetch-stage exit-code protocol
         code = exit_code_for_exception(exc)
-        if manifest_path is not None:
+        if manifest_path is not None and not checkpoint_hit and not dry_run:
             writer.write_manifest_only(
                 manifest_path=manifest_path,
                 status="failed",
@@ -236,6 +298,12 @@ def run_fetch(args: Dict[str, Any]) -> int:
                 started_at=started,
                 error=f"{type(exc).__name__}: {exc}",
             )
+        write_checkpoint(
+            done_tier.prefix_for_exit_code(code),
+            exit_code=code,
+            status="failed",
+            error=f"{type(exc).__name__}: {exc}",
+        )
         return code
     finally:
         manager.close()
