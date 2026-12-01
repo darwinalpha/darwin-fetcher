@@ -61,6 +61,13 @@ back to `python -m darwin_fetcher.cli`), `DARWIN_FETCHER_DONE_DIR` (default
 - **Within a source**: strictly serial (one wrapper/CLI process at a time),
   so the python-side `rate_limit.interval` is honoured exactly - unit-level
   parallelism would multiply the request rate by N and defeat source quotas.
+  Each source group runs through the shared executor `dfx::worker::run`
+  (darwin-shell `process::parallel`) with `max-parallel=1`; future clean
+  groups reuse the same executor with a different `max`.
+- **Expand/execute decoupling (D24)**: `dfx::batch::expand` is pure - it writes
+  only `task_id|source|type|args` to stdout, no disk writes and no wrapper
+  calls. `--print-tasks` prints the task list without fetching, so filters
+  and calendar expansion can be checked offline.
 - Expansion rules below; loop types without `--symbols` fail with exit 2.
 
 ## 4. Unit expansion (orchestration tier)
@@ -108,7 +115,9 @@ overrides.
 - **Retry failed units**: rerun the batch; `fail.` units retry automatically;
   force a refetch with `--overwrite`;
 - **Rebuild the done tree**: delete `data/done/fetch` and rerun the batch -
-  every unit is backfilled via exit 6, byte-identically from the manifests;
+  every unit is backfilled via exit 6 and fetch facts are rebuilt from the
+  manifests; `cmd` and invocation timestamps are batch context and come back
+  as `cmd: []` / `rebuilt: true`, so byte-identical rebuild is not promised;
 - **Hangs**: the wrapper installs no traps; Ctrl-C makes python return 130
   and the wrapper writes no record;
 - **Batch output**: each wrapper's full output lives in a temp directory

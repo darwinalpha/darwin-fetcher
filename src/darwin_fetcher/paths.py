@@ -4,7 +4,8 @@ Single source of truth for where raw data files and manifests live. Shared
 by the fetch stage and, later, the clean/select/derive/load wrappers -- every
 tier must agree on these layouts, so the rendering rules live in one module
 instead of being copied around. Done-tier checkpoint paths are derived by the
-shell wrapper from the manifest's ``data_path`` (see docs/done-contract).
+shell wrapper from the manifest's own path and name (see docs/done-contract);
+the manifest itself stores no path.
 """
 
 from __future__ import annotations

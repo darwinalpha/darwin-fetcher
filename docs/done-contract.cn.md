@@ -72,10 +72,12 @@ data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
 | Shell wrapper 层（阶段 3） | **断点的判定与写入**：调用前 `test -f` 决定跳过；调用后依据 **退出码 + manifest** 推导前缀并写断点（互斥替换）；`fail.*` 计数控制重试 |
 | Shell 编排层 | 循环、并发、调度，不触碰断点文件内容 |
 
-**重建规则（核心设计）**：断点记录是 **(退出码, manifest) 的纯函数**——
+**重建规则（核心设计）**：断点记录中的**抓取事实**是 **(退出码, manifest) 的纯函数**——
 只拿到 raw/manifest 而断点丢失时，wrapper 可用完全相同的规则重建 `done/`
-目录，与首次写入的结果逐字节一致。因此五段协议只有一份实现（wrapper），
-且重建与写入永不漂移。
+目录中的 `rows/status/exit_code/error/data_hash` 与坐标。但 `cmd` 与 wrapper
+调用时刻属于**批次场景**：manifest 只记录 fetch 参数，不记录 wrapper 参数，
+无法从 manifest 反推。重建时这些字段记为 `cmd: []`、`rebuilt: true`。
+因此"重建"是**语义等价**，不再承诺逐字节一致；批次字段只在首次写入或重跑时产生。
 
 - **dry-run**：不写任何断点、不写任何盘上文件。
 - **`--overwrite`**：wrapper 清除该单元全部断点变体后以 `--overwrite` 重调。
@@ -88,26 +90,30 @@ data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
 | | 断点文件（`data/done/...`） | manifest（parquet 旁 `.meta.json`） |
 | --- | --- | --- |
 | 写入方 | wrapper（所有阶段统一） | Python 写入器（各阶段产物层） |
-| 目的 | 流水线协调：完成没有？可重试吗？ | 数据血缘：schema、行数、来源参数、哈希 |
-| 生命周期 | 互斥替换（新前缀清除旧变体） | 随 parquet 重写（overwrite） |
+| 目的 | 流水线协调 + 批次场景：完成没有？可重试吗？路径、hash 快照、当时 wrapper 命令 | 数据血缘：fetch 参数、schema、行数、哈希；**不存路径、不存 wrapper 参数** |
+| 生命周期 | 互斥替换（新前缀清除旧变体）；重跑才变 | 随 parquet 重写（重抓才变） |
 
 wrapper 的推导规则：
 
 1. **前缀**：按第 3 节映射表，`rows` 从 manifest 的 `rows` 字段读取
    （manifest 恒有值——成功、空结果、失败都会落 manifest-only 记录）；
-2. **断点路径**：由 manifest 的 `data_path` 推导——`date_key` = `data_path`
-   的父目录名，`filename` = `data_path` 的 stem；
-3. **记录字段**：manifest 已有的过程字段（`status`/`exit_code`/`rows`/
-   `error`/`started_at`/`finished_at`）直接取用；wrapper 只补充自己知道的
-   `stage`/`source`/`type`/`manifest`（manifest 相对路径）与调用时刻；
-4. **无 manifest 的早期失败**（配置错误、类型不支持等，manifest 路径还没
+2. **断点路径**：由 manifest 文件自身定位——manifest 名去掉 `.meta.json`
+   即数据文件名（parquet/csv 同理），其父目录名即 `date_key`；manifest
+   不存 `data_path`，parquet+manifest 整对移动无需改写；
+3. **记录字段**：`rows/status/exit_code/error/data_hash` 从 manifest 投影；
+   wrapper 补 `stage/source/type/data_path/manifest_path`（root-relative）、
+   `data_hash` 快照、`cmd`（当时 wrapper 调用的 argv 数组）与调用时刻；
+4. **hash 漂移**：读取断点时若记录的 `data_hash` 快照与 manifest 的权威
+   hash 非空且不相等，视为数据文件已被替换，断点失效并重抓；旧记录没有
+   hash 或 manifest 缺失时按未知处理，不失效；
+5. **无 manifest 的早期失败**（配置错误、类型不支持等，manifest 路径还没
    解析出来）：wrapper 依据自身调用坐标（source/type/date）定位断点单元，
    记录退出码即可，前缀恒为 `fail.`。
 
 幂等补录（exit 6）：parquet 已存在而断点缺失时，wrapper 校验 manifest 的
 `status` 后直接写 `done.`，不改写 manifest 本体。
 
-断点 JSON 示例（字段是 (退出码, manifest) 的推导结果）：
+断点 JSON 示例（`cmd` 为批次场景，其余字段来自 manifest 投影或 wrapper 坐标）：
 
 ```json
 {
@@ -119,9 +125,17 @@ wrapper 的推导规则：
   "status": "success",
   "rows": 12468,
   "error": "",
+  "data_hash": "sha256:...",
   "started_at": "2026-12-01T08:00:00+00:00",
   "finished_at": "2026-12-01T08:00:12+00:00",
-  "manifest": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json"
+  "manifest_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json",
+  "data_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet",
+  "cmd": [
+    "scripts/fetch_wrapper.sh",
+    "--source", "massive",
+    "--type", "stock_us_daily",
+    "--date", "2026-11-27"
+  ]
 }
 ```
 
@@ -131,3 +145,20 @@ clean / select / derive / load 沿用同一四前缀协议与互斥/判定规则
 `{date_key}` 与各阶段自身的 path_dir 渲染保持同构（clean 段镜像
 `data/clean/...`，依此类推）。各阶段的 `done_dir` 配置由其消费方定义
 （如 `data/done/clean`），前缀语义不变。
+
+## 7. wrapper 出口事件（D25，仅生产者）
+
+wrapper 写入 `done.` 之后可投递一条事件到持久队列，供 clean 等下游按需消费；
+当前**只提供生产者能力，不建消费者**。规则：
+
+- **投递矩阵**：仅 `PREFIX == "done."` 投递——包括正常 done（exit 0）与
+  exit 6 幂等补录重建的 done（`event_kind=backfill`）；`empty.` / `fail.` /
+  `skip.` / `processed` / exit 130 / 崩溃 / dry-run 一律不投。
+- **开关**：仅当 `DFX_EVENT_QUEUE_DIR` 设置时启用；未设置则完全 no-op。
+- **原子性**：事件用 darwin-shell `dsh::queue::push` 发布为独立 spool 文件，
+  绝不多进程 append 同一文件；job id 为 task_id 清洗后加 UUID。
+- **容错**：队列初始化/投递失败只写 `WARN event`，不改变 fetch 退出码。
+- **事件字段**：`task_id` / `event_kind` / `source` / `type` / `date_key` /
+  `filename` / `run_id` / `manifest_path` / `data_path` / `data_hash` /
+  `rows` / `finished_at` / `emitted_at`。消费者按 `(task_id, data_hash)`
+  幂等去重——重抓会让 data_hash 变化，旧事件不得冒充新结果。

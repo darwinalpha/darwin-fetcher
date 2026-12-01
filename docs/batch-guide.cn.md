@@ -53,7 +53,12 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
 - **源间并行**：每个 source 一个后台组进程，`--jobs N` 是并行组数上限。
 - **源内串行**：同一 source 的单元逐个跑（一次只有一个 wrapper/CLI 进程），
   因此 python 侧的 `rate_limit.interval` 天然有效——这是与"单元并行"方案
-  的关键差异：并行会放大请求速率 N 倍，串行则完全尊重源配额。
+  的关键差异：并行会放大请求速率 N 倍，串行则完全尊重源配额。实现上每个
+  源组都经统一执行器 `dfx::worker::run`（darwin-shell `process::parallel`）
+  以 `max-parallel=1` 运行；未来 clean 组复用同一执行器只调 `max`。
+- **展开与执行解耦（D24）**：`dfx::batch::expand` 是纯函数——只向 stdout
+  写 `task_id|source|type|args`，不落盘、不执行。`--print-tasks` 可直接查看
+  任务列表（不会抓数据），便于离线核对过滤与日历展开是否正确。
 - 日期/symbol 展开规则见下表；循环类型缺 `--symbols` 时报错退出（exit 2）。
 
 ## 4. 单元展开规则（编排层）
@@ -95,7 +100,8 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
 
 - **重跑失败单元**：直接重跑 batch 即可，`fail.` 单元自动重试；要强制重抓加 `--overwrite`；
 - **重建 done 目录**：删掉 `data/done/fetch` 后重跑一遍 batch——所有单元经
-  exit 6 幂等补录按 manifest 逐字节重建；
+  exit 6 幂等补录按 manifest 重建抓取事实；`cmd` 与调用时刻属于批次场景，
+  重建时记为 `cmd: []` / `rebuilt: true`，不承诺逐字节一致；
 - **单单元卡死**：wrapper 不安装 trap，Ctrl-C 时 python 返回 130，wrapper 不写断点；
 - **batch 输出**：wrapper 的完整输出按单元存于临时目录（运行结束后删除），
   失败单元的 stderr 由编排层以 `FAIL <unit>` 转述；调试时可单独运行 wrapper。

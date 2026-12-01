@@ -46,8 +46,8 @@ if [ "${STUB_EXIT:-0}" = "130" ]; then exit 130; fi
 if [ "${STUB_EXIT:-0}" = "6" ]; then exit 6; fi  # parquet existed: manifest untouched
 if [ "${STUB_EXIT:-0}" = "2" ]; then echo "stub config error" >&2; exit 2; fi
 mkdir -p "$ROOT/$(dirname "$MANIFEST_REL")"
-printf '{"schema_version": "1", "status": "%s", "exit_code": %s, "rows": %s, "data_path": "%s", "error": ""}\n' \
-  "${STUB_STATUS:-success}" "${STUB_EXIT:-0}" "${STUB_ROWS:-5}" "$DATA_REL" \
+printf '{"schema_version": "1", "status": "%s", "exit_code": %s, "rows": %s, "params": {"source": "baostock", "type": "stock_daily", "date": "%s"}, "data_hash": "sha256:stub", "error": ""}\n' \
+  "${STUB_STATUS:-success}" "${STUB_EXIT:-0}" "${STUB_ROWS:-5}" "$DATE" \
   > "$ROOT/$MANIFEST_REL"
 exit "${STUB_EXIT:-0}"
 """
@@ -75,12 +75,12 @@ def run(script: Path, *args: str, env: dict, cwd: Path | None = None) -> subproc
     )
 
 
-def run_bash_inline(snippet: str, env: dict) -> subprocess.CompletedProcess:
-    """Source common.sh + done.sh, then run the snippet."""
+def run_bash_inline(snippet: str, env: dict, libs: tuple[str, ...] = ("common.sh", "done.sh")) -> subprocess.CompletedProcess:
+    """Source the requested libs, then run the snippet."""
+    sources = " ".join(f'. "{SCRIPTS / "lib" / name}";' for name in libs)
     full = (
         f'export DARWIN_FETCHER_PYTHON="{Path(sys.executable).as_posix()}"; '
-        f'. "{SCRIPTS / "lib" / "common.sh"}"; '
-        f'. "{SCRIPTS / "lib" / "done.sh"}"; {snippet}'
+        f'{sources} {snippet}'
     )
     return subprocess.run(
         ["bash", "-c", full], env=env, capture_output=True, text=True, timeout=120,
@@ -89,7 +89,8 @@ def run_bash_inline(snippet: str, env: dict) -> subprocess.CompletedProcess:
 
 class TestSyntax:
     @pytest.mark.parametrize("script", [
-        "lib/common.sh", "lib/done.sh", "fetch_wrapper.sh", "fetch_batch.sh",
+        "lib/common.sh", "lib/done.sh", "lib/batch.sh", "lib/worker.sh",
+        "fetch_wrapper.sh", "fetch_batch.sh",
     ])
     def test_bash_syntax(self, script: str):
         subprocess.run(["bash", "-n", (SCRIPTS / script).as_posix()], check=True, timeout=60)
@@ -212,7 +213,7 @@ class TestDoneLib:
             '"$DARWIN_FETCHER_PYTHON" - "$base/done.20261127.json" <<\'PYEOF\'\n'
             'import json, sys\n'
             'd = json.load(open(sys.argv[1], encoding="utf-8"))\n'
-            'print(d["rows"], d["status"], d["stage"], d["exit_code"], "data_hash" in d, d["manifest"].endswith(".meta.json"))\n'
+            'print(d["rows"], d["status"], d["stage"], d["exit_code"], "data_hash" in d, "manifest_path" in d, d["cmd"], repr(d["data_path"]), d["data_hash"])\n'
             'PYEOF'
             .format(root=root.as_posix(),
                     mrel="data/raw/baostock/stock_daily/20261127/20261127.parquet.meta.json",
@@ -224,7 +225,40 @@ class TestDoneLib:
         # mutual exclusion: only the done. variant remains
         assert lines[-2] == "files: done.20261127.json "
         # rows/status from manifest, wrapper fields stamped, no field merge
-        assert lines[-1] == "42 success fetch 0 False True"
+        assert lines[-1] == "42 success fetch 0 True True [] '' x"
+
+    def test_done_invalidated_by_hash_drift(self, tmp_path, env):
+        root = tmp_path / "root"
+        manifest = root / "data/raw/baostock/stock_daily/20261127/20261127.parquet.meta.json"
+        manifest.parent.mkdir(parents=True)
+        data_rel = "data/raw/baostock/stock_daily/20261127/20261127.parquet"
+        manifest.write_text(
+            json.dumps({"status": "success", "rows": 5, "data_hash": "sha256:old"}),
+            encoding="utf-8",
+        )
+        base = dfx_base = root / "data/done/fetch/baostock/stock_daily/20261127"
+        r = run_bash_inline(
+            'dfx::done::write {base} 20261127 "done." fetch baostock stock_daily '
+            '"{mrel}" "{mabs}" 0 "S" "F" "[]" "{drel}" >/dev/null'
+            .format(base=base.as_posix(),
+                    mrel=data_rel + ".meta.json", mabs=manifest.as_posix(),
+                    drel=data_rel),
+            env,
+        )
+        assert r.returncode == 0, r.stderr
+        record = json.loads((base / "done.20261127.json").read_text(encoding="utf-8"))
+        assert record["data_hash"] == "sha256:old"
+        manifest.write_text(
+            json.dumps({"status": "success", "rows": 5, "data_hash": "sha256:new"}),
+            encoding="utf-8",
+        )
+        r = run_bash_inline(
+            'dfx::done::is_processed {base} 20261127 {mabs}; echo "rc=$?"'
+            .format(base=base.as_posix(), mabs=manifest.as_posix()),
+            env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "rc=1" in r.stdout  # drifted data must be re-fetched
 
     def test_is_processed_and_fail_count(self, tmp_path, env):
         root = tmp_path / "root"
@@ -276,6 +310,12 @@ class TestWrapper:
             .read_text(encoding="utf-8")
         )
         assert record["rows"] == 7 and record["stage"] == "fetch"
+        assert record["cmd"][0] == "scripts/fetch_wrapper.sh"
+        assert record["cmd"][1:5] == ["--source", "baostock", "--type", "stock_daily"]
+        assert record["data_path"] == "data/raw/baostock/stock_daily/20261127/20261127.parquet"
+        assert record["manifest_path"].endswith(".meta.json")
+        assert record["data_hash"] == "sha256:stub"
+        assert record["rebuilt"] is False
 
     def test_second_run_short_circuits(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -325,13 +365,126 @@ class TestWrapper:
         assert r.returncode == 0, r.stderr
         assert "BACKFILL" in r.stderr
         done = root / "data/done/fetch/baostock/stock_daily/20261127/done.20261127.json"
-        assert json.loads(done.read_text(encoding="utf-8"))["rows"] == 99
+        rebuilt_record = json.loads(done.read_text(encoding="utf-8"))
+        assert rebuilt_record["rows"] == 99
+        assert rebuilt_record["rebuilt"] is True
+        assert rebuilt_record["cmd"] == []
 
     def test_dry_run_writes_no_checkpoint(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
         r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27", ["--dry-run"]), env=env)
         assert r.returncode == 0
         assert not (root / "data/done").exists()
+
+
+class TestEvents:
+    """D25: events are emitted only after a done. checkpoint is written."""
+
+    WRAPPER = SCRIPTS / "fetch_wrapper.sh"
+
+    @staticmethod
+    def wrapper_args(root: Path, date: str, extra: list[str] | None = None) -> list[str]:
+        return [
+            "--source", "baostock", "--type", "stock_daily",
+            "--date", date, "--root", root.as_posix(),
+        ] + (extra or [])
+
+    @staticmethod
+    def pending_events(queue_dir: Path) -> list[dict]:
+        pending = queue_dir / "pending"
+        if not pending.is_dir():
+            return []
+        return [
+            json.loads(p.read_text(encoding="utf-8"))
+            for p in sorted(pending.glob("*.json"))
+        ]
+
+    def test_success_emits_one_event(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        queue_dir = tmp_path / "queue"
+        env["DFX_EVENT_QUEUE_DIR"] = queue_dir.as_posix()
+        env["STUB_ROWS"] = "7"
+        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        assert r.returncode == 0, r.stderr
+        events = self.pending_events(queue_dir)
+        assert len(events) == 1
+        e = events[0]
+        assert e["task_id"] == "baostock/stock_daily@2026-11-27"
+        assert e["event_kind"] == "fetch"
+        assert e["source"] == "baostock" and e["type"] == "stock_daily"
+        assert e["date_key"] == "20261127" and e["filename"] == "20261127"
+        assert e["data_hash"] == "sha256:stub" and e["rows"] == 7
+        assert e["data_path"] == "data/raw/baostock/stock_daily/20261127/20261127.parquet"
+        assert e["manifest_path"].endswith(".meta.json")
+        assert e["finished_at"] and e["emitted_at"]
+
+    def test_backfill_emits_backfill_event(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        queue_dir = tmp_path / "queue"
+        env["DFX_EVENT_QUEUE_DIR"] = queue_dir.as_posix()
+        manifest_dir = root / "data/raw/baostock/stock_daily/20261127"
+        manifest_dir.mkdir(parents=True)
+        (manifest_dir / "20261127.parquet.meta.json").write_text(
+            json.dumps({"status": "success", "rows": 99}), encoding="utf-8"
+        )
+        env["STUB_EXIT"] = "6"
+        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        assert r.returncode == 0, r.stderr
+        events = self.pending_events(queue_dir)
+        assert len(events) == 1 and events[0]["event_kind"] == "backfill"
+        assert events[0]["rows"] == 99
+
+    @pytest.mark.parametrize(
+        "stub_exit,stub_rows,stub_status,extra",
+        [
+            ("0", "0", "empty", []),       # empty.
+            ("1", "0", "failed", []),      # fail.
+            ("5", "0", "skipped", []),     # skip.
+            ("130", "0", "success", []),   # interrupted: no record
+            ("0", "5", "success", ["--dry-run"]),  # dry-run: no checkpoint
+        ],
+    )
+    def test_non_done_scenarios_emit_nothing(
+        self, tmp_path, stub_bin, env, stub_exit, stub_rows, stub_status, extra
+    ):
+        root = tmp_path / "root"; root.mkdir()
+        queue_dir = tmp_path / "queue"
+        env["DFX_EVENT_QUEUE_DIR"] = queue_dir.as_posix()
+        env["STUB_EXIT"] = stub_exit
+        env["STUB_ROWS"] = stub_rows
+        env["STUB_STATUS"] = stub_status
+        run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27", extra), env=env)
+        assert self.pending_events(queue_dir) == []
+
+    def test_processed_short_circuit_emits_nothing(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        queue_dir = tmp_path / "queue"
+        env["DFX_EVENT_QUEUE_DIR"] = queue_dir.as_posix()
+        args = self.wrapper_args(root, "2026-11-27")
+        assert run(self.WRAPPER, *args, env=env).returncode == 0
+        r = run(self.WRAPPER, *args, env=env)  # second pass -> exit 6 processed
+        assert r.returncode == 6
+        # only the first pass (a normal done) produced an event
+        assert len(self.pending_events(queue_dir)) == 1
+        assert self.pending_events(queue_dir)[0]["event_kind"] == "fetch"
+
+    def test_disabled_queue_is_noop(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        env.pop("DFX_EVENT_QUEUE_DIR", None)
+        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        assert r.returncode == 0, r.stderr
+        assert not (tmp_path / "queue").exists()
+
+    def test_unwritable_queue_does_not_fail_fetch(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        # A regular file cannot host the queue directories: push must warn only.
+        blocker = tmp_path / "blocker"
+        blocker.write_text("x", encoding="utf-8")
+        env["DFX_EVENT_QUEUE_DIR"] = blocker.as_posix()
+        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        assert r.returncode == 0, r.stderr
+        assert "WRAPPER_RESULT\t0\tdone." in r.stdout
+        assert "WARN event" in r.stderr
 
 
 class TestBatch:
@@ -432,6 +585,118 @@ class TestBatch:
         assert r.returncode == 0, r.stderr + r.stdout
         assert "SUMMARY source=baostock total=1 done=1" in r.stderr
         assert "source=tushare" not in r.stderr
+
+
+class TestExpansion:
+    """D24: expansion is pure -- no disk writes, no wrapper execution."""
+
+    def test_print_tasks_golden(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "baostock", "--types", "stock_daily",
+            "--start", "2026-11-27", "--end", "2026-11-30",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        lines = r.stdout.splitlines()
+        # 2026-11-27 and 11-30 are trading days; 28/29 are weekend.
+        assert lines == [
+            "baostock/stock_daily@2026-11-27|baostock|stock_daily|--date 2026-11-27",
+            "baostock/stock_daily@2026-11-30|baostock|stock_daily|--date 2026-11-30",
+        ]
+        # Pure: nothing executed, no data/done tree created.
+        assert not (root / "data").exists()
+        assert not (root / ".stub_calls").exists()
+        assert "BATCH sources=" not in r.stderr and "RUN " not in r.stderr
+
+    def test_print_tasks_filters_and_loop(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "tushare", "--no-source", "baostock,tushare",
+            "--types", "stock_daily", "--no-types", "stock_daily",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0 and r.stdout == ""
+
+        # Loop type: one task per symbol, args carry the whole range.
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "tushare", "--types", "stock_index_daily",
+            "--start", "2026-11-01", "--end", "2026-11-30",
+            "--symbols", "000001.SH,000300.SH",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        lines = r.stdout.splitlines()
+        assert len(lines) == 2
+        for line, sym in zip(lines, ["000001.SH", "000300.SH"]):
+            assert line.startswith(f"tushare/stock_index_daily@{sym}|tushare|stock_index_daily|")
+            assert f"--symbol {sym} --start-date 2026-11-01 --end-date 2026-11-30" in line
+
+
+class TestWorker:
+    """D24: unified worker_run wraps darwin-shell with bounded concurrency."""
+
+    def test_worker_run_stats_and_skip_codes(self, tmp_path, env):
+        tasks = tmp_path / "tasks.txt"
+        tasks.write_text("ok\nskip5\nskip6\nfail\n", encoding="utf-8", newline="\n")
+        snippet = (
+            'probe() { local id="$1" line="$2"; '
+            '  case "$line" in ok) return 0;; skip5) return 5;; skip6) return 6;; *) return 1;; esac; }; '
+            'declare -A ST=(); '
+            'dfx::worker::run ' + tasks.as_posix() + ' probe 1 ST "5,6"; '
+            'rc=$?; '
+            'echo "STATS ${ST[total]:-0} ${ST[ok]:-0} ${ST[skip]:-0} ${ST[fail]:-0} RC $rc"; '
+            'exit "$rc"'
+        )
+        r = run_bash_inline(snippet, env, libs=("common.sh", "worker.sh"))
+        # fail counted -> non-zero, no fail-fast (all 4 tasks still ran)
+        assert r.returncode != 0, r.stderr
+        assert "STATS 4 1 2 1 RC" in r.stdout, r.stdout + r.stderr
+        assert "safe-delete" not in r.stderr
+
+    def test_worker_run_bounded_concurrency(self, tmp_path, env):
+        tasks = tmp_path / "tasks.txt"
+        tasks.write_text("a\nb\nc\nd\n", encoding="utf-8", newline="\n")
+        # Concurrency probe: each handler records its start/end ms via the
+        # project python (race-free, unlike shared files across subshells).
+        # With max-parallel=2 at least one pair of tasks must overlap in time.
+        probe = tmp_path / "timeline.py"
+        probe.write_text(
+            "import sys, time\n"
+            "mode, tag = sys.argv[1], sys.argv[2]\n"
+            "with open(sys.argv[3], 'a', encoding='utf-8') as fh:\n"
+            "    fh.write(f'{tag} {mode} {time.monotonic():.6f}\\n')\n",
+            encoding="utf-8", newline="\n",
+        )
+        timeline = tmp_path / "timeline.txt"
+        snippet = (
+            'worker() { local id="$1" line="$2"; '
+            '  ' + Path(sys.executable).as_posix() + ' ' + probe.as_posix() + ' start "$id" ' + timeline.as_posix() + '; '
+            '  sleep 0.5; '
+            '  ' + Path(sys.executable).as_posix() + ' ' + probe.as_posix() + ' end "$id" ' + timeline.as_posix() + '; '
+            '  return 0; }; '
+            'declare -A ST=(); '
+            'dfx::worker::run ' + tasks.as_posix() + ' worker 2 ST; '
+            'echo "STATS ${ST[total]:-0} ${ST[ok]:-0}"'
+        )
+        r = run_bash_inline(snippet, env, libs=("common.sh", "worker.sh"))
+        assert r.returncode == 0, r.stderr
+        assert "STATS 4 4" in r.stdout, r.stdout + r.stderr
+        # Count tasks whose start precedes another's end (overlap = concurrency).
+        rows: dict[str, dict[str, float]] = {}
+        for line in timeline.read_text(encoding="utf-8").splitlines():
+            tag, mode, ts = line.split()
+            rows.setdefault(tag, {})[mode] = float(ts)
+        starts = sorted(v["start"] for v in rows.values())
+        ends = sorted(v["end"] for v in rows.values())
+        assert starts[1] < ends[0], f"no overlap detected: {rows}"
 
 
 class TestCommonLib:

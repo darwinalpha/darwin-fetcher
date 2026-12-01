@@ -19,6 +19,7 @@ _DFX_COMMON_LOADED=1
 # Project root (this file lives at <root>/scripts/lib/common.sh).
 # An externally preset DFX_PROJECT_DIR wins (used by tests and embeddings).
 DFX_PROJECT_DIR="${DFX_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+export DFX_PROJECT_DIR
 
 # Python interpreter used by the pipeline. Override with DARWIN_FETCHER_PYTHON.
 DFX_PYTHON="${DARWIN_FETCHER_PYTHON:-python}"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 from datetime import datetime, timezone
 
@@ -27,7 +28,10 @@ def test_write_parquet_and_manifest(tmp_path):
     assert manifest["status"] == "success"
     assert manifest["exit_code"] == 0
     assert manifest["rows"] == 1
-    assert manifest["data_path"] == "data/stock_daily.parquet"
+    # The manifest is path-free: it sits beside the parquet and derives the
+    # data file name from its own name. Moving the pair needs no rewrite.
+    assert "data_path" not in manifest
+    assert manifest["params"] == {}
     assert manifest["data_hash"].startswith("sha256:")
 
 
@@ -82,6 +86,38 @@ def test_dry_run_skips_disk(tmp_path):
     assert not (tmp_path / "fake.parquet").exists()
 
 
+def test_write_records_fetch_params_only(tmp_path):
+    writer = Writer(tmp_path)
+    result = writer.write(
+        pd.DataFrame([{"a": 1}]),
+        data_path=tmp_path / "params.parquet",
+        params={"source": "tushare", "type": "stock_daily", "date": "2026-11-27"},
+    )
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["params"] == {
+        "source": "tushare", "type": "stock_daily", "date": "2026-11-27",
+    }
+    assert "root" not in manifest["params"]
+    assert "cmd" not in manifest
+
+
+def test_manifest_constructor_takes_no_path(tmp_path):
+    writer = Writer(tmp_path)
+    names = inspect.signature(writer.manifest).parameters
+    assert not any("path" in name.lower() for name in names)
+    payload = writer.manifest(
+        status="success",
+        exit_code=0,
+        rows=1,
+        columns=["a"],
+        started_at=datetime.now(timezone.utc),
+        data_hash="sha256:deadbeef",
+        data_size_bytes=7,
+    )
+    assert payload["data_hash"] == "sha256:deadbeef"
+    assert payload["data_size_bytes"] == 7
+
+
 def test_write_manifest_only(tmp_path):
     writer = Writer(tmp_path)
     path = tmp_path / "fail.meta.json"
@@ -90,9 +126,13 @@ def test_write_manifest_only(tmp_path):
         status="failed",
         exit_code=3,
         started_at=datetime.now(timezone.utc),
+        params={"source": "tushare", "type": "stock_daily"},
         error="network down",
     )
     manifest = json.loads(path.read_text(encoding="utf-8"))
     assert manifest["status"] == "failed"
     assert manifest["exit_code"] == 3
     assert manifest["error"] == "network down"
+    assert manifest["params"] == {"source": "tushare", "type": "stock_daily"}
+    assert manifest["data_hash"] == ""
+    assert manifest["data_size_bytes"] == 0

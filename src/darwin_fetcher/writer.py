@@ -6,6 +6,7 @@ a ``schema_version`` field is added as a forward-compatibility anchor.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from dataclasses import dataclass, field
@@ -40,6 +41,17 @@ def atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
             tmp.unlink()
 
 
+def hash_data_file(path: Path) -> tuple[str, int]:
+    """Return ``(sha256:digest, byte_size)`` for a data file on disk.
+
+    Kept as a free function so the value is a fact computed by the write
+    flow, not by the manifest constructor. ``Writer.manifest`` only receives
+    the resulting scalar values and never sees a path.
+    """
+    payload = Path(path).read_bytes()
+    return "sha256:" + hashlib.sha256(payload).hexdigest(), len(payload)
+
+
 @dataclass
 class WriteResult:
     """Outcome of a write operation."""
@@ -57,47 +69,44 @@ class Writer:
     def __init__(self, root: Path) -> None:
         self.root = Path(root).resolve()
 
-    def _relative(self, path: Path) -> str:
-        try:
-            return path.resolve().relative_to(self.root).as_posix()
-        except ValueError:
-            return path.as_posix()
-
     def manifest(
         self,
         *,
-        data_path: Optional[Path],
         status: str,
         exit_code: int,
         rows: int,
         columns: List[str],
         started_at: datetime,
+        params: Optional[Dict[str, Any]] = None,
         error: Optional[str] = None,
+        data_hash: str = "",
+        data_size_bytes: int = 0,
     ) -> Dict[str, Any]:
-        """Build the manifest dict with the flat field set."""
+        """Build the manifest dict with the flat field set.
+
+        Path-free by construction: no path is accepted and none is persisted.
+        The manifest lives beside the parquet and derives the data file name
+        from its own name, so moving the pair never invalidates the record.
+        ``data_hash``/``data_size_bytes`` are facts computed by the write flow
+        and passed in as values. ``params`` holds fetch-level arguments only;
+        wrapper-level arguments belong in the done record.
+        """
         finished = datetime.now(timezone.utc)
-        manifest: Dict[str, Any] = {
+        return {
             "schema_version": SCHEMA_VERSION,
             "run_id": uuid4().hex,
             "status": status,
             "exit_code": exit_code,
             "rows": rows,
             "columns": columns,
-            "data_path": self._relative(data_path) if data_path else "",
-            "data_hash": "",
-            "data_size_bytes": 0,
+            "params": dict(params or {}),
+            "data_hash": data_hash,
+            "data_size_bytes": data_size_bytes,
             "started_at": started_at.isoformat(),
             "finished_at": finished.isoformat(),
             "duration_seconds": (finished - started_at).total_seconds(),
             "error": error or "",
         }
-        if data_path is not None and data_path.is_file():
-            import hashlib
-
-            payload = data_path.read_bytes()
-            manifest["data_hash"] = "sha256:" + hashlib.sha256(payload).hexdigest()
-            manifest["data_size_bytes"] = len(payload)
-        return manifest
 
     def write(
         self,
@@ -106,6 +115,7 @@ class Writer:
         data_path: Path,
         manifest_path: Optional[Path] = None,
         started_at: Optional[datetime] = None,
+        params: Optional[Dict[str, Any]] = None,
         overwrite: bool = False,
         dry_run: bool = False,
         csv: bool = False,
@@ -155,13 +165,16 @@ class Writer:
             if tmp.exists():
                 tmp.unlink()
 
+        data_hash, data_size_bytes = hash_data_file(data_path)
         payload = self.manifest(
-            data_path=data_path,
             status="empty" if empty else "success",
             exit_code=0,
             rows=rows,
             columns=columns,
             started_at=started,
+            params=params,
+            data_hash=data_hash,
+            data_size_bytes=data_size_bytes,
         )
         self._write_manifest(manifest_path, payload)
         return WriteResult(data_path, manifest_path, rows, columns, empty)
@@ -173,17 +186,17 @@ class Writer:
         status: str,
         exit_code: int,
         started_at: datetime,
+        params: Optional[Dict[str, Any]] = None,
         error: Optional[str] = None,
-        data_path: Optional[Path] = None,
     ) -> None:
         """Write a failure/skip manifest even when no data was written."""
         payload = self.manifest(
-            data_path=data_path,
             status=status,
             exit_code=exit_code,
             rows=0,
             columns=[],
             started_at=started_at,
+            params=params,
             error=error,
         )
         self._write_manifest(Path(manifest_path), payload)
@@ -193,4 +206,4 @@ class Writer:
         atomic_write_json(path, payload)
 
 
-__all__ = ["Writer", "WriteResult", "atomic_write_json"]
+__all__ = ["Writer", "WriteResult", "atomic_write_json", "hash_data_file"]

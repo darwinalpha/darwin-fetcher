@@ -82,11 +82,14 @@ mistake a sibling unit's checkpoint for this unit's):
 | Shell wrapper tier (stage 3) | **Owns checkpoint decisions and writes**: `test -f` before invoking; after the call derives the prefix from the **exit code + manifest** and writes it (mutually exclusive replacement); `fail.*` counters drive retries |
 | Shell orchestration tier | loops, concurrency, scheduling; never touches checkpoint contents |
 
-**Rebuild rule (core design)**: a checkpoint record is a **pure function of
-(exit code, manifest)** -- given only raw/manifest with the checkpoint tree
-lost, the wrapper can rebuild `done/` with exactly the same rules and get a
-byte-identical result. The five-stage protocol therefore has exactly one
-implementation (the wrapper), and rebuild and first-write can never diverge.
+**Rebuild rule (core design)**: the **fetch facts** in a checkpoint record are a
+**pure function of (exit code, manifest)** -- given only raw/manifest with the
+checkpoint tree lost, the wrapper can rebuild `rows/status/exit_code/error/
+data_hash` and the coordinates. But `cmd` and the wrapper timestamps are
+**batch context**: the manifest records fetch arguments only, never wrapper
+arguments, so they cannot be inferred. A rebuild writes `cmd: []` and
+`rebuilt: true`. Rebuild is therefore **semantically equivalent**, not
+byte-identical; batch fields are produced only by the original run or a rerun.
 
 - **dry-run**: writes no checkpoint and no file at all.
 - **`--overwrite`**: the wrapper clears every checkpoint variant of the unit,
@@ -101,21 +104,27 @@ purposes**, uniform across all five stages:
 | | Checkpoint (`data/done/...`) | Manifest (`.meta.json` beside the parquet) |
 | --- | --- | --- |
 | Writer | wrapper (uniform for every stage) | Python writer (per-stage artifact layer) |
-| Purpose | Pipeline coordination: finished? retryable? | Data provenance: schema, rows, source params, hash |
-| Lifetime | Mutually exclusive replacement | Rewritten with the parquet (overwrite) |
+| Purpose | Pipeline coordination + batch context: finished? retryable? paths, hash snapshot, wrapper argv at that time | Data provenance: fetch params, schema, rows, hash; **no paths, no wrapper arguments** |
+| Lifetime | Mutually exclusive replacement; changes only on rerun | Rewritten with the parquet (refetch) |
 
 Derivation rules for the wrapper:
 
 1. **Prefix**: per the section-3 mapping; `rows` comes from the manifest's
    `rows` field (the manifest is always present -- success, empty results and
    failures all land a manifest-only record);
-2. **Checkpoint path**: derived from the manifest's `data_path` -- `date_key`
-   is `data_path`'s parent directory name, `filename` is its stem;
-3. **Record fields**: process fields already in the manifest (`status`,
-   `exit_code`, `rows`, `error`, `started_at`, `finished_at`) are taken as-is;
-   the wrapper only adds what it knows itself: `stage`/`source`/`type`,
-   `manifest` (relative path) and the invocation timestamps;
-4. **Early failure without a manifest** (config error, unsupported type, etc.
+2. **Checkpoint path**: derived from the manifest itself -- the manifest name
+   minus `.meta.json` is the data filename (parquet or csv), and its parent
+   directory is `date_key`. The manifest stores no `data_path`, so moving the
+   parquet/manifest pair changes nothing;
+3. **Record fields**: `rows/status/exit_code/error/data_hash` are projected
+   from the manifest; the wrapper adds `stage/source/type/data_path/
+   manifest_path` (root-relative), a `data_hash` snapshot, `cmd` (the wrapper
+   invocation as a JSON argv array) and the invocation timestamps;
+4. **Hash drift**: when reading a checkpoint, a non-empty `data_hash` snapshot
+   that differs from the manifest's authoritative hash invalidates the
+   checkpoint and triggers a refetch. Legacy records without a hash, or a
+   missing manifest, are treated as unknown and do not invalidate;
+5. **Early failure without a manifest** (config error, unsupported type, etc.
    -- the manifest path was never resolved): the wrapper locates the unit from
    its own invocation coordinates (source/type/date) and records the exit
    code; the prefix is always `fail.`.
@@ -124,7 +133,8 @@ Idempotent backfill (exit 6): when the parquet exists but the checkpoint is
 missing, the wrapper verifies the manifest's `status` and writes `done.`
 directly, leaving the manifest itself untouched.
 
-Checkpoint JSON example (every field derived from (exit code, manifest)):
+Checkpoint JSON example (`cmd` is batch context; other fields are manifest
+projections or wrapper coordinates):
 
 ```json
 {
@@ -136,9 +146,17 @@ Checkpoint JSON example (every field derived from (exit code, manifest)):
   "status": "success",
   "rows": 12468,
   "error": "",
+  "data_hash": "sha256:...",
   "started_at": "2026-12-01T08:00:00+00:00",
   "finished_at": "2026-12-01T08:00:12+00:00",
-  "manifest": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json"
+  "manifest_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json",
+  "data_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet",
+  "cmd": [
+    "scripts/fetch_wrapper.sh",
+    "--source", "massive",
+    "--type", "stock_us_daily",
+    "--date", "2026-11-27"
+  ]
 }
 ```
 
@@ -149,3 +167,26 @@ same mutual-exclusion and decision rules; `{date_key}` stays isomorphic to
 each stage's own rendered path_dir (the clean segment mirrors `data/clean/...`,
 and so on). Each stage defines its own `done_dir` setting (e.g.
 `data/done/clean`); prefix semantics do not change.
+
+## 7. Wrapper exit events (D25, producer only)
+
+After writing `done.`, the wrapper may publish one event to a durable queue
+for downstream stages (e.g. clean) to consume on demand. Currently **only the
+producer capability exists; no consumer is built**. Rules:
+
+- **Emission matrix**: only `PREFIX == "done."` emits - both a normal done
+  (exit 0) and an idempotent backfill rebuild (exit 6, `event_kind=backfill`).
+  `empty.` / `fail.` / `skip.` / `processed` / exit 130 / crash / dry-run never
+  emit.
+- **Switch**: enabled only when `DFX_EVENT_QUEUE_DIR` is set; unset is a
+  complete no-op.
+- **Atomicity**: events are published via darwin-shell `dsh::queue::push` as
+  independent spool files - never concurrent appends to one file. Job ids are
+  a sanitised task_id plus a UUID.
+- **Fault tolerance**: queue init/push failures only log `WARN event` and
+  never change the fetch exit code.
+- **Fields**: `task_id` / `event_kind` / `source` / `type` / `date_key` /
+  `filename` / `run_id` / `manifest_path` / `data_path` / `data_hash` /
+  `rows` / `finished_at` / `emitted_at`. Consumers dedupe by
+  `(task_id, data_hash)` - a refetch changes data_hash, so stale events must
+  not pass as current results.

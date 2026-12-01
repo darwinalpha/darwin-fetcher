@@ -170,6 +170,16 @@ def run_fetch(args: Dict[str, Any]) -> int:
         return EXIT_OK
 
     writer = Writer(root)
+    # Fetch-level arguments only. Paths and CLI plumbing stay out of the
+    # manifest: they are wrapper/batch context and belong in the done record.
+    fetch_params: Dict[str, Any] = {
+        key: value
+        for key, value in args.items()
+        if value is not None
+        and key not in {
+            "root", "outfile", "manifest", "resolve-paths", "list-types", "help",
+        }
+    }
     manager = AdapterManager()
     _register_adapters(manager)
 
@@ -231,6 +241,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
             data_path=data_path,
             manifest_path=manifest_path,
             started_at=started,
+            params=fetch_params,
             overwrite=bool(args.get("overwrite")),
             dry_run=dry_run,
             csv=bool(args.get("csv")),
@@ -244,6 +255,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
                 status="interrupted",
                 exit_code=130,
                 started_at=started,
+                params=fetch_params,
                 error="KeyboardInterrupt",
             )
         return 130
@@ -260,6 +272,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
                     status="skipped" if exc.exit_code == EXIT_SKIP else "failed",
                     exit_code=exc.exit_code,
                     started_at=started,
+                    params=fetch_params,
                     error=str(exc),
                 )
         return exc.exit_code
@@ -271,6 +284,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
                 status="failed",
                 exit_code=code,
                 started_at=started,
+                params=fetch_params,
                 error=f"{type(exc).__name__}: {exc}",
             )
         return code

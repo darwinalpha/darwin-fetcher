@@ -31,6 +31,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/common.sh"
 # shellcheck source=lib/done.sh
 . "$SCRIPT_DIR/lib/done.sh"
+# shellcheck source=lib/worker.sh
+. "$SCRIPT_DIR/lib/worker.sh"
+# shellcheck source=lib/events.sh
+. "$SCRIPT_DIR/lib/events.sh"
+
+# Capture the invocation before option parsing shifts it away. The done
+# record stores this argv so a batch can reproduce the exact wrapper call.
+ORIG_SCRIPT="${BASH_SOURCE[0]}"
+ORIG_ARGS=("$@")
 
 usage() {
   cat >&2 <<'EOF'
@@ -88,11 +97,13 @@ IFS=$'\t' read -r DATA_REL MANIFEST_REL DATE_KEY FILENAME <<< "$resolved"
 
 DONE_BASE="$(dfx::done::base_path "$ROOT" "$SOURCE" "$FTYPE" "$DATE_KEY")"
 MANIFEST_ABS="$ROOT/$MANIFEST_REL"
+CMD_JSON="$(dfx::done::command_json "$ORIG_SCRIPT" "${ORIG_ARGS[@]}")"
+CMD_JSON="${CMD_JSON:-[]}"
 
 # ---- 2. checkpoint gate ----
 if [ "$OVERWRITE" -eq 1 ]; then
   dfx::done::clear "$DONE_BASE" "$FILENAME"
-elif dfx::done::is_processed "$DONE_BASE" "$FILENAME"; then
+elif dfx::done::is_processed "$DONE_BASE" "$FILENAME" "$MANIFEST_ABS"; then
   dfx::log "SKIP ${UNIT_TAG}: checkpoint exists"
   echo -e "WRAPPER_RESULT\t6\tprocessed\t${UNIT_TAG}"
   exit 6
@@ -118,6 +129,7 @@ FINISHED_AT="$(dfx::now_iso)"
 
 # ---- 4. write the checkpoint: pure function of (exit code, manifest) ----
 PREFIX=""
+REBUILT=0
 case "$EXIT_CODE" in
   0)
     ROWS="$(dfx::done::manifest_field "$MANIFEST_ABS" rows)"
@@ -131,6 +143,10 @@ case "$EXIT_CODE" in
       ROWS="$(dfx::done::manifest_field "$MANIFEST_ABS" rows)"
       PREFIX="$(dfx::done::prefix_for_exit 0 "$ROWS")"
       dfx::log "BACKFILL ${UNIT_TAG}: manifest verified, writing ${PREFIX}"
+      # The original batch invocation is unknowable from raw/manifest; mark
+      # this as a rebuild instead of attributing a stale cmd to the unit.
+      REBUILT=1
+      CMD_JSON="[]"
       EXIT_CODE=0
     else
       dfx::log "WARN ${UNIT_TAG}: exit 6 without a success manifest"
@@ -148,9 +164,22 @@ case "$EXIT_CODE" in
 esac
 
 if [ -n "$PREFIX" ] && [ "$DRY_RUN" -eq 0 ]; then
-  dfx::done::write "$DONE_BASE" "$FILENAME" "$PREFIX" "fetch" "$SOURCE" "$FTYPE" \
-    "$MANIFEST_REL" "$MANIFEST_ABS" "$EXIT_CODE" "$STARTED_AT" "$FINISHED_AT" >/dev/null
+  RECORD_PATH="$(dfx::done::write "$DONE_BASE" "$FILENAME" "$PREFIX" "fetch" \
+    "$SOURCE" "$FTYPE" "$MANIFEST_REL" "$MANIFEST_ABS" "$EXIT_CODE" \
+    "$STARTED_AT" "$FINISHED_AT" "$CMD_JSON" "$DATA_REL" "$REBUILT")"
   dfx::log "DONE ${UNIT_TAG}: ${PREFIX}"
+
+  # D25: fire-and-forget only on done. (normal 0 or exit-6 backfill).
+  # empty./fail./skip. and 130 never reach here; disabled queue is a no-op.
+  if [ "$PREFIX" = "done." ] && [ -n "$RECORD_PATH" ]; then
+    if [ "$REBUILT" -eq 1 ]; then
+      dfx::event::emit_done "$UNIT_TAG" "backfill" "$RECORD_PATH" \
+        "$MANIFEST_ABS" "$FINISHED_AT"
+    else
+      dfx::event::emit_done "$UNIT_TAG" "fetch" "$RECORD_PATH" \
+        "$MANIFEST_ABS" "$FINISHED_AT"
+    fi
+  fi
 fi
 
 echo -e "WRAPPER_RESULT\t${EXIT_CODE}\t${PREFIX:-none}\t${UNIT_TAG}"

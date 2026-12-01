@@ -141,7 +141,7 @@ tests/
   - daily/single/meta：`{source}/{type}/{date_c}`
   - hist：`{source}/{type}/{start_date_c}_{end_date_c}`
 - `filename`：daily=`{date_c}`、hist/single=`{symbol}`、meta=`{type}`。
-- 每个 parquet 旁有 `<parquet>.meta.json`（manifest 扁平字段 + `schema_version="1"`），字段含 `run_id`、`status`、`exit_code`、`rows`、`columns`、`data_path`、`data_hash`、`data_size_bytes`、`started_at`、`finished_at`、`duration_seconds`。
+- 每个 parquet 旁有 `<parquet>.meta.json`（manifest 扁平字段 + `schema_version="1"`），字段含 `run_id`、`status`、`exit_code`、`rows`、`columns`、`params`（仅 fetch 参数）、`data_hash`、`data_size_bytes`、`started_at`、`finished_at`、`duration_seconds`；**不存路径、不存 wrapper 参数**（D23）。
 - writer 通用修复：非默认索引先 `reset_index()`；列名写盘/manifest 前统一 `str(c)`（解决 yfinance financials 的 `Timestamp` 列名导致 JSON 序列化失败）。
 
 ### 4.5 凭据
@@ -364,11 +364,14 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
 - **D19**：`data/done` 断点文件的**判定与写入全部归 shell wrapper 层**；
   Python 层（`run_fetch()`）无状态——只负责采集、落盘 parquet+manifest、
   返回退出码，不读不写 `data/done`（`src/darwin_fetcher/done.py` 已删除）。
-- 推导规则：断点记录是 **(退出码, manifest) 的纯函数**——rows/status/
-  error/时间戳取自 manifest（成功、空结果、失败均落 manifest-only 记录），
-  断点路径由 manifest 的 `data_path` 推导（父目录 = date_key，stem =
-  filename），wrapper 只补充 stage/source/type/manifest 引用与调用时刻。
-  仅有 raw/manifest 而断点丢失时可按同一规则逐字节重建。
+- 推导规则：断点记录的**抓取事实**是 **(退出码, manifest) 的纯函数**——
+  rows/status/exit_code/error/data_hash 取自 manifest（成功、空结果、失败
+  均落 manifest-only 记录），断点路径由 manifest 自身定位（manifest 名去掉
+  `.meta.json` = 数据文件名，父目录 = date_key）。wrapper 补充
+  stage/source/type/data_path/manifest_path/hash 快照/cmd/调用时刻。
+  仅有 raw/manifest 而断点丢失时只能**语义等价**重建：`cmd` 与调用时刻属
+  批次场景，重建记为 `cmd: []`、`rebuilt: true`（D23 修正了 D19 的
+  "逐字节一致"口径）。
 - 无 manifest 的早期失败（配置/类型错误）由 wrapper 依自身调用坐标记录，
   前缀恒为 `fail.`。
 - 权威规范：`docs/done-contract.cn.md`（已按 D19 重写第 4/5 章）。
@@ -511,3 +514,68 @@ dfx::py 回退）= 90 项全绿。真实网络验证依赖本机代理状态，�
 **测试**：+3 用例（跨源匹配两个组各自 done、`--source` 白名单、
 `--no-source` 黑名单）= 97 项离线全绿。`cron/fetch.cron.example` 重写：
 A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动推导。
+
+### 10.11 manifest / done 边界重划（D23，2026-12-02）
+
+- **manifest（python 拥有）**：只记录 fetch 参数与抓取前后事实——
+  `params`（source/type/date/symbol/start-end/overwrite/csv，不含 root/
+  outfile/manifest/cmd）、rows/columns、parquet `data_hash`/size、
+  status/exit_code/error、run_id/时间戳；**删除 `data_path`**。manifest
+  与 parquet 同目录同名（`<parquet>.meta.json`），整对迁移无需改写。
+- **done（wrapper 拥有）**：记录批次场景——root-relative `data_path` /
+  `manifest_path`、`data_hash` 快照、当时 wrapper 调用的 `cmd`（JSON argv
+  数组，脚本路径与项目内 `--root` 相对化）、stage/source/type/date_key/
+  unit、wrapper 调用时刻；rows/status/exit_code/error/hash 是从 manifest
+  投影的快照。冲突时 fetch 事实以 manifest 为准，批次决策以 done 为准。
+- **hash 漂移**：done 的 hash 快照与 manifest 权威 hash 非空且不等 ⇒
+  断点失效并重抓；旧记录无 hash 或 manifest 缺失按未知处理。
+- **D19 口径修正**：`cmd` 属批次场景，不能从 manifest 反推；重建（exit 6
+  补录）写 `cmd: []`、`rebuilt: true`，只承诺**语义等价**，不再承诺
+  "逐字节一致"。权威规范 `docs/done-contract.cn.md` 第 4/5 章已同步。
+- **实现**：`writer.py` / `fetcher.py` / `scripts/lib/done.sh` /
+  `scripts/fetch_wrapper.sh`；`common.sh` 导出 `DFX_PROJECT_DIR` 供 argv
+  相对化；单测与集成测试同步。
+- **manifest 路径依赖清除（D23 收尾）**：`Writer.manifest()` 不再接收任何
+  路径参数，改收 `data_hash`/`data_size_bytes` 标量；新增模块级
+  `hash_data_file()` 由写入流程算出事实后注入；`write_manifest_only()`
+  删除 `data_path`（失败/跳过场景 hash 恒空）。测试用 `inspect.signature`
+  固化"构造函数无 path 参数"。
+
+### 10.12 展开与执行解耦（D24，2026-12-02）
+
+- **纯输出展开**：`scripts/lib/batch.sh` 的 `dfx::batch::expand` 只向 stdout
+  写 `task_id|source|type|args`，不落盘、不执行 wrapper；`fetch_batch.sh`
+  新增 `--print-tasks` 直接打印任务列表并退出，展开结果可脱离网络/磁盘单测。
+  `task_id` 与 wrapper 的 `UNIT_TAG` 同源（`source/type@date|symbol`）。
+- **统一执行器**：`scripts/lib/worker.sh` 的 `dfx::worker::run` 封装
+  darwin-shell `dsh::process::parallel`；fetch 组 `max-parallel=1`（源内串行，
+  守住 `rate_limit.interval`），`skip-codes=5,6`（skip/processed 不计失败），
+  不开 `max-failures`。未来 clean 组复用同一函数只改 `max`。
+- **darwin-shell 加载三坑（MSYS/Git Bash）**：① `DARWIN_SH_TMPDIR=/tmp`
+  绕开 safe-delete 对混合 Windows 路径的 `rm -rf` 拦截；② 调用方须先
+  `declare -A` 声明 `--into` 数组，否则 nameref 赋值静默失败；③ parallel
+  必须直接调用（不能包 `$(...)`），否则统计留在子 shell。库目录由
+  `DFX_PROJECT_DIR/../darwin-shell` 推导，`DARWIN_SH_LIB_DIR` 可覆盖。
+- **已知限制**：darwin-shell 的 `wait -n` 在 MSYS 下要等整批同一波次结束
+  才返回，并发度仍是 `max`（曾有界 2 路重叠已验证），但波次切换有延迟；
+  不影响正确性与源内串行语义。
+- **测试**：+6 用例（golden 任务列表、过滤/loop、无磁盘副作用、skip 分类、
+  有界并发、新库语法）= 105 项离线全绿（1 live 跳过）。SUMMARY 日志格式与
+  退出码保持兼容，现有 batch/cron 行为不变。
+
+### 10.13 wrapper 出口事件：生产者能力（D25，2026-12-02）
+
+- **darwin-shell 新增 `queue.sh`**（已提交到 darwin-shell 仓库）：通用文件
+  队列 `init/push/lease/ack/fail/count/prune`，四态 pending/leased/done/failed，
+  lease 用原子 `mv` 抢单，payload 原样存储不解释 schema；注册 MODULES /
+  bootstrap 白名单 / README 中英 / tests/test_queue.py（darwin-shell 全套绿）。
+- **darwin-fetcher 新增 `scripts/lib/events.sh`**：`dfx::event::emit_done` 从
+  刚写的 done 记录 + manifest 构造事件 JSON（python 转义），经 dsh::queue::push
+  原子发布为独立 spool 文件；job id = 清洗后的 task_id + UUID。
+- **投递矩阵（用户拍板）**：仅写 `done.` 后投递（正常 done 与 exit 6 补录的
+  done，后者 `event_kind=backfill`）；`empty./fail./skip./processed/`130/崩溃/
+  dry-run 全不投。未设 `DFX_EVENT_QUEUE_DIR` 则完全 no-op（能力默认关闭）。
+- **容错**：队列故障只 `WARN event`，绝不影响 fetch 退出码；消费者按
+  `(task_id, data_hash)` 幂等（当前不建消费者）。
+- **测试**：+10 用例（成功/backfill 投递、5 类非 done 不投、processed 不重复
+  投、禁用 no-op、队列不可写不影响 fetch），darwin-fetcher 115 项离线全绿。

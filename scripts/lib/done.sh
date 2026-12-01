@@ -1,8 +1,9 @@
 # done.sh - the fetch-stage checkpoint contract (done-contract.md, D19).
 #
 # The wrapper tier OWNS checkpoint decisions and writes. Every record is a
-# pure function of (exit code, manifest): with only raw/manifest on disk and
-# this library, the done tree can be rebuilt byte-identically.
+# pure function of (exit code, manifest): fetch facts in the done record are
+# rebuilt from raw/manifest; wrapper-only fields (cmd, invocation timestamps)
+# cannot be recovered from a manifest and are marked as rebuild context.
 #
 # Layout (storage.done_dir defaults to data/done/fetch):
 #   data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
@@ -28,6 +29,14 @@ fi
 _DFX_DONE_LOADED=1
 
 DFX_DONE_DIR="${DARWIN_FETCHER_DONE_DIR:-data/done/fetch}"
+
+# Field boundary:
+#   manifest (python-owned) = fetch facts only: params, rows, columns,
+#     data_hash, status, exit_code, timestamps. No path, no wrapper args.
+#   done record (wrapper-owned) = batch snapshot: data_path/manifest_path,
+#     data_hash snapshot, cmd argv, plus projected fetch facts.
+# Both files live beside their counterparts, so moving the data tree does not
+# invalidate the manifest.
 
 # Checkpoint coordinates for one unit. Echoes the unit directory:
 #   <root>/<done_dir>/<source>/<type>/<date_key>
@@ -70,7 +79,7 @@ PYEOF
 # a sibling unit's checkpoint as this unit's. When $2 (filename) is omitted
 # the legacy directory-wide scan applies (used by tests).
 dfx::done::is_processed() {
-  local base="$1" filename="${2:-}" p
+  local base="$1" filename="${2:-}" manifest="${3:-}" p
   local patterns=()
   if [ -n "$filename" ]; then
     patterns=("$base/done.$filename.json" "$base/empty.$filename.json" "$base/skip.$filename.json")
@@ -80,8 +89,15 @@ dfx::done::is_processed() {
   for p in "${patterns[@]}"; do
     [ -e "$p" ] || continue
     case "${p##*/}" in
-      done.*|skip.*) return 0 ;;
+      done.*)
+        # A hash snapshot that disagrees with the manifest means the data
+        # file was replaced after this checkpoint was written.
+        if dfx::done::hash_mismatch "$p" "$manifest"; then continue; fi
+        return 0
+        ;;
+      skip.*) return 0 ;;
       empty.*)
+        if dfx::done::hash_mismatch "$p" "$manifest"; then continue; fi
         local today finished
         today="$(date -u +%Y-%m-%d)"
         finished="$(dfx::done::record_field "$p" finished_at)"
@@ -154,16 +170,84 @@ else:
 PYEOF
 }
 
+# Return 0 when a done record's data_hash snapshot disagrees with the
+# manifest's authoritative hash. Legacy records without a hash, or a missing
+# manifest, are treated as unknown and never invalidate a checkpoint.
+dfx::done::hash_mismatch() {
+  local record="$1" manifest="${2:-}"
+  [ -n "$manifest" ] && [ -f "$manifest" ] || return 1
+  dfx::py - "$record" "$manifest" <<'PYEOF'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        record_hash = json.load(fh).get("data_hash", "")
+    with open(sys.argv[2], encoding="utf-8") as fh:
+        manifest_hash = json.load(fh).get("data_hash", "")
+except (OSError, ValueError, AttributeError):
+    sys.exit(1)
+record_hash = str(record_hash or "")
+manifest_hash = str(manifest_hash or "")
+sys.exit(0 if record_hash and manifest_hash and record_hash != manifest_hash else 1)
+PYEOF
+}
+
+# Render the wrapper invocation as a JSON argv array for the done record.
+# The script path and a --root under DFX_PROJECT_DIR are stored relative; an
+# absolute root outside the project is kept as the actual invocation context.
+dfx::done::command_json() {
+  local script="$1"; shift
+  dfx::py - "$script" "$@" <<'PYEOF'
+import json
+import os
+import sys
+from pathlib import Path
+
+raw = sys.argv[1:]
+
+def _native(value):
+    # Git Bash hands /d/... paths to a Windows Python; map them to D:/...
+    if len(value) > 2 and value[0] == "/" and value[2] == "/":
+        return value[1].upper() + ":" + value[2:]
+    return value
+
+project = os.environ.get("DFX_PROJECT_DIR", "")
+root = Path(_native(project)).resolve() if project else None
+
+def rel(value):
+    if root is None or not value:
+        return value
+    try:
+        return Path(_native(value)).resolve().relative_to(root).as_posix() or "."
+    except (OSError, ValueError):
+        return value
+
+argv = [rel(raw[0])]
+i = 1
+while i < len(raw):
+    item = raw[i]
+    if item == "--root" and i + 1 < len(raw):
+        argv.append(item)
+        argv.append(rel(raw[i + 1]))
+        i += 2
+        continue
+    argv.append(item)
+    i += 1
+print(json.dumps(argv, ensure_ascii=False))
+PYEOF
+}
+
 # Write one checkpoint record for the unit.
 #
 # usage: dfx::done::write <base> <filename> <prefix> <stage> <source> <type> \
-#            <manifest_rel> <manifest_abs> <exit_code> <started_at> <finished_at>
+#            <manifest_rel> <manifest_abs> <exit_code> <started_at> <finished_at> \
+#            [cmd_json] [data_rel] [rebuilt]
 #
-# rows/status/error provenance fields are read from <manifest_abs> (always
-# present for success, empty and failed runs); the record stores
-# <manifest_rel> (root-relative, rebuild-friendly). The wrapper only adds
-# what it knows itself. Replaces any sibling variant first (mutual
-# exclusion). A manifest-only failure (no manifest yet) still records with
+# rows/status/error/data_hash are projected from <manifest_abs>; the record
+# stores root-relative <manifest_rel> and <data_rel>, a data_hash snapshot,
+# and the wrapper's own argv as <cmd_json>. Replaces any sibling variant
+# first (mutual exclusion). A failure with no manifest yet still records with
 # rows=0 / status="unknown".
 dfx::done::write() {
   local base="$1" filename="$2" prefix="$3" stage="$4" source="$5" ftype="$6"
@@ -171,13 +255,28 @@ dfx::done::write() {
 
   [ -n "$prefix" ] || return 0
   "$DFX_PYTHON" - "$base" "$filename" "$prefix" "$stage" "$source" "$ftype" \
-      "$manifest_rel" "$manifest_abs" "$exit_code" "$started_at" "$finished_at" <<'PYEOF'
+      "$manifest_rel" "$manifest_abs" "$exit_code" "$started_at" "$finished_at" \
+      "${12:-[]}" "${13:-}" "${14:-0}" <<'PYEOF'
 import json, os, sys
 from pathlib import Path
 
-base, filename, prefix, stage, source, ftype, manifest_rel, manifest_abs, exit_code, started_at, finished_at = sys.argv[1:12]
+args = sys.argv[1:15]
+(base, filename, prefix, stage, source, ftype, manifest_rel, manifest_abs,
+ exit_code, started_at, finished_at) = args[:11]
+cmd_json = args[11] if len(args) > 11 else "[]"
+data_rel = args[12] if len(args) > 12 else ""
+rebuilt = len(args) > 13 and args[13] == "1"
+if rebuilt:
+    cmd_json = "[]"
 base = Path(base)
 manifest = Path(manifest_abs)
+
+try:
+    cmd = json.loads(cmd_json)
+except (OSError, ValueError):
+    cmd = []
+if not isinstance(cmd, list):
+    cmd = []
 
 stored = {}
 if manifest.is_file():
@@ -198,7 +297,11 @@ record = {
     "error": stored.get("error", ""),
     "started_at": started_at,
     "finished_at": finished_at,
-    "manifest": manifest_rel,
+    "manifest_path": manifest_rel,
+    "data_path": data_rel,
+    "data_hash": stored.get("data_hash", ""),
+    "cmd": cmd,
+    "rebuilt": rebuilt,
 }
 
 # Mutual exclusion: clear every variant of THIS unit before writing. A
