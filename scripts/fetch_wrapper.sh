@@ -91,8 +91,8 @@ MANIFEST_ABS="$ROOT/$MANIFEST_REL"
 
 # ---- 2. checkpoint gate ----
 if [ "$OVERWRITE" -eq 1 ]; then
-  dfx::done::clear "$DONE_BASE"
-elif dfx::done::is_processed "$DONE_BASE"; then
+  dfx::done::clear "$DONE_BASE" "$FILENAME"
+elif dfx::done::is_processed "$DONE_BASE" "$FILENAME"; then
   dfx::log "SKIP ${UNIT_TAG}: checkpoint exists"
   echo -e "WRAPPER_RESULT\t6\tprocessed\t${UNIT_TAG}"
   exit 6

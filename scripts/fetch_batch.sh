@@ -100,6 +100,7 @@ region_for_type() {  # <type> -> cn|hk|us
 symbol_type_for_loop() {  # <loop name> -> darwin-symbols type
   case "$1" in
     *etf*) printf 'etf' ;;
+    *index*) printf 'index' ;;   # D21: index codes come from darwin-symbols
     *) printf 'stock' ;;
   esac
 }
@@ -110,12 +111,20 @@ load_symbols() {  # <type> <loop_name>
     region="$(region_for_type "$1")"
     stype="$(symbol_type_for_loop "$2")"
     dfx::py - "$region" "$stype" <<'PYEOF'
+import contextlib
+import io
 import sys
+
 from darwin_symbols import get_symbols
+
 region, stype = sys.argv[1], sys.argv[2]
-rows = get_symbols(region=region, type=stype)
-for r in rows:
-    print(r["symbol"])
+# The underlying clients announce themselves on stdout on a cold cache; that
+# noise must never reach the symbol list the batch loop consumes.
+sink = io.StringIO()
+with contextlib.redirect_stdout(sink):
+    rows = get_symbols(region=region, type=stype)
+for symbol in rows["symbol"]:
+    print(symbol)
 PYEOF
   elif [ -f "$SYMBOLS_SPEC" ]; then
     grep -v '^\s*$' "$SYMBOLS_SPEC" | grep -v '^\s*#'

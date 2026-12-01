@@ -249,13 +249,19 @@ def run_fetch(args: Dict[str, Any]) -> int:
         return 130
     except FetchError as exc:
         if manifest_path is not None and not dry_run:
-            writer.write_manifest_only(
-                manifest_path=manifest_path,
-                status="skipped" if exc.exit_code == EXIT_SKIP else "failed",
-                exit_code=exc.exit_code,
-                started_at=started,
-                error=str(exc),
-            )
+            # Exit 6 (parquet predates this run): an existing manifest already
+            # describes that parquet and is the wrapper's backfill evidence —
+            # clobbering it with a "failed" record would break the D19
+            # idempotent backfill. Only record when no manifest exists yet.
+            clobber = isinstance(exc, ExistsError) and manifest_path.is_file()
+            if not clobber:
+                writer.write_manifest_only(
+                    manifest_path=manifest_path,
+                    status="skipped" if exc.exit_code == EXIT_SKIP else "failed",
+                    exit_code=exc.exit_code,
+                    started_at=started,
+                    error=str(exc),
+                )
         return exc.exit_code
     except Exception as exc:  # noqa: BLE001 - mapped to the fetch-stage exit-code protocol
         code = exit_code_for_exception(exc)

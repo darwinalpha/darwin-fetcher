@@ -44,17 +44,24 @@ the four prefixes are mutually exclusive:
 | Prefix | Meaning | Processed | Retryable |
 | --- | --- | --- | --- |
 | `done.` | success with data | ✓ | |
-| `empty.` | success with an empty result (0 rows) | ✓ | |
+| `empty.` | success with an empty result (0 rows); **retriable within the same UTC day** (D22) | from the next day ✓ | same day ✓ |
 | `skip.` | permanent skip (below mindate, unsupported) | ✓ | |
 | `fail.` | failure | ✗ | ✓ |
 
-Decision rule (the shell wrapper only needs `test -f`):
+Decision rule (the wrapper matches the unit's **exact filename** — units of a
+hist/loop type share one date_key directory, so a directory-wide scan would
+mistake a sibling unit's checkpoint for this unit's):
 
-- `done.` / `empty.` / `skip.` present → the unit is processed; skip it;
+- `done.` / `skip.` present → the unit is processed; skip it;
+- `empty.` present with `finished_at` **before today (UTC)** → processed;
+  skip it. `finished_at` is today → retriable (D22: the second scheduled
+  fetch of the day re-runs units whose upstream data was not published
+  yet); it becomes terminal automatically the next day;
 - `fail.` present (or no checkpoint) → pending / to be retried;
-- A successful retry writes `done.`/`empty.` and **deletes** `fail.`
-  (mutual exclusion is guaranteed by the writer: the wrapper clears every
-  sibling variant before writing the new prefix).
+- A successful retry writes `done.`/`empty.` and **deletes** the old
+  variants of the same filename (mutual exclusion is guaranteed by the
+  writer: the wrapper clears every variant of **this unit** before writing
+  the new prefix, never touching sibling units).
 
 ## 3. Exit code → prefix mapping
 

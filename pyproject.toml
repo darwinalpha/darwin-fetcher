@@ -54,6 +54,12 @@ build-backend = "uv_build"
 module-name = "darwin_fetcher"
 module-root = "src"
 
+# Workspace co-development: resolve darwin-symbols to the local checkout so
+# fixes there (e.g. symbol dedup) are picked up without waiting for a PyPI
+# release. Extend this mapping to other darwin-* libs as needed.
+[tool.uv.sources]
+darwin-symbols = { path = "../darwin-symbols", editable = true }
+
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]

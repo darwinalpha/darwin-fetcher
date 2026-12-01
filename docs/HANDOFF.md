@@ -437,3 +437,41 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
 **测试**：87 项离线 + 新增 3 项 common.sh 用例（.env 加载/dfx::py 前缀/
 dfx::py 回退）= 90 项全绿。真实网络验证依赖本机代理状态，代理对部分
 域名（api.tushare.pro）间歇性故障时会出现连接超时，属环境问题非代码问题。
+
+### 10.9 阶段 4 拍板落地（D21/D22，2026-12-01）
+
+- **D21**：`stock_index_daily` 的指数代码**从 darwin-symbols 获取**。
+  配置改为 loop 型（`loop: loop_index_code`，merge `defaults.hist`，
+  kwargs `ts_code/{symbol} + start/end`）；`fetch_batch.sh` 的
+  `symbol_type_for_loop` 对含 `index` 的 loop 名返回 `index`，
+  `--symbols auto` 即 `get_symbols(region='cn', type='index')`
+  （12 支：上证指数/沪深300/中证500/中证1000/上证50/创业板指等）。
+  真机验证：12/12 单元 `done.`（11-20~11-30，每支 7 行）。
+- **D22**：单日重抓 `empty.` 与 `fail.` **都重试**。`empty.` 语义改为：
+  当日（UTC）可重试、隔日自动终态——适配上游数据发布延迟
+  （ohlcvault 港股日线当日晚发布、tushare 偶发空抖动）。
+  `is_processed` 按 `finished_at` 日期判定；`done-contract` 双语已同步。
+
+**过程中发现并修复的两个结构性 bug**：
+
+1. **断点作用域泄漏（严重）**：hist/loop 类型全部单元共享同一
+   `{date_key}/` 目录，而 `is_processed`/`clear`/`write` 互斥清理均为
+   目录级 glob——首个单元落 `done.` 后其余单元全部被误挡、`--overwrite`
+   会清掉兄弟单元断点、写入会删光兄弟断点。daily 类型每单元独占目录
+   故阶段 3 离线测试未暴露。修复：三者均按 `{filename}` 精确作用域；
+   新增 2 个回归测试（共享目录兄弟互不干扰、写入保留兄弟断点）。
+2. **exit 6 覆写 manifest**：存在性门（parquet 已存在）触发时，
+   `run_fetch` 的 FetchError 分支把已有成功/空 manifest 覆写成
+   `failed`，破坏 D19 幂等补录的证据链。修复：exit 6 且 manifest 已存在
+   时**不写** manifest-only 记录。
+
+**配套变更**：
+
+- darwin-symbols `normalize_tickflow` 补 symbol 去重（上游 universe 重叠
+  导致 `01541.HK` 重复、整个 symbols 加载失败）；fetcher 的 pyproject 增
+  `[tool.uv.sources]` 将 darwin-symbols 指向本地 checkout（editable），
+  以便修复即时生效——后续可将该模式推广到其余 darwin-* 库。
+- `fetch_batch.sh` 的 symbols heredoc：按 DataFrame 列迭代（原按 dict
+  迭代拿到的是列名），并用 `redirect_stdout` 隔离冷缓存时 tickflow/
+  ohlcvault 客户端打到 stdout 的横幅，避免污染 symbol 列表。
+- 测试：96 项离线全绿（+2 作用域回归用例）。

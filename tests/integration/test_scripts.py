@@ -113,6 +113,86 @@ class TestDoneLib:
         )
         assert r.stdout.strip() == "/r/data/done/fetch/baostock/stock_daily/20261127"
 
+    def test_is_processed_empty_same_day_retriable(self, tmp_path, env):
+        # D22: empty. written today is retriable; an older empty. is terminal.
+        old_base = tmp_path / "old"
+        new_base = tmp_path / "new"
+        old_base.mkdir(); new_base.mkdir()
+        (old_base / "empty.20261127.json").write_text(
+            json.dumps({"finished_at": "2020-01-01T00:00:00Z"}), encoding="utf-8")
+        import datetime as _dt
+        today = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+        today_json = json.dumps({"finished_at": f"{today}T10:00:00Z"})
+        (new_base / "empty.20261127.json").write_text(today_json, encoding="utf-8")
+        r = run_bash_inline(
+            'echo "old=$(dfx::done::is_processed {old}; echo $?)"'
+            '; echo "new=$(dfx::done::is_processed {new}; echo $?)"'
+            .format(old=old_base.as_posix(), new=new_base.as_posix()),
+            env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "old=0" in r.stdout  # terminal
+        assert "new=1" in r.stdout  # today's empty: retriable
+
+    def test_checkpoint_scoped_to_filename(self, tmp_path, env):
+        # Hist/loop units share one date_key directory; a sibling's checkpoint
+        # must never gate (or be wiped by) another unit.
+        base = tmp_path / "shared"
+        base.mkdir()
+        (base / "done.000300.SH.json").write_text("{}", encoding="utf-8")
+        r = run_bash_inline(
+            'echo "sibling=$(dfx::done::is_processed {base} 000905.SH; echo $?)"'
+            '; echo "self=$(dfx::done::is_processed {base} 000300.SH; echo $?)"'
+            '; dfx::done::clear {base} 000905.SH; '
+            'echo "after_clear_self=$(test -f {base}/done.000300.SH.json && echo 0 || echo 1)"'
+            .format(base=base.as_posix()),
+            env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "sibling=1" in r.stdout   # sibling not blocked
+        assert "self=0" in r.stdout      # own checkpoint blocks
+        assert "after_clear_self=0" in r.stdout  # scoped clear kept sibling
+
+    def test_write_mutex_keeps_siblings(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"
+        manifest = root / "data/raw/baostock/stock_hist/20261120_20261130/000300.SH.parquet.meta.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(
+            json.dumps({"status": "success", "rows": 5, "error": ""}), encoding="utf-8")
+        base = root / "data/done/fetch/baostock/stock_hist/20261120_20261130"
+        base.mkdir(parents=True)
+        (base / "done.000905.SH.json").write_text("{}", encoding="utf-8")
+        mrel = "data/raw/baostock/stock_hist/20261120_20261130/000300.SH.parquet.meta.json"
+        r = run_bash_inline(
+            'dfx::done::write {base} 000300.SH "done." fetch baostock stock_hist '
+            '"{mrel}" "{mabs}" 0 "S" "F" >/dev/null; '
+            'echo "sibling_kept=$(test -f {base}/done.000905.SH.json && echo 0 || echo 1)"'
+            .format(base=base.as_posix(), mrel=mrel, mabs=manifest.as_posix()),
+            env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "sibling_kept=0" in r.stdout
+
+    def test_is_processed_done_and_skip_terminal(self, tmp_path, env):
+        done_base = tmp_path / "d"; done_base.mkdir()
+        skip_base = tmp_path / "s"; skip_base.mkdir()
+        (done_base / "done.20261127.json").write_text("{}", encoding="utf-8")
+        (skip_base / "skip.20261127.json").write_text("{}", encoding="utf-8")
+        fail_base = tmp_path / "f"; fail_base.mkdir()
+        (fail_base / "fail.20261127.json").write_text(
+            json.dumps({"finished_at": "2020-01-01T00:00:00Z"}), encoding="utf-8")
+        r = run_bash_inline(
+            'echo "done=$(dfx::done::is_processed {d}; echo $?)"'
+            '; echo "skip=$(dfx::done::is_processed {s}; echo $?)"'
+            '; echo "fail=$(dfx::done::is_processed {f}; echo $?)"'
+            .format(d=done_base.as_posix(), s=skip_base.as_posix(),
+                    f=fail_base.as_posix()),
+            env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "done=0" in r.stdout and "skip=0" in r.stdout
+        assert "fail=1" in r.stdout  # fail. is always retriable
+
     def test_write_reads_manifest_and_is_mutex(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"
         manifest = root / "data/raw/baostock/stock_daily/20261127/20261127.parquet.meta.json"

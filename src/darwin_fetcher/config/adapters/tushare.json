@@ -120,13 +120,15 @@
         }
       },
       "stock_index_daily": {
-        "merge": "${this.fetch.defaults.daily}",
-        "help": "CN index daily bar for one date (backup to baostock single)",
+        "merge": "${this.fetch.defaults.hist}",
+        "loop": "loop_index_code",
+        "help": "One CN index's daily bar history (D21: index codes come from darwin-symbols; backup to baostock single)",
         "method": "index_daily",
         "mindate": "2004-01-01",
         "kwargs": {
           "ts_code": "{symbol}",
-          "trade_date": "{date_c}"
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}"
         }
       },
       "stock_index_basic_daily": {
