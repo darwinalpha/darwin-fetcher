@@ -1,0 +1,50 @@
+{
+  "mount": "adapter.massive",
+  "import": ["../adapter.json"],
+  "auth": {
+    "type": "api_key",
+    "required": true,
+    "env": "MASSIVE_API_KEY",
+    "help": "Massive (Polygon.io) REST key, read from environment at runtime"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 12
+    },
+    "types": {
+      "stock_us_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All US stocks' raw daily OHLCV for one date (grouped, one call)",
+        "method": "grouped",
+        "kwargs": {
+          "date": "{date}",
+          "adjusted": false,
+          "include_otc": false
+        }
+      },
+      "stock_us_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One US stock's raw daily history (adjusted=false)",
+        "method": "aggs",
+        "loop": "loop_symbols_from_stock_code",
+        "kwargs": {
+          "ticker": "{symbol}",
+          "start_date": "{start_date}",
+          "end_date": "{end_date}",
+          "adjusted": false
+        }
+      },
+      "stock_us_code_meta": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "US stock tickers metadata (type=CS excludes ETFs and delisted)",
+        "method": "tickers",
+        "kwargs": {
+          "market": "stocks",
+          "type": "CS",
+          "active": true,
+          "limit": 1000
+        }
+      }
+    }
+  }
+}

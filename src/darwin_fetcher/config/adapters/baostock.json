@@ -1,0 +1,126 @@
+{
+  "mount": "adapter.baostock",
+  "import": ["../adapter.json"],
+  "fetch": {
+    "rate_limit": {
+      "interval": 6
+    },
+    "types": {
+      "stock_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All A-share instruments' daily K line for one date",
+        "method": "query_daily_history_k_AStock",
+        "kwargs": {
+          "date": "{date}"
+        }
+      },
+      "stock_adj_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All A-share instruments' adjustment factors for one date",
+        "method": "query_daily_adjust_factor",
+        "kwargs": {
+          "date": "{date}"
+        }
+      },
+      "stock_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's daily history",
+        "method": "query_history_k_data_plus",
+        "loop": "loop_symbols_from_stock_code_no_bj",
+        "kwargs": {
+          "code": "{symbol}",
+          "start_date": "{start_date}",
+          "end_date": "{end_date}",
+          "fields": "date,code,open,high,low,close,preclose,volume,amount,turn,pctChg,peTTM,pbMRQ,psTTM,pcfNcfTTM,isST,tradestatus,adjustflag",
+          "frequency": "d",
+          "adjustflag": "3"
+        }
+      },
+      "stock_adj_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's adjustment-factor history",
+        "method": "query_adjust_factor",
+        "loop": "loop_symbols_from_stock_code_no_bj",
+        "kwargs": {
+          "code": "{symbol}",
+          "start_date": "{start_date}",
+          "end_date": "{end_date}"
+        }
+      },
+      "stock_index_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One index's daily history",
+        "method": "query_history_k_data_plus",
+        "mindate": "2005-01-01",
+        "loop": "loop_index_code",
+        "kwargs": {
+          "code": "{symbol}",
+          "fields": "date,code,open,high,low,close,preclose,volume,amount,pctChg",
+          "start_date": "{start_date}",
+          "end_date": "{end_date}",
+          "frequency": "d"
+        }
+      },
+      "stock_index_single": {
+        "merge": "${this.fetch.defaults.single}",
+        "help": "One index's daily data for one date",
+        "method": "query_history_k_data_plus",
+        "loop": "loop_index_code",
+        "kwargs": {
+          "code": "{symbol}",
+          "fields": "date,code,open,high,low,close,preclose,volume,amount,pctChg",
+          "start_date": "{date}",
+          "end_date": "{date}",
+          "frequency": "d"
+        }
+      },
+      "stock_code_meta": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "All stock instruments for one date (metadata)",
+        "method": "query_all_stock",
+        "kwargs": {
+          "day": "{date}"
+        }
+      },
+      "etf_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All ETFs' daily K line for one date",
+        "method": "query_daily_history_k_ETF",
+        "mindate": "2026-01-05",
+        "kwargs": {
+          "date": "{date}"
+        }
+      },
+      "stock_hist_5m": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's 5-minute history (manual, research use)",
+        "method": "query_history_k_data_plus",
+        "loop": "loop_symbols_from_stock_code_no_bj",
+        "enabled": false,
+        "kwargs": {
+          "code": "{symbol}",
+          "start_date": "{start_date}",
+          "end_date": "{end_date}",
+          "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag",
+          "frequency": "5",
+          "adjustflag": "3"
+        }
+      },
+      "stock_single_5m": {
+        "merge": "${this.fetch.defaults.single}",
+        "help": "One stock's 5-minute data for one date (manual, research use)",
+        "method": "query_history_k_data_plus",
+        "loop": "loop_symbols_from_stock_code_no_bj",
+        "enabled": false,
+        "kwargs": {
+          "code": "{symbol}",
+          "start_date": "{date}",
+          "end_date": "{date}",
+          "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag",
+          "frequency": "5",
+          "adjustflag": "3"
+        }
+      }
+    }
+  }
+}

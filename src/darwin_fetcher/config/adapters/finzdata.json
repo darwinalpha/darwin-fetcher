@@ -1,0 +1,65 @@
+{
+  "mount": "adapter.finzdata",
+  "import": ["../adapter.json"],
+  "auth": {
+    "type": "api_key",
+    "required": true,
+    "env": "FINZDATA_API_KEY",
+    "multi": true,
+    "help": "FinzData key(s), comma-separated for rotation; read from environment at runtime"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 0
+    },
+    "types": {
+      "stock_us_adj_daily": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One US stock's daily prices with dividends+splits adjustment (adjust=all); REST per symbol, multi-key rotation",
+        "method": "prices",
+        "loop": "loop_symbols_from_stock_code",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "start_date": "{start_date}",
+          "end_date": "{end_date}",
+          "adjust": "all"
+        }
+      },
+      "stock_us_profile": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "One US stock's company profile (sector/industry/country/IPO)",
+        "method": "profile",
+        "loop": "loop_symbols_from_stock_code",
+        "path_dir": "{source}/{type}",
+        "filename": "{symbol}",
+        "cli_args": ["symbol"],
+        "kwargs": {
+          "symbol": "{symbol}"
+        }
+      },
+      "stock_us_fundamentals": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "One US stock's SEC XBRL fundamentals as reported (concept optional)",
+        "method": "fundamentals",
+        "loop": "loop_symbols_from_stock_code",
+        "path_dir": "{source}/{type}",
+        "filename": "{symbol}",
+        "cli_args": ["symbol"],
+        "kwargs": {
+          "ticker": "{symbol}"
+        }
+      },
+      "stock_us_valuation": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One US stock's daily valuation metrics (market cap, PE/PB/PS, EV/EBITDA, div yield)",
+        "method": "valuation",
+        "loop": "loop_symbols_from_stock_code",
+        "kwargs": {
+          "ticker": "{symbol}",
+          "start_date": "{start_date}",
+          "end_date": "{end_date}"
+        }
+      }
+    }
+  }
+}

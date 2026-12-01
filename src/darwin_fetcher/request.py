@@ -1,0 +1,186 @@
+"""Build a darwin-collector CollectRequest from rendered config + CLI args."""
+
+from __future__ import annotations
+
+import re
+from datetime import date, timedelta
+from typing import Any, Dict
+
+from darwin_calendar import DATES_LIST
+from darwin_collector import CollectRequest, Policies
+from darwin_collector.policies import RateLimitPolicy
+
+from .dates import normalize_date_input
+from .errors import ConfigError
+
+_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
+
+# All date-like parameters preprocessed by the fetch pipeline, matching the
+# reference implementation's DATES_LIST: date / year / month / start_date /
+# end_date. ``year`` and ``month`` may stay non-ISO (e.g. "2026", "2026-11"),
+# so normalization is best-effort per key.
+DATES_KEYS: tuple[str, ...] = tuple(DATES_LIST)
+
+
+def canonicalize_param_keys(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Map CLI kebab-case keys to the snake_case names used by templates/SDK."""
+    return {key.replace("-", "_"): value for key, value in params.items()}
+
+
+def normalize_dates_in_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize every date-like value in DATES_LIST to ISO form where possible.
+
+    ``date`` / ``start_date`` / ``end_date`` must be full dates and are
+    normalized to YYYY-MM-DD. ``year`` / ``month`` values that cannot be parsed
+    as a full date are left untouched (e.g. "2026", "2026-11").
+    """
+    result = dict(params)
+    for key in DATES_KEYS:
+        value = result.get(key)
+        if isinstance(value, str) and value:
+            try:
+                result[key] = normalize_date_input(value)
+            except ValueError:
+                # Partial dates such as year="2026" or month="2026-11" are
+                # legitimate path variables; keep them verbatim.
+                pass
+    return result
+
+
+def expand_date_range_in_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Populate start_date/end_date from ``date`` when they are absent.
+
+    Mirrors the reference CLI's ``expand_date_to_range`` Action: a single-date
+    type still carries an end_date, which is what the mindate gate compares.
+    Explicit start_date/end_date values always win.
+    """
+    result = dict(params)
+    date = result.get("date")
+    if isinstance(date, str) and date:
+        if result.get("start_date") is None:
+            result["start_date"] = date
+        if result.get("end_date") is None:
+            result["end_date"] = date
+    return result
+
+
+def ensure_year_month_in_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Derive year / month / day from date, falling back to start_date."""
+    result = dict(params)
+    source = result.get("date") or result.get("start_date")
+    if isinstance(source, str):
+        parts = source.split("-")
+        if len(parts) == 3:
+            result.setdefault("year", parts[0])
+            result.setdefault("month", f"{parts[0]}-{parts[1]}")
+            result.setdefault("day", parts[2])
+    return result
+
+
+def compact_dates_in_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Add compact ``YYYYMMDD`` variants for every DATES_LIST key present.
+
+    ``date_c`` serves daily/meta/single, ``start_date_c`` / ``end_date_c``
+    serve hist, and ``year_c`` / ``month_c`` remain available for path templates.
+    Partial values (year="2026") are compacted verbatim.
+    """
+    result = dict(params)
+    for key in DATES_KEYS:
+        value = result.get(key)
+        if isinstance(value, str) and value:
+            compact = value.replace("-", "")
+            result.setdefault(f"{key}_c", compact)
+    return result
+
+
+def ensure_exclusive_end_in_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Derive ``end_date_next`` (end_date + 1 day) for APIs with exclusive end.
+
+    Some providers (notably yfinance) treat the ``end`` bound as exclusive: a
+    single-date request ``start=end=D`` returns no rows. Templates that need an
+    inclusive last day can use ``{end_date_next}`` while path templates keep
+    using the original compact ``end_date_c``.
+    """
+    result = dict(params)
+    end_date = result.get("end_date")
+    if isinstance(end_date, str):
+        try:
+            year, month, day = (int(part) for part in end_date.split("-"))
+            result["end_date_next"] = (date(year, month, day) + timedelta(days=1)).isoformat()
+        except (ValueError, TypeError):
+            pass
+    return result
+
+
+def render_template(value: Any, context: Dict[str, Any]) -> Any:
+    """Render ``{name}`` placeholders recursively; raise on unresolved ones."""
+    if isinstance(value, str):
+        def replace(match: re.Match[str]) -> str:
+            key = match.group(1)
+            if key not in context:
+                raise ConfigError(f"Unresolved template placeholder: {{{key}}}")
+            return str(context[key])
+
+        rendered = _PLACEHOLDER.sub(replace, value)
+        if _PLACEHOLDER.search(rendered):
+            raise ConfigError(f"Unrendered template value: {value}")
+        return rendered
+    if isinstance(value, dict):
+        return {k: render_template(v, context) for k, v in value.items()}
+    if isinstance(value, list):
+        return [render_template(v, context) for v in value]
+    return value
+
+
+def build_request(
+    *,
+    source: str,
+    type_config: Dict[str, Any],
+    cli_args: Dict[str, Any],
+    rate_limit: Dict[str, Any] | None = None,
+    credentials: Dict[str, Any] | None = None,
+) -> CollectRequest:
+    """Construct a CollectRequest for one collection task.
+
+    Normalization order is semantic and follows the reference implementation:
+    ISO dates -> derived year/month -> compact variants -> template rendering.
+    """
+    params: Dict[str, Any] = {
+        key: value
+        for key, value in canonicalize_param_keys(cli_args).items()
+        if value is not None and key not in ("source", "type", "root")
+    }
+    params = normalize_dates_in_params(params)
+    params = expand_date_range_in_params(params)
+    params = ensure_year_month_in_params(params)
+    params = compact_dates_in_params(params)
+    params = ensure_exclusive_end_in_params(params)
+
+    kwargs = render_template(type_config.get("kwargs", {}), params)
+    rate_limit = rate_limit or type_config.get("rate_limit") or {}
+    interval = rate_limit.get("interval")
+    policies = Policies(
+        rate_limit=RateLimitPolicy(interval_ms=int(interval) * 1000) if interval else RateLimitPolicy()
+    )
+
+    return CollectRequest(
+        source=source,
+        method=str(type_config.get("method", "")),
+        params=kwargs,
+        credentials=credentials,
+        policies=policies,
+        fake=bool(cli_args.get("dry-run", False)),
+    )
+
+
+__all__ = [
+    "DATES_KEYS",
+    "canonicalize_param_keys",
+    "normalize_dates_in_params",
+    "expand_date_range_in_params",
+    "ensure_year_month_in_params",
+    "compact_dates_in_params",
+    "ensure_exclusive_end_in_params",
+    "render_template",
+    "build_request",
+]

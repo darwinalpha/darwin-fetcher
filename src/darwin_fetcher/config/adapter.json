@@ -1,0 +1,50 @@
+{
+  "mount": "adapter",
+  "auth": {
+    "type": "none",
+    "required": false
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 0
+    },
+    "defaults": {
+      "daily": {
+        "category": "daily",
+        "exchange": "SSE",
+        "path_dir": "{source}/{type}/{date_c}",
+        "enabled": true,
+        "filename": "{date_c}",
+        "cli_args": ["date"]
+      },
+      "hist": {
+        "category": "hist",
+        "exchange": "SSE",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "enabled": true,
+        "filename": "{symbol}",
+        "cli_args": ["symbol", "start_date", "end_date"],
+        "loop": "loop_symbols_from_stock_code",
+        "item_arg": "symbol"
+      },
+      "meta": {
+        "category": "meta",
+        "exchange": "SSE",
+        "path_dir": "{source}/{type}/{date_c}",
+        "enabled": true,
+        "filename": "{type}",
+        "cli_args": ["date"]
+      },
+      "single": {
+        "category": "single",
+        "exchange": "SSE",
+        "path_dir": "{source}/{type}/{date_c}",
+        "enabled": true,
+        "filename": "{symbol}",
+        "cli_args": ["date", "symbol"],
+        "loop": "loop_symbols_from_stock_code",
+        "item_arg": "symbol"
+      }
+    }
+  }
+}

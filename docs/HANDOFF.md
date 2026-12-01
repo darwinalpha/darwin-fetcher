@@ -1,0 +1,360 @@
+# darwin 数据抓取体系重构 — 交接文档
+
+> 生成时间：2026-11-30。适用对象：接手本任务的另一台机器上的 WorkBuddy。
+> 本文自包含：不需要阅读历史对话即可继续工作。
+
+## 0. 一句话现状与接手第一动作
+
+**结论**：单任务采集链路已完成并验证（4 个数据源、20 个启用类型全部真实下载冒烟通过），**唯一阻塞项是批量 `loop` 尚未实现**——配置里已声明 `loop`/`item_arg`，但 `run_fetch` 完全忽略它们。
+
+接手第一动作：向用户确认第 6 节的 4 个决策点，然后实现 `run_loop`。**在用户确认前不要写实现代码**（该项目的硬约定：每一步先讨论、确认后再编码）。
+
+---
+
+## 1. 任务背景与目标
+
+### 1.1 起源
+
+用户要求重写旧 `darwin-fetch/`（只读参考实现），构建独立的 `darwin-fetcher`。旧实现是 shell 编排 + 内嵌 Python 适配器，新实现改为 Python 应用 + 已发布的 `darwin-*` 库依赖。
+
+### 1.2 范围边界（必须遵守）
+
+- 只做 **fetch（采集）阶段**；清洗/合并已是独立库 `darwin-cleaner` / `darwin-merger`，入库不在范围。
+- 旧 `darwin-fetch/` 及其他所有项目目录**只读**，只允许修改 `darwin-fetcher/`（以及单独发布的 `darwin-calendar` / `darwin-collector` / `darwin-symbols`）。
+- 不做 shell 批量层（早期计划曾打算用 `darwin-shell` 写 `fetch_batch.sh`，后续决策改为在 fetcher 的 Python 层实现 loop）。
+- Python `>=3.12`，CLI 参数统一 kebab-case（`--dry-run`、`--list-types`），旧名 `--fake` 已废弃。
+- 密钥永不进代码/文档/日志；运行时从环境变量读取。
+
+### 1.3 工作方式约定（用户明确要求）
+
+- **先讨论、明确后再写代码**；有歧义就列出问，不替用户做假设。
+- 简洁回答：先结论，后解释；需要时再给推理。
+- 一个对话里已允许的操作无需再问；临时文件可直接删，其他文件删除需确认。
+- 外科手术式修改；DRY 但不过度抽象；依赖越少越好；关键路径必须有测试；公开接口写 docstring；注释解释"为什么"。
+- 所有新决策记入文档。
+
+---
+
+## 2. 项目地图
+
+| 目录 | 角色 | 本地版本 | PyPI 最新（2026-11-30 核实） | git 状态 |
+| --- | --- | --- | --- | --- |
+| `darwin-fetcher/` | **主战场**：单任务采集应用 | 0.1.0 | **未发布（404）** | 仅 Initial commit，全部新文件 untracked，**未提交** |
+| `darwin-collector/` | SDK 调用、策略、类型化异常 | 0.1.4 | 0.1.4 ✅ | clean，已发布 |
+| `darwin-calendar/` | 交易日查询与日期工具 | 0.1.0 | 0.1.0 ✅ | clean，已发布 |
+| `darwin-symbols/` | 缓存式 A/港/美股代码表 | 0.1.0 | 0.1.0 ✅ | clean，已发布 |
+| `darwin-fetch/` | 旧参考实现，**只读** | — | — | — |
+| `darwin-cli` / `darwin-config` / `darwin-logger` / `darwin-shell` | 已发布依赖 | — | 0.3.2 / 0.3.3 / 0.1.3 / 0.1.0 | — |
+
+> `darwin-common`（旧实现使用）**未发布到 PyPI**，其能力由 `darwin-config`/`darwin-cli`/`darwin-logger` + 本地薄 parquet 写入器替代。
+
+---
+
+## 3. 已完成工作（按库）
+
+### 3.1 darwin-calendar 0.1.0（已发布）
+
+- 文件：`src/darwin_calendar/{__init__,constants,exceptions,core,format,chunks,ranges}.py`。
+- 公共 API：`is_trading_day`、`previous_trading_days`、`trading_days_in_range`、`next_trading_day`、`get_last_trading_day`、`get_calendar`、`compact_date`、`normalize_date_input`、`parse_flexible_date`、`chunk_days_range`、`chunk_months_range`、常量 `CST` / `DATES_LIST` / `DATES_SINGLE` / `DATES_RANGE`。
+- 基于 `exchange_calendars>=4.13`，不分发静态日历数据；XSHG 覆盖自 1990-12-03 起。
+
+### 3.2 darwin-collector 0.1.4（已发布）
+
+- 适配器子包：`baostock` / `massive` / `finzdata` / `yfinance` / `tushare` / `ftshare` / `tickflow` / `ohlcvault`。
+- 新增 `MassiveAdapter`（需 `from darwin_collector.adapters.massive import MassiveAdapter`）。
+- `CollectRequest(method, params, policies, credentials, fake)`；`AdapterManager`；`DataFrame.attrs`；KeyPool 支持逗号分隔多 key 轮转。
+- 全量测试 150 passed。`option_chain` 有参数/返回值缺陷（应传 `date` 且返回 `Options` 对象），**用户明确要求先忽略**。
+
+### 3.3 darwin-symbols 0.1.0（已发布）
+
+- 公共 API：`get_symbols(region=None, exchange=None, type=None, symbol=None)`、`lookup`、`snapshot_info`、`update`、`get_static_codes`。
+- `region`：`cn`/`us`/`hk`；`type`：`stock`/`etf`/`index`/`commodity`。
+- `symbol` 主键是**源原生代码**：A股 `600000.SH`、港股 `00005.HK`、美股 `AAPL.US`、指数 `100.DJIA`。这是 loop 映射的关键输入（见 6.5）。
+- `get_symbols` 首次调用自动下载并缓存（7 天 TTL），缓存位置 `platformdirs.user_cache_dir("darwin-symbols")`。
+- 默认不按 `list_date`/`delist_date` 过滤（避免幸存者偏差），由调用方显式决定。
+- **重要**：`darwin-fetcher/pyproject.toml` 目前**尚未声明** `darwin-symbols` 依赖，实现 loop 前必须补上。
+
+### 3.4 darwin-fetcher 0.1.0（本地未提交、未发布）
+
+四源配置与真实下载均已验证：
+
+| 源 | 启用类型 | 说明 |
+| --- | --- | --- |
+| baostock | 8 | `stock_daily`、`stock_adj_daily`、`stock_hist`、`stock_adj_hist`、`stock_index_hist`、`stock_index_single`、`stock_code_meta`、`etf_daily`；另有 `stock_hist_5m`、`stock_single_5m` 禁用 |
+| massive | 3 | `stock_us_daily`（grouped，一次取全市场原始 OHLCV）、`stock_us_hist`（逐 symbol）、`stock_us_code_meta` |
+| finzdata | 4 | `stock_us_adj_daily`（`adjust=all` 含分红+拆股复权，REST 逐 symbol，多 key）、`stock_us_profile`、`stock_us_fundamentals`、`stock_us_valuation` |
+| yfinance | 5 | `stock_us_daily`（`download(auto_adjust=false)`，保留 `Close`+`Adj Close`）、`stock_us_hist`、`stock_us_info`、`stock_us_actions`、`stock_us_financials`；`stock_us_1m` 禁用 |
+
+合计 **23 个配置类型（20 启用、3 禁用）**。真实下载验证：Massive 12,468 行、FinzData adj `282.117`、yfinance 各启用类型 exit=0；离线测试历史记录 60 passed。
+
+---
+
+## 4. darwin-fetcher 代码结构
+
+### 4.1 文件职责
+
+```
+src/darwin_fetcher/
+├── __init__.py           版本号
+├── constants.py          退出码协议、SCHEMA_VERSION="1"、CONFIG_DIR、SHARE_DIR
+├── errors.py             FetchError 层次 + exit_code_for_exception()
+├── dates.py              darwin-calendar 的薄封装
+├── config_loader.py      darwin-config DSL 加载 + 配置访问器
+├── request.py            日期预处理链 + build_request()
+├── fetcher.py            run_fetch()：单任务编排（核心）
+├── writer.py             parquet + manifest 原子写
+├── cli.py                CliApp 构建、main()
+├── actions/
+│   ├── load_type_params.py   校验 source/type，动态注入参数
+│   └── print_types.py
+├── share/fetch.py        thin script entry（sys.exit(main())）
+└── config/
+    ├── app.json                  mount="" 全局设置
+    ├── fetcher.json              mount="fetcher"：sources/storage/cli
+    ├── adapter.json              mount="adapter"：公共 defaults + auth
+    └── adapters/{baostock,massive,finzdata,yfinance}.json
+tests/
+├── conftest.py, fakes/fake_adapter.py
+├── unit/{test_config,test_credentials,test_errors,test_request,test_writer}.py
+├── integration/{test_fetch_pipeline,test_live_baostock}.py
+└── contract/test_contracts.py
+```
+
+### 4.2 配置 DSL（关键坑）
+
+- 加载顺序**必须**是两步：`init_config(files=[str(app.json)])` → 再对每个带 `mount` 的文件 `add_config(str(path))`。用 `init_config(files=[...])` 加载全部会静默忽略 in-file `mount`。
+- `init_config(files=...)` 只接受 `str`，不接受 `pathlib.Path`（会报错）。
+- `_MOUNTED_FILES` 顺序：`fetcher.json`、`adapter.json`、`adapters/baostock.json`、`adapters/massive.json`、`adapters/finzdata.json`、`adapters/yfinance.json`。
+- DSL 支持 `mount`、`import`、`merge: ${this...}`、`${root...}`；用户配置文件最后加载以覆盖默认值。
+- 访问器：`config_loader.type_config()` / `list_types()` / `sources()` / `setting()` / `auth_config()` / `cli_args()` / `other_args()` / `cli_constraints()`。
+
+### 4.3 日期预处理链（`request.py`）
+
+顺序不可随意调整：`canonicalize_param_keys`（kebab→snake）→ `normalize_dates_in_params` → `expand_date_range_in_params`（由 `date` 派生 start/end）→ `ensure_year_month_in_params` → `compact_dates_in_params` → `ensure_exclusive_end_in_params`（派生 `end_date_next`，供 yfinance 的 exclusive end）→ `render_template`。
+
+`DATES_KEYS` 来自 `darwin_calendar.DATES_LIST`。未解析的占位符抛 `ConfigError`。
+
+### 4.4 数据契约
+
+- 路径：`{raw_dir}/{source}/{path_dir}/{filename}.parquet`，`raw_dir = ${root.storage.data}/raw`。
+- `path_dir` 公共模板含 `{source}`，**不含 `{year}`**：
+  - daily/single/meta：`{source}/{type}/{date_c}`
+  - hist：`{source}/{type}/{start_date_c}_{end_date_c}`
+- `filename`：daily=`{date_c}`、hist/single=`{symbol}`、meta=`{type}`。
+- 每个 parquet 旁有 `<parquet>.meta.json`（manifest 扁平字段 + `schema_version="1"`），字段含 `run_id`、`status`、`exit_code`、`rows`、`columns`、`data_path`、`data_hash`、`data_size_bytes`、`started_at`、`finished_at`、`duration_seconds`。
+- writer 通用修复：非默认索引先 `reset_index()`；列名写盘/manifest 前统一 `str(c)`（解决 yfinance financials 的 `Timestamp` 列名导致 JSON 序列化失败）。
+
+### 4.5 凭据
+
+- `auth_config(source)` 读取 `adapter.{source}.auth`；`env` 字段给出环境变量名；运行时 `os.environ.get()`；**绝不打印 key 值**。
+- `required=true` 但无 key → `ConfigError`。
+- 逗号分隔多 key 原样传 `credentials={"api_key": value}`，由 collector KeyPool 拆分轮转（FinzData 免费层每 key 每天 1000 次）。
+- `.env` 文件位置：`darwin-fetcher/.env`，含 `TUSHARE_TOKEN` / `TICKFLOW_TOKEN` / `FTSHARE_API_KEY` / `FINZDATA_API_KEY` / `MASSIVE_API_KEY`（**值不得写入任何文档或代码**）。
+
+### 4.6 CLI
+
+- console script：`darwin-fetch = darwin_fetcher.cli:main`。
+- 参数在 `fetcher.json` 的 `cli.cli_args` / `cli.other_args` 定义；`--type` 用 `load_type_params` action 动态注入 `symbol`/`start-date`/`end-date`。
+- `--list-types` 在 `run_fetch()` 内处理而非 Action：`darwin-cli 0.3.2` 中 bool Action 默认 False 会阻止 `--help` 短路。`--type` 也非必填（否则与 `--list-types` 冲突），由 `run_fetch` 校验。
+- 退出码：`0` OK、`1` 错误、`2` 配置、`3` 网络/限流、`4` 认证、`5` skip(mindate)、`6` exists、`7` unsupported、`130` 中断。
+
+---
+
+## 5. 关键决策记录（含理由）
+
+1. **只做 fetch，先 baostock；再逐个源真实下载验证**。避免一次性迁移全部类型导致不可验证。
+2. **配置由 `darwin-config` DSL 表达**，不沿用旧实现的 JSON 加载器（半兼容会成维护陷阱）。
+3. **交易日历独立为 `darwin-calendar` 并发布**，不迁旧 `stock_calendar` 类型。
+4. **Python ≥3.12**；CLI 统一 kebab-case；`--fake` 改名 `--dry-run`。
+5. **公共 `path_dir` 含 `{source}`、去掉 `{year}`**；保留 parquet + manifest 契约以便现有 `data/` 断点可读。
+6. **Massive 一次拿全市场原始 OHLCV**；`adjusted=true` 只调拆股、不调分红，因此全复权价交给 FinzData。
+7. **FinzData 不设 `stock_us_daily`**（原始日线由 Massive 提供）；用多 key 采集 `adjust=all` 复权价。MCP `get_bars` 不返回复权价且忽略 `adjust`，故用 REST。
+8. **yfinance 按优先级接入单日截面/adj/日线/画像/actions/financials；禁用 1m**；后按用户反馈删除 `stock_us_adj_daily`——`stock_us_daily` 已同时保留 `Close` 与 `Adj Close`。
+9. **MCP 调研结论**：MCP 作为独立数据服务，不融入 collector 的采集链路。
+10. **三市场收盘后最早全市场截面**：A股/港股东财快照，美股 Massive grouped EOD；无单一源覆盖三市场。AKShare 确实自动翻页但依赖重，建议自写轻量分页（尚未实现）。
+11. **不做 shell 批量层**；loop 在 fetcher 的 Python 层实现（与早期 `darwin-shell` 计划不同，以本条为准）。
+
+---
+
+## 6. 当前唯一阻塞项：loop 未实现
+
+### 6.1 旧 fetch 的 loop 机制（可参考的语义）
+
+只读参考实现的以下文件：
+
+- `darwin-fetch/scripts/lib/loop.sh`：定义 `loop_*` 函数，从 `scripts/conf/*.csv` 读代码表。关键函数：
+  - `loop_symbols_from_stock_code` / `loop_stock_code`：A股全部股票
+  - `loop_symbols_from_stock_code_no_bj`：排除 BJ（baostock 不支持）
+  - `loop_index_code`、`loop_us_stock_code`、`loop_hk_stock_code`、`loop_etf_code`、`loop_trade_date` 等
+- `darwin-fetch/scripts/lib/fetch_common.sh:get_items_for_type()`（约 447 行）：解析类型的 `loop` 函数名 → 取全量 items → 读 `data/done/fetch/{source}/{type}/{date_key}` 下的 `*.json` / `skip.*.json`（排除 `fail.*`）作为 done_set → 输出差集 pending。
+- `darwin-fetch/scripts/lib/batch.sh:batch_run()`（约 212 行）：三层循环 outer(日期) × middle(type) × inner(symbol)，支持 `--limit_outer/middle/inner`、`--max_failures`、`--inner-provider`。
+- `darwin-fetch/scripts/fetch_batch.sh`（约 154 行）：用 `types_parse_param "$line" item_arg`，把 inner 项注入 `--$item_arg $item`。
+- `darwin-fetch/src/darwin_fetch/fetchers/actions/print_types.py`：机器行格式含 `loop=FUNC,item_arg=ARG`。
+
+### 6.2 新 fetcher 现状
+
+- 配置里**已声明但未实现**：`config/adapter.json` 的 `defaults.hist` 与 `defaults.single` 含 `"loop": "loop_symbols_from_stock_code"`、`"item_arg": "symbol"`；各源类型也声明了具体 loop 名（如 baostock `stock_hist` 用 `loop_symbols_from_stock_code_no_bj`，`stock_index_hist` 用 `loop_index_code`）。
+- `fetcher.py:run_fetch()` 完全忽略 `loop`/`item_arg`，只做单任务；`README.cn.md` 第 55 行仍写"由调用方逐 symbol 跑"；设计文档明确"future batch tier will expand symbols"。
+- 已具备可复用基础：`run_fetch()` 单任务编排、退出码协议、`EXIT_EXISTS`（文件存在即跳过，可作幂等/断点）、writer 的 manifest。
+
+### 6.3 建议实现方案（待用户确认后执行）
+
+1. 在 `darwin-fetcher/pyproject.toml` 增加 `darwin-symbols>=0.1.0,<0.2`。
+2. 新增 `src/darwin_fetcher/loop.py`：`run_loop(args)` 读取 `type_config` 的 `loop`/`item_arg` → 用 `darwin_symbols.get_symbols()` 取列表 → 逐 symbol 调 `run_fetch({**args, item_arg: symbol})` → 汇总 exit code。
+3. CLI 增 `--loop`（bool）；`cli.py:main()` 分派到 `run_loop`。
+4. loop 名 → 查询映射（放 fetcher 层，不放 darwin-symbols）：
+   - `loop_symbols_from_stock_code` → `get_symbols(region="cn", type="stock")`
+   - `loop_symbols_from_stock_code_no_bj` → 同上，过滤 `.BJ` 后缀
+   - `loop_us_stock_code` → `get_symbols(region="us", type="stock")`
+   - `loop_hk_stock_code` → `get_symbols(region="hk", type="stock")` （港股暂无源，可先不接）
+   - `loop_index_code` → `get_symbols(type="index")` 或 `get_static_codes("index")`
+5. 单测用 fake adapter（不联网），覆盖：列表展开、`.BJ` 过滤、格式映射、exit code 汇总、`--dry-run` 不写盘。
+6. 真实小批量验证：每源 1–3 个 symbol。
+7. 补 README、发布 `darwin-fetcher 0.1.x`（当前 PyPI 404）。
+
+### 6.4 待用户拍板的 4 个决策（上一轮已提出，用户尚未回答）
+
+| # | 问题 | 推荐 |
+| --- | --- | --- |
+| 1 | 批量如何触发？ | `--loop` 显式 flag；保持单次 CLI 不变 |
+| 2 | 首期展开维度？ | 只展开 symbol；date/start-date/end-date 用单值 |
+| 3 | 某 symbol 失败如何处理？ | 继续并汇总 exit code，便于一次看全失败集 |
+| 4 | 首期覆盖哪些类型？ | baostock A股 + 美股四源（已验证的源）；不含禁用类型 |
+
+### 6.5 symbol 格式映射（关键坑）
+
+`darwin-symbols` 的主键带后缀（`600000.SH`、`AAPL.US`、`00005.HK`），而各源适配器期望不同：
+
+- baostock：README 与 live 测试使用 `600000.SH`（与 symbols 输出一致）。
+- Massive / FinzData / yfinance：README 示例使用 `AAPL`（无 `.US`），yfinance 截面用逗号分隔 `AAPL,MSFT,SPY,QQQ`。
+
+因此美股 loop 必须**剥离 `.US` 后缀**；A股 `.SH`/`.SZ` 保持不变。**不要改 darwin-symbols 的输出格式**，映射放在 fetcher 层。
+
+---
+
+## 7. 已知问题与注意事项
+
+1. `darwin-fetcher` 全部新文件**未 git add/commit**（`git status` 显示 `?? src/`、`?? tests/`、`?? docs/` 等，`.gitignore` 有修改）。接手后先确认是否需要提交。
+2. `pyproject.toml` 缺 `darwin-symbols` 依赖（见 3.3 / 6.3）。
+3. **文档口径陈旧**：`README.cn.md` 第 18 行仍写"78 种类型"（实际 23），第 36 行仍画 shell 第 2 层；`docs/development-plan.cn.md` 的"当前状态"停留在第 2 步未开始。这些是历史草稿，以本文为准，后续需同步修订。
+4. 本次运行 `pytest -q` 超时（SIGTERM）；历史记录离线 `pytest -m "not live"` 为 60 passed。接手时用 `-m "not live"` 并单独跑 live。
+5. `darwin-collector` 的 `option_chain` 缺陷用户要求忽略，不要顺手修。
+6. `.env` 中的 key 已可用（用户此前激活了 FinzData 邮箱）；不要输出 key 值。
+7. 三市场全市场截面调研已完成但尚未落地代码；AKShare 自动翻页已实测确认（此前 grep 误判已纠正）。
+
+---
+
+## 8. 环境与验证命令
+
+- venv：`C:/Users/admin/darwin_project/darwin-fetcher/.venv`（Windows 下解释器在 `.venv/Scripts/python.exe`）。
+- 离线测试：`cd darwin-fetcher && .venv/Scripts/python.exe -m pytest -m "not live" -q`
+- 真实冒烟：`.venv/Scripts/python.exe -m pytest -m live`
+- CLI 示例：
+  ```bash
+  darwin-fetch --source baostock --type stock_daily --date 2026-11-27 --root /path/to/project
+  darwin-fetch --source baostock --type stock_hist --symbol 600000.SH \
+    --start-date 2026-01-01 --end-date 2026-01-31 --root /path/to/project
+  darwin-fetch --source massive --type stock_us_daily --date 2026-11-27 --root /path/to/project
+  darwin-fetch --source finzdata --type stock_us_adj_daily --symbol AAPL \
+    --start-date 2025-12-01 --end-date 2025-12-05 --root /path/to/project
+  darwin-fetch --source yfinance --type stock_us_daily --symbol "AAPL,MSFT,SPY,QQQ" \
+    --date 2026-11-27 --root /path/to/project
+  darwin-fetch --source baostock --list-types
+  ```
+- 编码约定：UTF-8 + LF；Windows 下 Python `write_text` 必须 `newline="\n"`。
+
+---
+
+## 9. 建议执行顺序（接手后）
+
+1. 向用户确认 6.4 的 4 个决策点；确认前不写实现代码。
+2. 补 `darwin-symbols` 依赖；按 6.3 实现 `run_loop` + `--loop` + 单测。
+3. 每源 1–3 个 symbol 真实小批量验证。
+4. 更新 README / development-plan 的陈旧口径，补 loop 用法。
+5. `darwin-fetcher` 提交 git，按用户指示构建并发布 `0.1.x`（**不自动发布**）。
+6. 可选后续：港股源接入、done 统计/调度层、轻量东财分页截面。
+
+---
+
+## 附录 A：退出码协议
+
+| 码 | 含义 |
+| --- | --- |
+| 0 | 成功或空结果 |
+| 1 | 通用/数据错误 |
+| 2 | 配置错误（参数、未渲染模板） |
+| 3 | 网络/限流，可重试 |
+| 4 | 认证失败 |
+| 5 | mindate 跳过 |
+| 6 | 目标文件已存在 |
+| 7 | 不支持的 source/type |
+| 130 | KeyboardInterrupt |
+
+## 附录 B：关键文件速查
+
+- 单任务入口：`darwin-fetcher/src/darwin_fetcher/fetcher.py:run_fetch()`
+- 配置加载：`darwin-fetcher/src/darwin_fetcher/config_loader.py:load_config()`
+- 请求构造：`darwin-fetcher/src/darwin_fetcher/request.py:build_request()`
+- 写盘：`darwin-fetcher/src/darwin_fetcher/writer.py:Writer.write()`
+- loop 声明：`darwin-fetcher/src/darwin_fetcher/config/adapter.json`（defaults.hist/single）
+- 旧 loop 参考：`darwin-fetch/scripts/lib/loop.sh`、`fetch_common.sh:get_items_for_type()`、`batch.sh:batch_run()`、`fetch_batch.sh`
+- 代码表：`darwin-symbols/src/darwin_symbols/api.py:get_symbols()`
+
+---
+
+## 10. 2026-12-01 用户拍板：批量架构、数据源策略与命名规范（权威更新）
+
+> 本节为用户最新决策。**与前文冲突处以本节为准**；第 6.3 节 run_loop 方案作废；development-plan 第 5 步（darwin-shell 批量调度）重新生效。
+
+### 10.1 架构与调度
+
+- **D12（覆盖决策 11）**：Python 层不做 loop，批量循环只在 **shell 编排层**实现。三层架构固定为：shell 编排循环 → wrapper 断点/重试/调 CLI → python 单任务（认证/限流走 collector）。
+- **D13**：主备源**不在下载层体现**（主备都抓），主备裁决只在 select 阶段处理数据时做（对应 darwin-merger 的谱系/权重机制）。
+- **D16**：`realtime` 改名 **`snapshot`**；daily 与 snapshot 每天抓**两次**：闭市后尽早一次 + 1 小时后一次（保证数据可靠）。
+
+### 10.2 数据源策略
+
+- **D15**：每种数据类型**至少一个主源**，备用源属于推荐；某源仅当提供其他源没有的字段时才有抓取必要。核心原则：**稳定、数据互补**。
+- 主源优先级：A股 `tushare > baostock > ohlcvault > tickflow > ftshare`；港股 `ohlcvault > tickflow`；美股 `massive > yfinance > finzdata`。
+- **D14**：美股日截面用 massive 拉取；复权数据拟从 finzdata 的 **MCP 接口**获取，用于计算美股 `adj_factor`。
+  - ⚠️ **待验证**：决策 7 曾调研「MCP get_bars 不返回复权价且忽略 adjust」。若实测 MCP 无 adj 能力，回落 REST `adjust=all`（现 `stock_us_adj_daily` 方案）。
+
+### 10.3 核心数据清单（D17）
+
+A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地主要指数；A股个股基本面；回测用 1m/5m 数据；`stock_index_single` 保留。
+
+### 10.4 type 命名规范（D18）
+
+格式：`{交易类型 stock|etf|gold}_{数据类型（ohlcv 省略）}_{区域 cn省略|hk|us}_{周期 daily|hist|snapshot|meta}`
+
+- 周期枚举按 D17 补充：`single`（stock_index_single 保留）、`5m`/`1m`（回测数据，最终写法待确认）。
+
+现有 23 类型对照（阶段 2 盘点基线）：
+
+| 现名 | 判定 |
+| --- | --- |
+| stock_daily / stock_adj_daily / stock_hist / stock_adj_hist / etf_daily | ✓ 合规 |
+| stock_index_hist / stock_index_single | ✓（single 进周期枚举） |
+| stock_us_daily / stock_us_hist / stock_us_adj_daily / stock_us_profile / stock_us_fundamentals / stock_us_valuation / stock_us_info / stock_us_actions / stock_us_financials | ✓ 合规 |
+| stock_code_meta、stock_us_code_meta | ⚠️ 与 darwin-symbols 职责重叠，建议禁用（待确认） |
+| stock_hist_5m、stock_single_5m（禁用中） | ⚠️ 启用回测数据时按规范复核命名（待确认） |
+
+按 D17/D16/D14 待新增类型（源均为 collector 已有适配器，fetcher 需新增配置）：
+
+| 新类型 | 主源 | 备注 |
+| --- | --- | --- |
+| stock_hk_daily / stock_hk_hist | ohlcvault | 港股；tickflow single 备用（disable，D14） |
+| stock_hk_snapshot | 东财类快照源 | 原 realtime 改名（D16） |
+| stock_snapshot / etf_snapshot / stock_us_snapshot | 各市场快照源 | daily+snapshot 每天两次（D16） |
+| tushare 系 A 股类型 | tushare | A 股主源接入（`.env` 已有 TUSHARE_TOKEN） |
+| index_*（国际主要指数） | 待选型 | 区域段取值待确认 |
+| stock_fundamentals_*（A股） | tushare | A 股个股基本面 |
+| gold_daily / gold_hist | 待选型（SGE） | darwin-symbols `type=commodity` 供 loop |
+
+### 10.5 新执行顺序（覆盖第 9 节）
+
+1. git 提交现有全部工作（含本节决策）。
+2. 路径/断点契约：`data/done/[fetch|clean|select|derive|load]` 五段规范成文，先实现 fetch 段。
+3. type 盘点：按 10.4 落实重命名/禁用/新增；接入 tushare、ohlcvault、tickflow 配置。
+4. shell 三层：wrapper（断点/重试/调 CLI/写 done）→ 编排层（darwin-shell loop / process::parallel / checkpoint / stats / notify + snapshot 双抓取时刻表）。
+5. 验证：离线测试 → 每源小批量 → 单日全市场切片；文档同步；（可选）发布。

@@ -1,0 +1,144 @@
+"""Integration tests for the full fetch pipeline using an offline adapter."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from darwin_fetcher import fetcher as fetcher_module
+from darwin_fetcher.constants import EXIT_EXISTS, EXIT_OK, EXIT_SKIP
+
+
+@pytest.fixture
+def offline_manager(monkeypatch):
+    """Register a fake adapter that performs no network I/O."""
+    from tests.fakes.fake_adapter import FakeAdapter
+
+    captured = {}
+
+    def fake_register(manager):
+        adapter = FakeAdapter()
+        manager.register("baostock", lambda: adapter)
+        captured["adapter"] = adapter
+
+    monkeypatch.setattr(fetcher_module, "_register_adapters", fake_register)
+    return captured
+
+
+def _args(root: Path, **overrides):
+    args = {
+        "source": "baostock",
+        "type": "stock_daily",
+        "date": "2026-11-27",
+        "root": str(root),
+        "overwrite": False,
+        "dry-run": False,
+        "csv": False,
+        "outfile": None,
+        "manifest": None,
+        "list-types": False,
+    }
+    args.update(overrides)
+    return args
+
+
+def test_full_pipeline_writes_data_and_manifest(tmp_path, offline_manager):
+    exit_code = fetcher_module.run_fetch(_args(tmp_path))
+    assert exit_code == EXIT_OK
+
+    data = tmp_path / "data/raw/baostock/stock_daily/20261127/20261127.parquet"
+    manifest_path = data.with_name("20261127.parquet.meta.json")
+    assert data.is_file()
+    assert manifest_path.is_file()
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["status"] == "success"
+    assert manifest["rows"] == 1
+    assert manifest["schema_version"] == "1"
+
+    method, kwargs = offline_manager["adapter"].calls[0]
+    assert method == "query_daily_history_k_AStock"
+    assert kwargs == {"date": "2026-11-27"}
+
+
+def test_existing_file_returns_exit_6(tmp_path, offline_manager):
+    fetcher_module.run_fetch(_args(tmp_path))
+    exit_code = fetcher_module.run_fetch(_args(tmp_path))
+    assert exit_code == EXIT_EXISTS
+
+
+def test_overwrite_existing_file(tmp_path, offline_manager):
+    fetcher_module.run_fetch(_args(tmp_path))
+    exit_code = fetcher_module.run_fetch(_args(tmp_path, overwrite=True))
+    assert exit_code == EXIT_OK
+
+
+def test_unsupported_source(tmp_path, offline_manager):
+    assert fetcher_module.run_fetch(_args(tmp_path, source="unknown")) == 7
+
+
+def test_unsupported_type(tmp_path, offline_manager):
+    assert fetcher_module.run_fetch(_args(tmp_path, type="unknown")) == 7
+
+
+def test_dry_run_does_not_write(tmp_path, offline_manager):
+    assert fetcher_module.run_fetch(_args(tmp_path, **{"dry-run": True})) == EXIT_OK
+    assert not (tmp_path / "data").exists()
+
+
+def test_hist_pipeline_renders_range_path(tmp_path, offline_manager):
+    args = _args(
+        tmp_path,
+        type="stock_hist",
+        date=None,
+        symbol="600000.SH",
+        **{"start-date": "2026-01-01", "end-date": "2026-01-31"},
+    )
+    assert fetcher_module.run_fetch(args) == EXIT_OK
+
+    data = tmp_path / "data/raw/baostock/stock_hist/20260101_20260131/600000.SH.parquet"
+    assert data.is_file()
+    method, kwargs = offline_manager["adapter"].calls[0]
+    assert method == "query_history_k_data_plus"
+    assert kwargs["code"] == "600000.SH"
+    assert kwargs["start_date"] == "2026-01-01"
+    assert kwargs["end_date"] == "2026-01-31"
+
+
+def test_mindate_gate_uses_end_date(tmp_path, offline_manager):
+    # Single-date type: end_date is derived from date, then compared to mindate.
+    args = _args(
+        tmp_path,
+        type="etf_daily",
+        date="2026-01-01",
+    )
+    assert fetcher_module.run_fetch(args) == EXIT_SKIP
+    assert not offline_manager["adapter"].calls
+
+
+def test_mindate_gate_hist_uses_end_date(tmp_path, offline_manager):
+    # Range type: only end_date decides; a low start_date must not trigger skip.
+    args = _args(
+        tmp_path,
+        type="stock_index_hist",
+        date=None,
+        symbol="000001.SH",
+        **{"start-date": "2000-01-01", "end-date": "2004-12-31"},
+    )
+    assert fetcher_module.run_fetch(args) == EXIT_SKIP
+    assert not offline_manager["adapter"].calls
+
+
+def test_single_path_has_no_year_level(tmp_path, offline_manager):
+    args = _args(
+        tmp_path,
+        type="stock_index_single",
+        date="2026-11-27",
+        symbol="000001.SH",
+    )
+    assert fetcher_module.run_fetch(args) == EXIT_OK
+    data = tmp_path / "data/raw/baostock/stock_index_single/20261127/000001.SH.parquet"
+    assert data.is_file()

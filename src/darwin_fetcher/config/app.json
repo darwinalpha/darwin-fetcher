@@ -1,0 +1,12 @@
+{
+  "app": {
+    "name": "darwin-fetcher",
+    "timezone": "Asia/Shanghai"
+  },
+  "storage": {
+    "data": "data"
+  },
+  "log": {
+    "level": "INFO"
+  }
+}

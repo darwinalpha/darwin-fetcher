@@ -1,0 +1,93 @@
+{
+  "mount": "adapter.yfinance",
+  "import": ["../adapter.json"],
+  "auth": {
+    "type": "none",
+    "required": false,
+    "help": "yfinance uses Yahoo Finance's public endpoints; no API key required"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 2
+    },
+    "types": {
+      "stock_us_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "US stocks + ETFs daily cross-section: raw OHLCV plus Adj Close (adj factor = Adj Close / Close); --symbol is a comma-separated ticker list (wide table)",
+        "method": "download",
+        "cli_args": ["date", "symbol"],
+        "kwargs": {
+          "tickers": "{symbol}",
+          "start": "{start_date}",
+          "end": "{end_date_next}",
+          "auto_adjust": false,
+          "actions": false,
+          "threads": true
+        }
+      },
+      "stock_us_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One US ticker's daily history (raw Close + Adj Close via auto_adjust=false)",
+        "method": "history",
+        "loop": "loop_symbols_from_stock_code",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "start": "{start_date}",
+          "end": "{end_date_next}",
+          "auto_adjust": false,
+          "actions": true,
+          "interval": "1d"
+        }
+      },
+      "stock_us_1m": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One US ticker's 1-minute bars (last ~30 days only; Yahoo limit)",
+        "enabled": false,
+        "method": "history",
+        "loop": "loop_symbols_from_stock_code",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "start": "{start_date}",
+          "end": "{end_date_next}",
+          "auto_adjust": false,
+          "interval": "1m"
+        }
+      },
+      "stock_us_info": {
+        "merge": "${this.fetch.defaults.single}",
+        "help": "One US ticker's company profile (189 fields: sector, industry, country, IPO, market cap, ...)",
+        "method": "info",
+        "cli_args": ["symbol"],
+        "path_dir": "{source}/{type}",
+        "filename": "{symbol}",
+        "loop": "loop_symbols_from_stock_code",
+        "kwargs": {
+          "symbol": "{symbol}"
+        }
+      },
+      "stock_us_actions": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One US ticker's dividends and stock splits (actions)",
+        "method": "actions",
+        "loop": "loop_symbols_from_stock_code",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "start": "{start_date}",
+          "end": "{end_date}"
+        }
+      },
+      "stock_us_financials": {
+        "merge": "${this.fetch.defaults.single}",
+        "help": "One US ticker's annual financial statements (income, balance sheet, cash flow)",
+        "method": "financials",
+        "cli_args": ["symbol"],
+        "path_dir": "{source}/{type}",
+        "filename": "{symbol}",
+        "loop": "loop_symbols_from_stock_code",
+        "kwargs": {
+          "symbol": "{symbol}"
+        }
+      }
+    }
+  }
+}

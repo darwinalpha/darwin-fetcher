@@ -1,0 +1,81 @@
+{
+  "mount": "fetcher",
+  "sources": ["baostock", "massive", "finzdata", "yfinance"],
+  "storage": {
+    "raw_dir": "${root.storage.data}/raw",
+    "done_dir": "${root.storage.data}/done/fetch"
+  },
+  "cli": {
+    "cli_args": {
+      "source": {
+        "type": "str",
+        "required": true,
+        "help": "Data source: baostock, massive, finzdata, or yfinance"
+      },
+      "type": {
+        "type": "str",
+        "action": "load_type_params",
+        "depends_on": ["source"],
+        "help": "Fetch type, e.g. stock_daily"
+      },
+      "date": {
+        "type": "str",
+        "help": "Trading date in YYYY-MM-DD (required for stock_daily)"
+      },
+      "root": {
+        "type": "str",
+        "help": "Project root for data/ output (default: current directory)"
+      },
+      "overwrite": {
+        "type": "bool",
+        "help": "Overwrite an existing parquet file"
+      },
+      "dry-run": {
+        "type": "bool",
+        "help": "Skip the SDK call and all disk writes (darwin-collector still logs in)"
+      },
+      "csv": {
+        "type": "bool",
+        "help": "Write CSV alongside parquet"
+      },
+      "outfile": {
+        "type": "str",
+        "help": "Explicit parquet output path (overrides path templates)"
+      },
+      "manifest": {
+        "type": "str",
+        "help": "Explicit manifest path (default: <parquet>.meta.json)"
+      },
+      "list-types": {
+        "type": "bool",
+        "help": "List supported types and exit"
+      }
+    },
+    "other_args": {
+      "symbol": {
+        "type": "str",
+        "help": "Instrument code, e.g. 600000.SH or 000001.SH (required by loop/hist/single types)"
+      },
+      "start-date": {
+        "type": "str",
+        "help": "Range start date in YYYY-MM-DD"
+      },
+      "end-date": {
+        "type": "str",
+        "help": "Range end date in YYYY-MM-DD"
+      }
+    },
+    "constraints": [
+      {
+        "rule": "mutually_exclusive",
+        "params": ["date", "list-types"],
+        "message": "--date and --list-types are mutually exclusive"
+      },
+      {
+        "rule": "together",
+        "params": ["start-date", "end-date"],
+        "message": "--start-date and --end-date must be provided together"
+      }
+    ]
+  }
+}
