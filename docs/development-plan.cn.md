@@ -1,8 +1,12 @@
-# `darwin-fetcher` 开发计划
+# `darwin-fetcher` 开发计划（历史草案）
 
-[English](https://github.com/darwinalpha/darwin-fetcher/blob/main/docs/development-plan.md)
+[English](development-plan.md)
 
-> 状态：待用户批准的草案。尚未编写任何实现代码。每一步以决策门结束：
+> ⚠️ **本文是早期规划快照，保留原貌供追溯。** 文中"未开始/待批准/78 种类型"等状态均已过时。
+> **当前权威进度与决策见 [HANDOFF.md](HANDOFF.md) 第 10 节（D12–D25）**：8 源 / 50 type
+> 已配置，三层批量链路与断点契约已落地，fetch 阶段已收口。
+>
+> 下文原始状态注记：待用户批准的草案。每一步以决策门结束：
 > **讨论边界 / 逻辑 / 配置 / 实现方式 → 用户确认 → 再写代码**。
 
 ---

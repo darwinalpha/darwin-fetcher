@@ -1,9 +1,14 @@
-# `darwin-fetcher` Development Plan
+# `darwin-fetcher` Development Plan (historical draft)
 
-[简体中文](https://github.com/darwinalpha/darwin-fetcher/blob/main/docs/development-plan.cn.md)
+[简体中文](development-plan.cn.md)
 
-> Status: draft for user approval. No implementation code has been written. Each step ends with a
-> decision gate: **discuss boundaries / logic / config / implementation → user confirms → code**.
+> ⚠️ **This is an early planning snapshot, kept verbatim for traceability.** The "not started /
+> pending approval / 78 types" status below is outdated. **The authoritative current progress and
+> decisions are in [HANDOFF.md](HANDOFF.md) section 10 (D12–D25)**: 8 sources / 50 types configured,
+> the three-tier batch chain and checkpoint contract landed, fetch stage complete.
+>
+> Original status note below: draft for user approval. Each step ends with a decision gate:
+> **discuss boundaries / logic / config / implementation → user confirms → code**.
 
 ---
 

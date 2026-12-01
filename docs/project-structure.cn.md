@@ -2,7 +2,8 @@
 
 [English](project-structure.md)
 
-> 状态：已定稿（2026-11-29）。尚未创建骨架文件，等待用户明确指令。
+> ⚠️ **本文记录的是早期定稿结构，"尚未创建骨架"状态已过时**；当前权威进度见
+> [HANDOFF.md](HANDOFF.md) 第 10 节（D12–D25）。目录结构的后续调整以实际代码为准。
 
 本文档记录 `darwin-fetcher` 的**最终目录结构**及其背后的架构决策。这些决策经过多轮讨论，
 是阅读 [开发计划](development-plan.cn.md) 与 [baostock 实现设计](baostock-stock-daily-design.cn.md)

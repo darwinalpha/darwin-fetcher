@@ -1,31 +1,16 @@
 # darwin-fetcher
 
-[简体中文](https://github.com/darwinalpha/darwin-fetcher/blob/main/README.cn.md)
+[简体中文](README.cn.md)
 
-A library-based **fetch-stage** application. Its data flow and contracts follow the `darwin-fetch`
-reference implementation. It uses published `darwin-*` packages from PyPI as dependencies and
-keeps the raw-data contract (parquet + manifest).
+The **fetch stage** of the data pipeline: a three-tier shell/python chain collects raw data from
+multiple sources into parquet + manifest, with four-prefix checkpoint files for resumability and
+retry. Design follows the `darwin-fetch` reference; dependencies are published `darwin-*` packages
+(collector / cli / config / logger / calendar / symbols / shell).
 
-> **Status: step 3 — single-task fetch configured for 7 sources (baostock, tushare,
-> ohlcvault, tickflow, massive, finzdata, yfinance). Source priority per HANDOFF D15:
-> CN tushare > baostock > ohlcvault > tickflow > ftshare; HK ohlcvault > tickflow;
-> US massive > yfinance > finzdata. Backups stay disabled at download time (D13/D14);
-> primary/backup arbitration happens in the select stage.
->
-> **Stage 3 shipped**: three-tier batch pipeline (`scripts/fetch_batch.sh` ->
-> `fetch_wrapper.sh` -> `darwin-fetch`), done-tier checkpoints owned by the
-> wrapper per D19, twice-a-day cron schedule sample in `cron/`. See
-> docs/batch-guide.md.
->
-> **Stage 3 shipped**: three-tier batch pipeline (`scripts/fetch_batch.sh` ->
-> `fetch_wrapper.sh` -> `darwin-fetch`), done-tier checkpoints owned by the
-> wrapper per D19, twice-a-day cron schedule sample in `cron/`. See
-> docs/batch-guide.md.
-> Shell batch tier not started.**
-> See [project structure & decisions](docs/project-structure.md),
-> [development plan](docs/development-plan.md),
-> [reference walkthrough](docs/darwin-fetch-walkthrough.md), and the
-> [baostock stock_daily design](docs/baostock-stock-daily-design.md) (current discussion).
+> **Status: fetch stage is complete.** 8 sources, 50 types (40 enabled / 10 disabled) configured;
+> the three-tier batch chain, checkpoint contract, expansion/execution decoupling and done-exit
+> events are all landed and validated with real small batches. Authoritative decisions and progress:
+> [HANDOFF.md](docs/HANDOFF.md) section 10 (D12–D25).
 
 ---
 
@@ -33,128 +18,118 @@ keeps the raw-data contract (parquet + manifest).
 
 | In scope | Out of scope |
 | --- | --- |
-| Single-task CLI entry (`darwin-fetch`) | Clean / select / load stages |
-| Config-driven type registry (per-source JSON, merge DSL) | Database models / migrations |
-| Render config → skip checks → collect → write raw data + manifest | Scheduling of downstream stages |
-| Batch orchestration (3-level loops, checkpoints, retry, lock) | Writing config files for other projects |
-| Exit-code protocol shared by both tiers |  |
+| Single-task CLI (`darwin-fetch`): auth, rate-limit, collect, write parquet + manifest | Clean / select / derive / load stages |
+| Config-driven type registry (8 sources / 50 types, per-source JSON + merge DSL) | Database models / migrations |
+| Three-tier batch chain: shell orchestration → wrapper checkpoints/retry → python single task | Downstream scheduling (done-exit only emits events; no consumer yet) |
+| Four-prefix checkpoint contract (`done./empty./fail./skip.`) and exit-code protocol | Writing config for other projects |
 
-The clean and select stages are published as `darwin-cleaner` and `darwin-merger`;
-the load stage is out of scope for this application.
+Clean and select stages are provided by `darwin-cleaner` / `darwin-merger`; load is out of scope.
 
 ---
 
-## Architecture at a glance
+## Architecture (three tiers)
 
 ```
-darwin-fetcher (this project)
-├── Tier 1: fetch.py — render config, skip checks, call collector, write raw + manifest
-│   ├── darwin-collector   SDK calls, retry/rate-limit/pagination, typed exceptions
-│   ├── darwin-cli         CLI parsing, dynamic params, actions
-│   ├── darwin-config      layered config
-│   └── darwin-logger      logging
-└── Tier 2: fetch_batch.sh — source parallelism, 3-level loops, checkpoints
-    └── darwin-shell       scheduling, lock, file ops, JSON, notify
+fetch_batch.sh        orchestration: match (source,type) globally → parallel per source, serial within → aggregate
+  └─ fetch_wrapper.sh wrapper: four-prefix checkpoint write (sole writer), exit-6 idempotent backfill, calls CLI
+       └─ darwin-fetch python: single task → parquet + manifest → exit code (stateless)
 ```
 
-> `darwin-common` (used by the reference implementation) is **not published on PyPI**; its capabilities are
-> replaced by `darwin-config` / `darwin-cli` / `darwin-logger` plus a small local parquet writer.
+- **Checkpoint ownership**: python only writes the manifest, never touches `data/done` (D19); the
+  wrapper writes `done./empty./fail./skip.` from the manifest and can semantically rebuild them.
+- **manifest vs done**: the manifest holds fetch facts only (params, rows, hash, status — no path
+  field; the data file is derived from the manifest's own name, so relocation needs no rewrite);
+  done holds batch context (paths, hash snapshot, wrapper argv, `rebuilt` flag) (D23).
+- **Expansion/execution decoupled**: `batch.sh` emits a pure task list (no disk writes, no execution);
+  `worker.sh` wraps the unified executor (darwin-shell `dsh::process::parallel`, fetch groups at
+  `max-parallel=1` to keep within-source serial) (D24).
+- **Exit events**: the wrapper emits an event only after a successful `done.` write (including
+  exit-6 backfill); no other case emits. Producer only — no consumer yet (D25).
+
+Authoritative checkpoint contract: [done-contract.md](docs/done-contract.md); batch usage:
+[batch-guide.md](docs/batch-guide.md); environment and verification: [HANDOFF.md](docs/HANDOFF.md) §8.
 
 ---
 
-## Current usage (step 3)
+## Usage
 
 ```bash
-# All CLI parameters use kebab-case (e.g. --list-types, --dry-run).
-
 # List configured types for a source
 darwin-fetch --source baostock --list-types
 
-# One real collection: full A-share daily K line for one date
-darwin-fetch --source baostock --type stock_daily --date 2026-11-27 --root /path/to/project
+# Single task: full A-share daily bars for one date
+darwin-fetch --source baostock --type stock_daily --date 2026-11-27 --root /data
 
-# Hist types take --symbol / --start-date / --end-date (resolved one symbol at a time)
-darwin-fetch --source baostock --type stock_hist --symbol 600000.SH \
-  --start-date 2026-01-01 --end-date 2026-01-31 --root /path/to/project
-
-# Dry run: no SDK call and no disk writes (note: collector still logs in)
-darwin-fetch --source baostock --type stock_daily --date 2026-11-27 --dry-run
+# Single task: hist type, per symbol (expanded by orchestration; given manually here)
+darwin-fetch --source tushare --type stock_hist --symbol 600000.SH \
+  --start-date 2026-01-01 --end-date 2026-01-31 --root /data
 
 # Run from a cloned repo without installation
 python -m darwin_fetcher.cli --source baostock --type stock_daily --date 2026-11-27
-
-# Massive: all-market raw daily OHLCV for one date (one call)
-darwin-fetch --source massive --type stock_us_daily --date 2026-11-27 --root /path/to/project
-
-# FinzData: per-symbol dividend+split adjusted prices
-darwin-fetch --source finzdata --type stock_us_adj_daily --symbol AAPL \
-  --start-date 2025-12-01 --end-date 2025-12-05 --root /path/to/project
-
-# yfinance: multi-ticker daily cross-section (stocks + ETFs, comma-separated)
-darwin-fetch --source yfinance --type stock_us_daily --symbol "AAPL,MSFT,SPY,QQQ" \
-  --date 2026-11-27 --root /path/to/project
 ```
 
-Daily output: `<root>/data/raw/baostock/<type>/<YYYYMMDD>/<YYYYMMDD>.parquet`.
-Hist output: `<root>/data/raw/baostock/<type>/<start>-<end>/<symbol>.parquet`.
-Each parquet has a `<parquet>.meta.json` manifest (flat fields + `schema_version`).
+Batch chain (recommended entry point):
 
-### Sources and types
+```bash
+# Expand to a task list (offline, no disk side effects), for review
+bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data --print-tasks
 
-- **baostock** (10 types; `stock_calendar` deferred because `darwin-calendar` covers it):
-  `stock_daily`, `stock_adj_daily`, `stock_hist`, `stock_adj_hist`, `stock_index_hist`,
-  `stock_index_single`, `stock_code_meta`, `etf_daily`, `stock_hist_5m` (disabled),
-  `stock_single_5m` (disabled).
-- **massive** (3 types; all-market raw daily OHLCV in one call):
-  `stock_us_daily` (grouped, one call for the whole market), `stock_us_hist` (per-symbol
-  `adjusted=false`), `stock_us_code_meta` (tickers, `type=CS` excludes ETFs/delisted).
-- **finzdata** (4 types; no `stock_us_daily` — raw daily OHLCV comes from Massive):
-  `stock_us_adj_daily` (dividend+split adjusted via `adjust=all`, REST per symbol),
-  `stock_us_profile`, `stock_us_fundamentals`, `stock_us_valuation`.
-- **yfinance** (6 types; public Yahoo endpoints, no API key):
-  `stock_us_daily` (multi-ticker cross-section via `download`, comma-separated
-  `--symbol`; keeps both raw `Close` and `Adj Close` so the factor is
-  `Adj Close / Close`), `stock_us_hist` (per-symbol daily with dividends
-  and splits), `stock_us_1m` (1-minute bars, **disabled** — Yahoo limits to ~30 days),
-  `stock_us_info` (189-field company profile), `stock_us_actions`, `stock_us_financials`.
+# Full batch (match all enabled (source,type); parallel per source, serial within)
+bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data
+
+# Filters (comma-separated)
+bash scripts/fetch_batch.sh --source ftshare,tushare --types stock_snapshot,stock_daily \
+  --start 2026-11-25 --end 2026-11-27 --root /data
+
+# Hist types: --symbols auto pulls the list from darwin-symbols
+bash scripts/fetch_batch.sh --source tushare --types stock_hist \
+  --start 2026-12-01 --end 2026-12-31 --symbols auto --root /data
+```
+
+Output: daily `<root>/data/raw/<source>/<type>/<YYYYMMDD>/<YYYYMMDD>.parquet`; hist under
+`<start>-<end>/<symbol>.parquet`. Each parquet has a same-named `.meta.json` manifest. Checkpoints
+live in `<root>/data/done/fetch/<source>/<type>/<date_key>/`; the exit-event directory is set by
+`DFX_EVENT_QUEUE_DIR` (unset = complete no-op).
+
+### Sources and types (40 enabled / 10 disabled)
+
+| Source | Enabled types | Notes |
+| --- | --- | --- |
+| **tushare** | stock_daily / hist / adj_daily / adj_hist, stock_fundamentals_daily / hist, stock_index_daily / basic_daily / basic_hist, stock_limit_daily / hist, stock_market_daily / hist, stock_suspend_daily / hist, gold_daily / hist | 17 types, primary CN source; index codes from `darwin-symbols` (D21) |
+| **baostock** | stock_daily / hist / adj_daily / adj_hist, stock_index_hist / single, etf_daily | 7 types; 3 disabled (code_meta, two 5m) |
+| **ohlcvault** | stock_hk_daily / hist | primary HK source (D12) |
+| **ftshare** | stock_snapshot, etf_hist / etf_adj_hist | CN snapshot + ETF; etf_single disabled |
+| **finzdata** | stock_us_adj_daily / profile / fundamentals / valuation | US adjusted prices & profiles; adjustment prefers MCP (D14) |
+| **massive** | stock_us_daily / hist | primary US raw daily (grouped, all-market in one call) |
+| **yfinance** | stock_us_daily / hist / info / actions / financials | US supplement; 1m disabled |
+| **tickflow** | (all 4 disabled) | 1m/5m backtest data, enable later |
+
+Source priority (D15): CN `tushare > baostock > ohlcvault > tickflow > ftshare`; HK
+`ohlcvault > tickflow`; US `massive > yfinance > finzdata`. Primary/backup arbitration happens only
+in the select stage; the download tier fetches all (D13). Naming rules: [HANDOFF 10.4](docs/HANDOFF.md).
 
 ### Credentials
 
-Massive and FinzData keys are read from environment variables at runtime and never printed;
-yfinance needs no key.
-Comma-separated values are rotated automatically by `darwin-collector`'s key pool on
-rate-limit/auth errors (FinzData free tier = 1,000 calls/day per key):
+Read from environment variables at runtime, never printed; comma-separated keys are rotated by
+`darwin-collector`'s key pool on rate-limit/auth errors:
 
 ```bash
+export TUSHARE_TOKEN="..."
 export MASSIVE_API_KEY="..."
 export FINZDATA_API_KEY="key1,key2,key3"   # optional multi-key rotation
 ```
 
-Tests: `pytest -m "not live"` (offline, 60 tests) and `pytest -m live` (real downloads).
-
----
-
-## Development plan (6 steps)
-
-1. **Research & docs** (done) — studied the reference implementation; wrote walkthrough + plan.
-2. **Project skeleton** — `pyproject.toml`, package layout, tests scaffold, conventions.
-3. **Tier 1 core + baostock smoke test** — `fetch.py` via `darwin-collector`, real
-   `baostock stock_daily` collection.
-4. **Full config migration** — port all five sources / 78 types; map options to collector policies.
-5. **Tier 2 batch scheduler** — checkpoints, 3-level loops, retry/lock/notify via `darwin-shell`.
-6. **Tests, docs, packaging, release** — parity with sibling libraries.
-
-Each step has a decision gate: boundaries, logic, configuration and implementation are discussed
-first; coding starts only after user confirmation.
+Tests: `pytest -m "not live"` (offline, 115 tests) and `pytest -m live` (real downloads).
 
 ---
 
 ## Documentation
 
-- [Project structure & decisions](docs/project-structure.md) · [中文](docs/project-structure.cn.md)
-- [Development plan](docs/development-plan.md) · [中文](docs/development-plan.cn.md)
-- [Reference implementation walkthrough](docs/darwin-fetch-walkthrough.md) · [中文](docs/darwin-fetch-walkthrough.cn.md)
-- [baostock stock_daily design](docs/baostock-stock-daily-design.md) · [中文](docs/baostock-stock-daily-design.cn.md)
+- [HANDOFF (authoritative decisions & progress)](docs/HANDOFF.md) · section 10, D12–D25
+- [Three-tier batch guide](docs/batch-guide.md) · [中文](docs/batch-guide.cn.md)
+- [Checkpoint contract](docs/done-contract.md) · [中文](docs/done-contract.cn.md)
+- [Project structure](docs/project-structure.md) · [Development plan (historical draft)](docs/development-plan.md)
+- [Reference walkthrough (historical)](docs/darwin-fetch-walkthrough.md)
 
 ---
 
@@ -163,7 +138,7 @@ first; coding starts only after user confirmation.
 - UTF-8 + LF everywhere (`.gitattributes`, `.editorconfig`, tested).
 - Bilingual docs and comments; public APIs have docstrings.
 - Fast, independent unit tests; network tests opt-in.
-- Typed exceptions with context; one documented exit-code protocol.
+- Typed exceptions with context; documented exit-code protocol; decisions recorded in HANDOFF.
 - No secrets in code; credentials injected by caller.
 
 ---

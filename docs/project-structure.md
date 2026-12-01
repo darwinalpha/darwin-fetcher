@@ -2,7 +2,9 @@
 
 [中文](project-structure.cn.md)
 
-> Status: finalized (2026-11-29). No skeleton files created yet; awaiting the user's explicit instruction.
+> ⚠️ **Early finalized snapshot; the "no skeleton files created yet" status is outdated.** Current
+> authoritative progress: [HANDOFF.md](HANDOFF.md) section 10 (D12–D25). Later directory changes
+> follow the actual code.
 
 This document records the **final directory structure** of `darwin-fetcher` and the architectural
 decisions behind it. These decisions were made over multiple rounds of discussion and are
