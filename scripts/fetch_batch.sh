@@ -68,7 +68,7 @@ WRAPPER="$SCRIPT_DIR/fetch_wrapper.sh"
 
 # ---- type metadata: category + loop name (via config, not duplication) ----
 type_meta() {  # <source> <type> -> "category<TAB>loop"
-  "$DFX_PYTHON" - "$SOURCE" "$1" <<'PYEOF'
+  dfx::py - "$SOURCE" "$1" <<'PYEOF'
 import sys
 from darwin_fetcher import config_loader
 config_loader.load_config()
@@ -80,7 +80,7 @@ PYEOF
 
 # ---- trading days in range (darwn-calendar; non-trading days -> no units) ----
 trading_days() {  # <start> <end> -> compact dates, ascending
-  "$DFX_PYTHON" - "$1" "$2" "$CALENDAR" <<'PYEOF'
+  dfx::py - "$1" "$2" "$CALENDAR" <<'PYEOF'
 import sys
 from darwin_calendar import trading_days_in_range
 days = trading_days_in_range(sys.argv[1], sys.argv[2], sys.argv[3])
@@ -109,7 +109,7 @@ load_symbols() {  # <type> <loop_name>
     local region stype
     region="$(region_for_type "$1")"
     stype="$(symbol_type_for_loop "$2")"
-    "$DFX_PYTHON" - "$region" "$stype" <<'PYEOF'
+    dfx::py - "$region" "$stype" <<'PYEOF'
 import sys
 from darwin_symbols import get_symbols
 region, stype = sys.argv[1], sys.argv[2]

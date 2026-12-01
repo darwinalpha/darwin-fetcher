@@ -391,3 +391,49 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
   （旧 `stock_index_hist_global/single_global`）**待后续拍板**，未接入。
 - 10.5 第 2 步相应调整：fetch 段断点写入随第 4 步 wrapper 实现一起交付，
   Python 侧仅保留契约文档与测试。
+
+### 10.8 阶段 4：真实小批量验证（2026-12-01）
+
+**验证矩阵**（wrapper 单元级，`--root .`，全部经 uv 环境）：
+
+| 源 | 类型 | 结果 |
+| --- | --- | --- |
+| tushare | stock_daily@2026-11-30 | `done.` 5578 行 / 250 KB |
+| tushare | stock_hist@600000.SH (11-20~11-30) | `done.` |
+| tushare | stock_index_daily@2026-11-30 | exit 2（见发现 4） |
+| ohlcvault | stock_hk_daily@2026-11-27 | `done.` 2188 行 |
+| ohlcvault | stock_hk_daily@2026-11-30 | `empty.`（当日数据尚未发布，见发现 5） |
+| ohlcvault | stock_hk_hist@00700.HK | `done.` |
+| ftshare | stock_snapshot@2026-11-30 | `done.` 5581 行 / 1 MB |
+| ftshare | etf_hist@510300、etf_adj_hist@510300 | `done.` |
+| batch 双抓 | stock_snapshot@2026-11-27 两轮 | 第一轮 done=1，第二轮 skip=1（断点零重复抓） |
+
+**发现与修复**（均已落地）：
+
+1. **shell 不加载 .env**（旧项目 common.sh 有、新项目缺失）。已在
+   `scripts/lib/common.sh` 增加 `dfx::load_env_file`（不覆盖已有环境变量、
+   跳过注释/空行/export 前缀、去引号），common.sh 加载时自动执行。
+2. **SDK 依赖缺失**：fetcher 主依赖补齐 `tushare>=1.2`、`ftshare`、
+   `ohlcvault[pandas]`、`tickflow`、`six>=1.16`（tushare 1.4.x 隐式依赖
+   six 未声明，ImportError 被适配器统一报成"SDK 未安装"，易误导）。
+3. **内嵌 python 环境不一致**：`fetch_batch.sh` 三处 heredoc 与 done.sh 的
+   manifest 字段读取原先用裸 `$DFX_PYTHON`（全局 python 无项目依赖）。
+   新增 `dfx::py`：当 `DARWIN_FETCHER_BIN` 为 `<前缀> darwin-fetch` 包装
+   形式时自动继承前缀（如 `python -m uv run python`）；显式
+   `DARWIN_FETCHER_PYTHON` 仍最高优先。测试覆盖三种分支。
+4. **stock_index_daily 是 per-index loop 型**：kwargs 含 `ts_code={symbol}`，
+   而传 `--date` 单跑因 symbol 缺失直接 exit 2（早期配置失败，符合协议）。
+   batch 展开需提供指数代码表（`--symbols-file`），不能用
+   `--symbols auto`（darwin-symbols 的 stock 列表不含指数）。**待拍板**：
+   指数代码表来源（darwin-symbols 新增 index 类型 vs 手工清单）。
+5. **ohlcvault 港股日线存在发布延迟**：同日 19:21 抓 11-30 得 0 行（交易所
+   11-30 为交易日），11-27 正常 2188 行。快照式抓取应对近期日期容忍
+   `empty.` 并在次日重抓（empty. 是终态，需 `--overwrite` 或清断点）。
+6. **tushare 偶发空结果**：一次运行 API 抖动返回 0 行（exit 0 → `empty.`），
+   同参数重试得 5578 行。与发现 5 同理：`empty.` 终态语义对"上游临时无
+   数据"与"上游抖动"不可区分，双抓调度靠 fail. 补抓覆盖不到这种情况。
+   备选方案（未实施）：snapshot 类型的 empty. 允许当日重试。
+
+**测试**：87 项离线 + 新增 3 项 common.sh 用例（.env 加载/dfx::py 前缀/
+dfx::py 回退）= 90 项全绿。真实网络验证依赖本机代理状态，代理对部分
+域名（api.tushare.pro）间歇性故障时会出现连接超时，属环境问题非代码问题。

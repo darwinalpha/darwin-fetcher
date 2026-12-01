@@ -312,3 +312,55 @@ class TestBatch:
         assert r.returncode == 0, r.stderr
         assert "SKIP-TYPE stock_hist_1m: disabled" in r.stderr
         assert "nothing to do" in r.stderr
+
+
+class TestCommonLib:
+    def test_env_file_loaded_and_existing_wins(self, tmp_path):
+        (tmp_path / ".env").write_text(
+            "# comment\nDFX_TEST_A=from-file\nDFX_TEST_B='quoted'\n\n"
+            "export DFX_TEST_C=exported\n",
+            encoding="utf-8", newline="\n",
+        )
+        e = os.environ.copy()
+        e["DFX_PROJECT_DIR"] = tmp_path.as_posix()
+        e["DFX_TEST_A"] = "from-env"  # existing env var must win
+        full = (
+            f'export DFX_PROJECT_DIR="{tmp_path.as_posix()}"; '
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            'echo "$DFX_TEST_A|$DFX_TEST_B|$DFX_TEST_C"'
+        )
+        r = subprocess.run(["bash", "-c", full], env=e, capture_output=True,
+                           text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.strip() == "from-env|quoted|exported"
+
+    def test_py_uses_bin_prefix(self, tmp_path):
+        # When DARWIN_FETCHER_BIN wraps an env manager ("X darwin-fetch"),
+        # dfx::py must invoke "<X> python ..." in the same environment.
+        fake = tmp_path / "fakeenv"
+        fake.write_text('#!/usr/bin/env bash\necho "$@"\n',
+                        encoding="utf-8", newline="\n")
+        fake.chmod(0o755)
+        e = os.environ.copy()
+        e.pop("DARWIN_FETCHER_PYTHON", None)
+        e["DARWIN_FETCHER_BIN"] = f"{fake.as_posix()} darwin-fetch"
+        full = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            'dfx::py -c "print(1)"'
+        )
+        r = subprocess.run(["bash", "-c", full], env=e, capture_output=True,
+                           text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.split() == ["python", "-c", "print(1)"]
+
+    def test_py_falls_back_to_dfx_python(self, tmp_path):
+        e = os.environ.copy()
+        e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
+        full = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            'dfx::py -c "import sys; print(sys.executable)"'
+        )
+        r = subprocess.run(["bash", "-c", full], env=e, capture_output=True,
+                           text=True, timeout=120)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.strip().replace("\\", "/") == Path(sys.executable).as_posix()
