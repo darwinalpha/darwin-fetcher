@@ -61,32 +61,45 @@ data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
 ## 4. 职责分工
 
 - **Python 层写入**（`run_fetch()` 返回前调用 `done.write_unit_record()`）：
-  断点内容复用 manifest 字段（rows/hash/时长/错误），shell 层无法重建。
+  断点记录由 Python 层生成（含 UTC 时间戳），shell 层无法重建。
 - **Shell wrapper 层只读判定**（阶段 3 实现）：调用前 `test -f` 决定跳过；
   失败重试计数读 `fail.*` 文件数量。
 - **dry-run**：不写任何断点、不写任何盘上文件。
 - **`--overwrite`**：执行前清除该单元全部断点变体后重抓。
 - **`--outfile`**：自定义输出路径时绕过断点（无法定位标准单元）。
 
-## 5. 记录内容
+## 5. 记录内容（与 manifest 严格分离）
 
-断点 JSON = 旁侧 manifest 的字段合并（manifest 优先作为底、断点字段覆盖）
-外加两个标记字段：
+断点文件和 manifest 是**两种文件、两个目的**，与其他阶段保持一致：
+
+| | 断点文件（`data/done/...`） | manifest（parquet 旁 `.meta.json`） |
+| --- | --- | --- |
+| 目的 | 流水线协调：完成没有？可重试吗？ | 数据血缘：schema、行数、来源参数、哈希 |
+| 内容 | 最小过程字段，固定 schema | 产物详情，可随写入器演进 |
+| 生命周期 | 互斥替换（新前缀清除旧变体） | 随 parquet 重写（overwrite） |
+| 关联 | 以 `manifest` 字段**按路径引用** | 不回指断点 |
+
+断点 JSON 只包含过程字段，不合并 manifest 的任何字段：
 
 ```json
 {
-  "schema_version": "1",
-  "run_id": "...",
-  "status": "success",
-  "exit_code": 0,
-  "rows": 12468,
-  "data_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet",
   "stage": "fetch",
-  "unit": "20261127"
+  "unit": "20261127",
+  "source": "massive",
+  "type": "stock_us_daily",
+  "exit_code": 0,
+  "status": "success",
+  "rows": 12468,
+  "error": "",
+  "started_at": "2026-12-01T08:00:00+00:00",
+  "finished_at": "2026-12-01T08:00:12+00:00",
+  "manifest": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json"
 }
 ```
 
-幂等补录（exit 6）时 parquet 旁的已有 manifest 不被改写，仅新增 `done.` 记录。
+需要数据细节（hash、日期区间、来源参数等）时，按 `manifest` 路径去读
+manifest 本体，断点不重复存储。幂等补录（exit 6）时 parquet 旁的已有
+manifest 不被改写，仅新增 `done.` 记录。
 
 ## 6. 下游阶段复用
 

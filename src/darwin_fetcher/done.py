@@ -12,13 +12,16 @@ Prefixes are mutually exclusive per task unit (user decision 2026-12-01):
 - ``skip.{filename}.json``   permanent skip (below mindate, unsupported)
 
 ``done`` / ``empty`` / ``skip`` mean the unit is processed; ``fail`` does not.
-Records are written by the Python tier (they embed manifest fields the shell
-tier cannot reconstruct); the future shell wrapper only reads them.
+
+Checkpoint records are *process* metadata only (did the unit finish, is it
+retryable, what was the exit code). They are deliberately kept separate from
+the manifest that sits beside the raw parquet, which is *data* provenance --
+same split as every other stage. A checkpoint references its manifest by
+path instead of duplicating its fields.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -98,29 +101,16 @@ def prefix_for_exit_code(exit_code: int, *, rows: int = 0) -> Optional[str]:
     return None  # 130 and anything unmapped: leave no checkpoint
 
 
-def write_unit_record(
-    base: Path,
-    prefix: str,
-    payload: Dict[str, Any],
-    *,
-    manifest_path: Optional[Path] = None,
-) -> Path:
-    """Write one checkpoint record, replacing any sibling variant first.
+def write_unit_record(base: Path, prefix: str, payload: Dict[str, Any]) -> Path:
+    """Write one minimal checkpoint record, replacing any sibling variant.
 
-    When ``manifest_path`` exists its fields are reused so the checkpoint and
-    the manifest tell the same story; ``stage``/``unit`` are stamped on top.
+    The payload carries process metadata only (stage, unit, exit code,
+    status, rows, timing, error, manifest reference). Data provenance stays
+    in the manifest beside the parquet; the checkpoint points at it.
     """
-    record: Dict[str, Any] = dict(payload)
-    if manifest_path is not None and Path(manifest_path).is_file():
-        try:
-            stored = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-            if isinstance(stored, dict):
-                record = {**stored, **record}
-        except (OSError, json.JSONDecodeError):
-            pass
     target = prefixed(base, prefix)
     clear_unit(base)
-    atomic_write_json(target, record)
+    atomic_write_json(target, payload)
     return target
 
 

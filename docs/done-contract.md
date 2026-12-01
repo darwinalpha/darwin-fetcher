@@ -68,34 +68,48 @@ Decision rule (the shell wrapper only needs `test -f`):
 ## 4. Responsibility split
 
 - **Python tier writes** (`run_fetch()` calls `done.write_unit_record()`
-  before returning): records reuse manifest fields (rows/hash/duration/error)
-  that the shell tier cannot reconstruct.
+  before returning): records are produced by Python (UTC timestamps included),
+  the shell tier cannot reconstruct them.
 - **Shell wrapper tier only reads** (implemented in a later stage):
   `test -f` before invoking; retry counters count `fail.*` files.
 - **dry-run**: writes no checkpoint and no file at all.
 - **`--overwrite`**: clears every checkpoint variant of the unit, then refetches.
 - **`--outfile`**: custom output paths bypass checkpoints (no standard unit).
 
-## 5. Record contents
+## 5. Record contents (strictly separate from the manifest)
 
-A checkpoint JSON merges the sibling manifest's fields (manifest as base,
-checkpoint fields override) plus two stamping fields:
+The checkpoint file and the manifest are **two kinds of files with two
+purposes**, consistent with every other stage:
+
+| | Checkpoint (`data/done/...`) | Manifest (`.meta.json` beside the parquet) |
+| --- | --- | --- |
+| Purpose | Pipeline coordination: finished? retryable? | Data provenance: schema, rows, source params, hash |
+| Content | Minimal process fields, fixed schema | Artifact details, free to evolve with the writer |
+| Lifetime | Mutually exclusive replacement | Rewritten with the parquet (overwrite) |
+| Link | References the manifest **by path** (`manifest` field) | Does not point back |
+
+The checkpoint JSON carries process fields only and merges no manifest fields:
 
 ```json
 {
-  "schema_version": "1",
-  "run_id": "...",
-  "status": "success",
-  "exit_code": 0,
-  "rows": 12468,
-  "data_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet",
   "stage": "fetch",
-  "unit": "20261127"
+  "unit": "20261127",
+  "source": "massive",
+  "type": "stock_us_daily",
+  "exit_code": 0,
+  "status": "success",
+  "rows": 12468,
+  "error": "",
+  "started_at": "2026-12-01T08:00:00+00:00",
+  "finished_at": "2026-12-01T08:00:12+00:00",
+  "manifest": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json"
 }
 ```
 
-During idempotent backfill (exit 6) the existing manifest next to the parquet
-is left untouched; only the `done.` record is added.
+For data details (hash, date ranges, source params) read the manifest at the
+referenced path; the checkpoint never duplicates them. During idempotent
+backfill (exit 6) the existing manifest next to the parquet is left untouched;
+only the `done.` record is added.
 
 ## 6. Downstream reuse
 

@@ -33,6 +33,7 @@ from .errors import (
     UnsupportedError,
     exit_code_for_exception,
 )
+from .paths import date_key_of, resolve_paths
 from .request import (
     build_request,
     canonicalize_param_keys,
@@ -40,7 +41,6 @@ from .request import (
     ensure_year_month_in_params,
     expand_date_range_in_params,
     normalize_dates_in_params,
-    render_template,
 )
 from .writer import Writer, WriteResult
 
@@ -69,34 +69,6 @@ def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:
     if not value:
         return None
     return {"api_key": value}
-
-
-def resolve_paths(
-    *,
-    params: Dict[str, Any],
-    type_config: Dict[str, Any],
-    root: Path,
-    outfile: Optional[str],
-    manifest: Optional[str],
-) -> tuple[Path, Path]:
-    """Resolve parquet and manifest paths from config templates."""
-    if outfile:
-        data_path = Path(outfile)
-        if not data_path.is_absolute():
-            data_path = root / data_path
-    else:
-        raw_dir = config_loader.setting("fetcher.storage.raw_dir", "data/raw")
-        path_dir = render_template(type_config.get("path_dir", "{type}/{year}"), params)
-        filename = render_template(type_config.get("filename", "{date_c}"), params)
-        data_path = root / str(raw_dir) / str(path_dir) / f"{filename}.parquet"
-
-    if manifest:
-        manifest_path = Path(manifest)
-        if not manifest_path.is_absolute():
-            manifest_path = root / manifest_path
-    else:
-        manifest_path = data_path.with_name(data_path.name + ".meta.json")
-    return data_path, manifest_path
 
 
 def run_fetch(args: Dict[str, Any]) -> int:
@@ -145,21 +117,36 @@ def run_fetch(args: Dict[str, Any]) -> int:
 
     def write_checkpoint(prefix: Optional[str], *, exit_code: int, status: str,
                          error: str = "", rows: int = 0) -> None:
-        """Persist one checkpoint record unless dry-run or not applicable."""
+        """Persist one checkpoint record unless dry-run or not applicable.
+
+        The record is minimal process metadata only. Data provenance lives in
+        the manifest beside the parquet; the checkpoint references it by path
+        (relative to root when possible) instead of duplicating its fields.
+        """
         if done_base is None or prefix is None or dry_run or checkpoint_hit:
             return
+        manifest_ref = ""
+        if manifest_path is not None:
+            try:
+                manifest_ref = manifest_path.relative_to(root).as_posix()
+            except ValueError:
+                manifest_ref = manifest_path.as_posix()
         done_tier.write_unit_record(
             done_base,
             prefix,
             {
                 "stage": "fetch",
                 "unit": done_base.name,
+                "source": source,
+                "type": fetch_type,
                 "exit_code": exit_code,
                 "status": status,
                 "rows": rows,
                 "error": error,
+                "started_at": started.isoformat(),
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "manifest": manifest_ref,
             },
-            manifest_path=manifest_path,
         )
 
     try:
@@ -219,7 +206,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
                 root,
                 source=source,
                 ftype=fetch_type,
-                date_key=data_path.parent.name,
+                date_key=date_key_of(data_path),
                 filename=data_path.stem,
                 done_dir=str(done_dir_setting),
             )

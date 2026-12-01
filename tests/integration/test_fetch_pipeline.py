@@ -154,6 +154,12 @@ def test_success_writes_done_checkpoint(tmp_path, offline_manager):
     assert payload["stage"] == "fetch"
     assert payload["exit_code"] == EXIT_OK
     assert payload["rows"] == 1
+    # Minimal process record: references the manifest by path, no field merge.
+    assert payload["manifest"] == (
+        "data/raw/baostock/stock_daily/20261127/20261127.parquet.meta.json"
+    )
+    assert "data_hash" not in payload
+    assert payload["started_at"] and payload["finished_at"]
 
 
 def test_processed_checkpoint_short_circuits(tmp_path, monkeypatch):

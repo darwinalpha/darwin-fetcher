@@ -87,18 +87,21 @@ class TestRecords:
         assert not done.prefixed(base, DONE_PREFIX_FAIL).exists()
         assert done.prefixed(base, DONE_PREFIX_DONE).exists()
 
-    def test_record_reuses_manifest_fields(self, tmp_path: Path, base: Path):
+    def test_record_is_minimal_and_standalone(self, tmp_path: Path, base: Path):
+        """Checkpoint records never absorb manifest fields (kept separate)."""
         manifest = tmp_path / "m.json"
-        manifest.write_text('{"rows": 42, "data_hash": "sha256:abc"}', encoding="utf-8")
+        manifest.write_text(
+            '{"rows": 42, "data_hash": "sha256:abc"}', encoding="utf-8"
+        )
         done.write_unit_record(
-            base, DONE_PREFIX_DONE, {"stage": "fetch", "unit": "u"}, manifest_path=manifest
+            base, DONE_PREFIX_DONE, {"stage": "fetch", "unit": "u", "rows": 3}
         )
         import json
 
         payload = json.loads(done.prefixed(base, DONE_PREFIX_DONE).read_text(encoding="utf-8"))
-        assert payload["rows"] == 42
-        assert payload["stage"] == "fetch"
-        assert payload["data_hash"] == "sha256:abc"
+        # Only the payload's own fields are present; the manifest is untouched.
+        assert payload == {"stage": "fetch", "unit": "u", "rows": 3}
+        assert json.loads(manifest.read_text(encoding="utf-8"))["rows"] == 42
 
     def test_clear_unit_removes_everything(self, base: Path):
         for prefix in (DONE_PREFIX_DONE, DONE_PREFIX_EMPTY, DONE_PREFIX_FAIL, DONE_PREFIX_SKIP):
