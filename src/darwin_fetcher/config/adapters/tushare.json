@@ -1,0 +1,169 @@
+{
+  "mount": "adapter.tushare",
+  "import": ["../adapter.json"],
+  "auth": {
+    "type": "token",
+    "required": true,
+    "env": "TUSHARE_TOKEN",
+    "cred_key": "token",
+    "help": "Tushare Pro token, read from environment at runtime"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 0.5
+    },
+    "types": {
+      "stock_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All A-share instruments' daily K line for one date (primary CN source)",
+        "method": "daily",
+        "kwargs": {
+          "trade_date": "{date_c}"
+        }
+      },
+      "stock_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's daily history (primary CN source)",
+        "method": "daily",
+        "kwargs": {
+          "ts_code": "{symbol}",
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}"
+        }
+      },
+      "stock_adj_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All A-share instruments' adjustment factors for one date",
+        "method": "adj_factor",
+        "kwargs": {
+          "start_date": "{date_c}",
+          "end_date": "{date_c}"
+        }
+      },
+      "stock_adj_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's adjustment-factor history",
+        "method": "adj_factor",
+        "kwargs": {
+          "ts_code": "{symbol}"
+        }
+      },
+      "stock_fundamentals_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All A-share instruments' daily fundamentals for one date",
+        "method": "daily_basic",
+        "kwargs": {}
+      },
+      "stock_fundamentals_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's daily fundamentals history",
+        "method": "daily_basic",
+        "kwargs": {
+          "ts_code": "{symbol}",
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}"
+        }
+      },
+      "stock_market_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "CN market daily aggregates for one date",
+        "method": "daily_info",
+        "kwargs": {
+          "trade_date": "{date_c}",
+          "exchange": "SZ,SH"
+        }
+      },
+      "stock_market_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "CN market daily aggregates history",
+        "method": "daily_info",
+        "kwargs": {
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}",
+          "exchange": "SZ,SH"
+        }
+      },
+      "stock_limit_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All stocks' limit-up/limit-down prices for one date",
+        "method": "stk_limit",
+        "kwargs": {
+          "trade_date": "{date_c}"
+        }
+      },
+      "stock_limit_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's limit-up/limit-down price history",
+        "method": "stk_limit",
+        "kwargs": {
+          "ts_code": "{symbol}",
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}"
+        }
+      },
+      "stock_suspend_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Daily suspend/resume info for one date",
+        "method": "suspend_d",
+        "kwargs": {
+          "trade_date": "{date_c}"
+        }
+      },
+      "stock_suspend_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's suspend/resume history",
+        "method": "suspend_d",
+        "kwargs": {
+          "ts_code": "{symbol}",
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}"
+        }
+      },
+      "stock_index_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "CN index daily bar for one date (backup to baostock single)",
+        "method": "index_daily",
+        "mindate": "2004-01-01",
+        "kwargs": {
+          "ts_code": "{symbol}",
+          "trade_date": "{date_c}"
+        }
+      },
+      "stock_index_basic_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "CN key-index fundamentals for one date",
+        "method": "index_dailybasic",
+        "kwargs": {}
+      },
+      "stock_index_basic_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One key index's fundamentals history",
+        "method": "index_dailybasic",
+        "kwargs": {
+          "ts_code": "{symbol}",
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}"
+        }
+      },
+      "gold_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Shanghai Gold Exchange spot contract daily bar for one date",
+        "method": "sge_daily",
+        "kwargs": {
+          "trade_date": "{date_c}"
+        }
+      },
+      "gold_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One SGE spot contract's daily history",
+        "method": "sge_daily",
+        "mindate": "2002-10-30",
+        "kwargs": {
+          "ts_code": "{symbol}",
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}"
+        }
+      }
+    }
+  }
+}

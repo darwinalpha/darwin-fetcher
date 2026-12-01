@@ -6,7 +6,11 @@ import re
 from datetime import date, timedelta
 from typing import Any, Dict
 
-from darwin_calendar import DATES_LIST
+from darwin_calendar import (
+    DATES_LIST,
+    date_to_millis_end,
+    date_to_millis_start,
+)
 from darwin_collector import CollectRequest, Policies
 from darwin_collector.policies import RateLimitPolicy
 
@@ -112,6 +116,30 @@ def ensure_exclusive_end_in_params(params: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
+def ensure_millis_in_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    """Add UTC+8 millisecond bounds for range types.
+
+    ``start_date_ms`` is 00:00:00.000 and ``end_date_ms`` is 23:59:59.999
+    (UTC+8) of the respective day. APIs that take epoch-millisecond windows
+    (tickflow's ``klines.get``) consume them via ``{start_date_ms}`` /
+    ``{end_date_ms}`` template placeholders.
+    """
+    result = dict(params)
+    start = result.get("start_date")
+    if isinstance(start, str) and start:
+        try:
+            result["start_date_ms"] = date_to_millis_start(start)
+        except (ValueError, TypeError):
+            pass
+    end = result.get("end_date")
+    if isinstance(end, str) and end:
+        try:
+            result["end_date_ms"] = date_to_millis_end(end)
+        except (ValueError, TypeError):
+            pass
+    return result
+
+
 def render_template(value: Any, context: Dict[str, Any]) -> Any:
     """Render ``{name}`` placeholders recursively; raise on unresolved ones."""
     if isinstance(value, str):
@@ -155,6 +183,7 @@ def build_request(
     params = ensure_year_month_in_params(params)
     params = compact_dates_in_params(params)
     params = ensure_exclusive_end_in_params(params)
+    params = ensure_millis_in_params(params)
 
     kwargs = render_template(type_config.get("kwargs", {}), params)
     rate_limit = rate_limit or type_config.get("rate_limit") or {}
@@ -181,6 +210,7 @@ __all__ = [
     "ensure_year_month_in_params",
     "compact_dates_in_params",
     "ensure_exclusive_end_in_params",
+    "ensure_millis_in_params",
     "render_template",
     "build_request",
 ]

@@ -1,0 +1,78 @@
+{
+  "mount": "adapter.tickflow",
+  "import": ["../adapter.json"],
+  "auth": {
+    "type": "token",
+    "required": true,
+    "env": "TICKFLOW_TOKEN",
+    "cred_key": "token",
+    "help": "TickFlow token, read from environment at runtime"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 0.2
+    },
+    "types": {
+      "stock_hk_single": {
+        "merge": "${this.fetch.defaults.single}",
+        "help": "One HK instrument's daily bar for one date (backup source, disabled per D14)",
+        "enabled": false,
+        "method": "klines.get",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "period": "1d",
+          "start_time": "{start_date_ms}",
+          "end_time": "{end_date_ms}",
+          "count": 5000,
+          "as_dataframe": true,
+          "adjust": "none"
+        }
+      },
+      "stock_hk_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One HK instrument's daily history (backup source, disabled per D14)",
+        "enabled": false,
+        "method": "klines.get",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "period": "1d",
+          "start_time": "{start_date_ms}",
+          "end_time": "{end_date_ms}",
+          "count": 10000,
+          "as_dataframe": true,
+          "adjust": "none"
+        }
+      },
+      "stock_hist_1m": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's 1-minute history for backtesting (manual, research use)",
+        "enabled": false,
+        "method": "klines.get",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "period": "1m",
+          "start_time": "{start_date_ms}",
+          "end_time": "{end_date_ms}",
+          "count": 5000,
+          "as_dataframe": true,
+          "adjust": "none"
+        }
+      },
+      "stock_single_1m": {
+        "merge": "${this.fetch.defaults.single}",
+        "help": "One stock's 1-minute data for one date (manual, research use)",
+        "enabled": false,
+        "method": "klines.get",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "period": "1m",
+          "start_time": "{start_date_ms}",
+          "end_time": "{end_date_ms}",
+          "count": 5000,
+          "as_dataframe": true,
+          "adjust": "none"
+        }
+      }
+    }
+  }
+}

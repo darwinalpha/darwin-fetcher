@@ -6,8 +6,11 @@ A library-based **fetch-stage** application. Its data flow and contracts follow 
 reference implementation. It uses published `darwin-*` packages from PyPI as dependencies and
 keeps the raw-data contract (parquet + manifest).
 
-> **Status: step 3 — single-task fetch configured for 4 sources (10 baostock + 3 Massive +
-> 4 FinzData + 6 yfinance types); all enabled types smoke-tested with real downloads.
+> **Status: step 3 — single-task fetch configured for 7 sources (baostock, tushare,
+> ohlcvault, tickflow, massive, finzdata, yfinance). Source priority per HANDOFF D15:
+> CN tushare > baostock > ohlcvault > tickflow > ftshare; HK ohlcvault > tickflow;
+> US massive > yfinance > finzdata. Backups stay disabled at download time (D13/D14);
+> primary/backup arbitration happens in the select stage.
 > Shell batch tier not started.**
 > See [project structure & decisions](docs/project-structure.md),
 > [development plan](docs/development-plan.md),
@@ -21,7 +24,7 @@ keeps the raw-data contract (parquet + manifest).
 | In scope | Out of scope |
 | --- | --- |
 | Single-task CLI entry (`darwin-fetch`) | Clean / select / load stages |
-| Config-driven type registry (78 types) | Database models / migrations |
+| Config-driven type registry (per-source JSON, merge DSL) | Database models / migrations |
 | Render config → skip checks → collect → write raw data + manifest | Scheduling of downstream stages |
 | Batch orchestration (3-level loops, checkpoints, retry, lock) | Writing config files for other projects |
 | Exit-code protocol shared by both tiers |  |

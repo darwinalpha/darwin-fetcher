@@ -1,0 +1,35 @@
+{
+  "mount": "adapter.ohlcvault",
+  "import": ["../adapter.json"],
+  "auth": {
+    "type": "none",
+    "required": false,
+    "help": "OHLCVault needs no API key"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 0
+    },
+    "types": {
+      "stock_hk_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All HK instruments' daily K line for one date (primary HK source)",
+        "method": "cross_section",
+        "kwargs": {
+          "_market": "hk",
+          "_date": "{date_c}"
+        }
+      },
+      "stock_hk_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One HK instrument's daily history (primary HK source)",
+        "method": "daily",
+        "kwargs": {
+          "_code": "{symbol}",
+          "start": "{start_date_c}",
+          "end": "{end_date_c}"
+        }
+      }
+    }
+  }
+}

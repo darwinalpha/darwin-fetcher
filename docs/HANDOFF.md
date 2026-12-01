@@ -329,27 +329,26 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
 
 - 周期枚举按 D17 补充：`single`（stock_index_single 保留）、`5m`/`1m`（回测数据，最终写法待确认）。
 
-现有 23 类型对照（阶段 2 盘点基线）：
+现有 23 类型对照（阶段 2 盘点基线；**2026-12-01 已落实**）：
 
-| 现名 | 判定 |
+| 现名 | 判定与处置 |
 | --- | --- |
 | stock_daily / stock_adj_daily / stock_hist / stock_adj_hist / etf_daily | ✓ 合规 |
 | stock_index_hist / stock_index_single | ✓（single 进周期枚举） |
 | stock_us_daily / stock_us_hist / stock_us_adj_daily / stock_us_profile / stock_us_fundamentals / stock_us_valuation / stock_us_info / stock_us_actions / stock_us_financials | ✓ 合规 |
-| stock_code_meta、stock_us_code_meta | ⚠️ 与 darwin-symbols 职责重叠，建议禁用（待确认） |
-| stock_hist_5m、stock_single_5m（禁用中） | ⚠️ 启用回测数据时按规范复核命名（待确认） |
+| stock_code_meta、stock_us_code_meta | **已禁用**（darwin-symbols 接管代码表） |
+| stock_hist_5m、stock_single_5m（禁用中） | 保留；回测数据正式启用时复核命名 |
 
 按 D17/D16/D14 待新增类型（源均为 collector 已有适配器，fetcher 需新增配置）：
 
-| 新类型 | 主源 | 备注 |
+| 新类型 | 主源 | 状态 |
 | --- | --- | --- |
-| stock_hk_daily / stock_hk_hist | ohlcvault | 港股；tickflow single 备用（disable，D14） |
-| stock_hk_snapshot | 东财类快照源 | 原 realtime 改名（D16） |
-| stock_snapshot / etf_snapshot / stock_us_snapshot | 各市场快照源 | daily+snapshot 每天两次（D16） |
-| tushare 系 A 股类型 | tushare | A 股主源接入（`.env` 已有 TUSHARE_TOKEN） |
-| index_*（国际主要指数） | 待选型 | 区域段取值待确认 |
-| stock_fundamentals_*（A股） | tushare | A 股个股基本面 |
-| gold_daily / gold_hist | 待选型（SGE） | darwin-symbols `type=commodity` 供 loop |
+| stock_hk_daily / stock_hk_hist | ohlcvault | **已接入**（启用）；tickflow 备用 disabled |
+| stock_hk_snapshot | 东财类快照源 | 待选型 |
+| stock_snapshot / etf_snapshot / stock_us_snapshot | 各市场快照源 | 待选型（D16 改名规则已记录） |
+| tushare 系 A 股类型（stock_daily/hist、adj、fundamentals、market、limit、suspend、index_daily、index_basic、gold_daily/hist 共 17 个） | tushare | **已接入**（全部启用；`.env` 已有 TUSHARE_TOKEN） |
+| stock_hist_1m / stock_single_1m | tickflow | **已接入**（disabled，回测启用时开） |
+| index_*（国际主要指数） | 待选型 | 待选型 |
 
 ### 10.5 新执行顺序（覆盖第 9 节）
 

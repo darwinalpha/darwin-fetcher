@@ -76,7 +76,8 @@
       },
       "stock_code_meta": {
         "merge": "${this.fetch.defaults.meta}",
-        "help": "All stock instruments for one date (metadata)",
+        "help": "All stock instruments for one date (metadata) - superseded by darwin-symbols",
+        "enabled": false,
         "method": "query_all_stock",
         "kwargs": {
           "day": "{date}"

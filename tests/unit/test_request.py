@@ -150,3 +150,39 @@ def test_build_request_renders_hist_params():
         "end_date": "2026-01-31",
         "frequency": "d",
     }
+
+
+def test_ensure_millis_bounds():
+    from darwin_fetcher.request import ensure_millis_in_params
+
+    out = ensure_millis_in_params({"start_date": "2026-01-01", "end_date": "2026-01-31"})
+    # UTC+8 midnight / end-of-day epoch milliseconds.
+    assert out["start_date_ms"] == 1767196800000
+    assert out["end_date_ms"] == 1769875199999
+
+
+def test_ensure_millis_partial_dates_ignored():
+    from darwin_fetcher.request import ensure_millis_in_params
+
+    out = ensure_millis_in_params({"year": "2026"})
+    assert "start_date_ms" not in out and "end_date_ms" not in out
+
+
+def test_build_request_renders_millis_template():
+    request = build_request(
+        source="tickflow",
+        type_config={
+            "method": "klines.get",
+            "kwargs": {
+                "symbol": "{symbol}",
+                "period": "1d",
+                "start_time": "{start_date_ms}",
+                "end_time": "{end_date_ms}",
+            },
+        },
+        cli_args={"symbol": "00700.HK", "start-date": "2026-01-01", "end-date": "2026-01-31"},
+    )
+    # render_template produces strings (old-fetch parity); the tickflow SDK
+    # accepts numeric-string millisecond bounds.
+    assert int(request.params["start_time"]) == 1767196800000
+    assert int(request.params["end_time"]) == 1769875199999

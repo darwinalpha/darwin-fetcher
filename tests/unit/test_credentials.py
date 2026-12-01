@@ -59,3 +59,21 @@ def test_required_key_missing_is_config_error(tmp_path, monkeypatch):
         "list-types": False,
     }
     assert fetcher_module.run_fetch(args) == EXIT_CONFIG
+
+
+def test_resolve_credentials_uses_cred_key(monkeypatch):
+    # tushare/tickflow declare cred_key=token in their auth config.
+    monkeypatch.setenv("TUSHARE_TOKEN", "tok-one")
+    creds = fetcher_module._resolve_credentials("tushare")
+    assert creds == {"token": "tok-one"}
+
+
+def test_new_sources_registered(monkeypatch):
+    from darwin_collector import AdapterManager
+
+    manager = AdapterManager()
+    fetcher_module._register_adapters(manager)
+    assert set(manager.sources) >= {
+        "baostock", "massive", "finzdata", "yfinance",
+        "tushare", "ohlcvault", "tickflow",
+    }

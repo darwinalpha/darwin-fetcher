@@ -36,7 +36,8 @@
       },
       "stock_us_code_meta": {
         "merge": "${this.fetch.defaults.meta}",
-        "help": "US stock tickers metadata (type=CS excludes ETFs and delisted)",
+        "help": "US stock tickers metadata - superseded by darwin-symbols",
+        "enabled": false,
         "method": "tickers",
         "kwargs": {
           "market": "stocks",

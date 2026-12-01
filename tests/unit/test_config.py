@@ -79,7 +79,9 @@ def test_other_args_definitions():
 
 
 def test_sources():
-    assert config_loader.sources() == ["baostock", "massive", "finzdata", "yfinance"]
+    assert config_loader.sources() == [
+        "baostock", "tushare", "ohlcvault", "tickflow", "massive", "finzdata", "yfinance"
+    ]
 
 
 def test_massive_types():

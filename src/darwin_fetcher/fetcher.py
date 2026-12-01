@@ -17,6 +17,9 @@ from darwin_collector import AdapterManager, CollectResult
 from darwin_collector.adapters.baostock import BaostockAdapter
 from darwin_collector.adapters.finzdata import FinzdataAdapter
 from darwin_collector.adapters.massive import MassiveAdapter
+from darwin_collector.adapters.ohlcvault import OhlcvaultAdapter
+from darwin_collector.adapters.tickflow import TickflowAdapter
+from darwin_collector.adapters.tushare import TushareAdapter
 from darwin_collector.adapters.yfinance import YfinanceAdapter
 
 from . import config_loader
@@ -52,6 +55,9 @@ def _register_adapters(manager: AdapterManager) -> None:
     manager.register("massive", MassiveAdapter)
     manager.register("finzdata", FinzdataAdapter)
     manager.register("yfinance", YfinanceAdapter)
+    manager.register("tushare", TushareAdapter)
+    manager.register("ohlcvault", OhlcvaultAdapter)
+    manager.register("tickflow", TickflowAdapter)
 
 
 def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:
@@ -59,6 +65,8 @@ def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:
 
     The key is never logged or printed. Comma-separated values are passed
     through verbatim; darwin-collector's KeyPool splits and rotates them.
+    The credentials dict key comes from the auth config's ``cred_key``
+    (default ``api_key``); tushare/tickflow declare ``token``.
     """
     auth = config_loader.auth_config(source)
     if not auth or str(auth.get("type", "none")) == "none":
@@ -69,7 +77,7 @@ def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:
     value = os.environ.get(env_name)
     if not value:
         return None
-    return {"api_key": value}
+    return {str(auth.get("cred_key", "api_key")): value}
 
 
 def run_fetch(args: Dict[str, Any]) -> int:
