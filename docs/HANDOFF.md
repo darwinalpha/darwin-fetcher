@@ -345,7 +345,8 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
 | --- | --- | --- |
 | stock_hk_daily / stock_hk_hist | ohlcvault | **已接入**（启用）；tickflow 备用 disabled |
 | stock_hk_snapshot | 东财类快照源 | 待选型 |
-| stock_snapshot / etf_snapshot / stock_us_snapshot | 各市场快照源 | 待选型（D16 改名规则已记录） |
+| stock_snapshot（A 股） | ftshare `stock_daec_stocks` | **已接入**（D20a，改名自 stock_realtime） |
+| etf_snapshot / stock_us_snapshot | 各市场快照源 | 待选型 |
 | tushare 系 A 股类型（stock_daily/hist、adj、fundamentals、market、limit、suspend、index_daily、index_basic、gold_daily/hist 共 17 个） | tushare | **已接入**（全部启用；`.env` 已有 TUSHARE_TOKEN） |
 | stock_hist_1m / stock_single_1m | tickflow | **已接入**（disabled，回测启用时开） |
 | index_*（国际主要指数） | 待选型 | 待选型 |
@@ -371,5 +372,22 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
 - 无 manifest 的早期失败（配置/类型错误）由 wrapper 依自身调用坐标记录，
   前缀恒为 `fail.`。
 - 权威规范：`docs/done-contract.cn.md`（已按 D19 重写第 4/5 章）。
+
+### 10.7 阶段 2 缺口盘点拍板（D20，2026-12-01）
+
+对照 old-fetch 全部 52 个类型与新 fetcher 的盘点结论，用户拍板：
+
+- **D20a**：`stock_realtime` 改名 **`stock_snapshot`** 并保留。已落地为
+  `config/adapters/ftshare.json`（主源 ftshare `stock_daec_stocks` 全市场快照，
+  cross-section/daily 类）。snapshot 双抓时刻表见阶段 3。
+- **D20b**：`etf_hist` / `etf_adj_hist` 保留，落地 ftshare
+  （`etf_candlesticks` / `etf_adjust_factor`，loop=`loop_symbols_from_etf_code`）；
+  `etf_single` 保留但 disabled（备用）。
+- **D20c**：zzshare 接入**后置**——待阶段 3 完成后再评估（候选：snapshot 主源
+  替代 ftshare、龙虎榜/涨停复盘/情绪/板块/资金流/PIT 财务六类新增）。
+- 其余旧有新无类型处置：`stock_calendar*` → darwin-calendar（不迁移）；
+  `stock_code*` / `etf_code` → darwin-symbols（不迁移）；`stock_corp`、
+  `stock_sw/stock_sw_member`、`fund_code/fund_corp`、国际指数
+  （旧 `stock_index_hist_global/single_global`）**待后续拍板**，未接入。
 - 10.5 第 2 步相应调整：fetch 段断点写入随第 4 步 wrapper 实现一起交付，
   Python 侧仅保留契约文档与测试。

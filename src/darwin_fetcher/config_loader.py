@@ -30,6 +30,7 @@ _MOUNTED_FILES = (
     "adapters/massive.json",
     "adapters/finzdata.json",
     "adapters/yfinance.json",
+    "adapters/ftshare.json",
 )
 
 

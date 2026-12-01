@@ -80,7 +80,8 @@ def test_other_args_definitions():
 
 def test_sources():
     assert config_loader.sources() == [
-        "baostock", "tushare", "ohlcvault", "tickflow", "massive", "finzdata", "yfinance"
+        "baostock", "tushare", "ohlcvault", "tickflow", "ftshare",
+        "massive", "finzdata", "yfinance",
     ]
 
 

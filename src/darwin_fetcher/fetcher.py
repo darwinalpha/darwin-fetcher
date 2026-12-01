@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional
 from darwin_collector import AdapterManager, CollectResult
 from darwin_collector.adapters.baostock import BaostockAdapter
 from darwin_collector.adapters.finzdata import FinzdataAdapter
+from darwin_collector.adapters.ftshare import FtshareAdapter
 from darwin_collector.adapters.massive import MassiveAdapter
 from darwin_collector.adapters.ohlcvault import OhlcvaultAdapter
 from darwin_collector.adapters.tickflow import TickflowAdapter
@@ -58,6 +59,7 @@ def _register_adapters(manager: AdapterManager) -> None:
     manager.register("tushare", TushareAdapter)
     manager.register("ohlcvault", OhlcvaultAdapter)
     manager.register("tickflow", TickflowAdapter)
+    manager.register("ftshare", FtshareAdapter)
 
 
 def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:

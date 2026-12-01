@@ -1,0 +1,66 @@
+{
+  "mount": "adapter.ftshare",
+  "import": ["../adapter.json"],
+  "auth": {
+    "type": "token",
+    "required": true,
+    "env": "FTSHARE_API_KEYS",
+    "cred_key": "api_key",
+    "help": "FTShare key(s); comma-separated values feed the collector key pool"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 0.3
+    },
+    "types": {
+      "stock_snapshot": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Full-market A-share intraday/close snapshot for one date (D16/D20: renamed from stock_realtime)",
+        "method": "stock_daec_stocks",
+        "kwargs": {
+          "board": "all",
+          "all_pages": true,
+          "max_pages": 60
+        }
+      },
+      "etf_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "loop": "loop_symbols_from_etf_code",
+        "help": "One ETF's daily K-line history (ftshare)",
+        "method": "etf_candlesticks",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "interval_unit": "day",
+          "since_ts_millis": "{start_date_ms}",
+          "until_ts_millis": "{end_date_ms}"
+        }
+      },
+      "etf_adj_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "loop": "loop_symbols_from_etf_code",
+        "help": "One ETF's adjust-factor history (ftshare, single page up to 2000 rows)",
+        "method": "etf_adjust_factor",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}",
+          "page": 1,
+          "page_size": 2000
+        }
+      },
+      "etf_single": {
+        "merge": "${this.fetch.defaults.single}",
+        "loop": "loop_symbols_from_etf_code",
+        "enabled": false,
+        "help": "One ETF's single-day K line (backup when no cross-section snapshot)",
+        "method": "etf_candlesticks",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "interval_unit": "day",
+          "since_ts_millis": "{start_date_ms}",
+          "until_ts_millis": "{end_date_ms}"
+        }
+      }
+    }
+  }
+}
