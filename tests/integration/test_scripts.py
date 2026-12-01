@@ -393,6 +393,46 @@ class TestBatch:
         assert "SKIP-TYPE stock_hist_1m: disabled" in r.stderr
         assert "nothing to do" in r.stderr
 
+    def test_batch_matches_across_sources(self, tmp_path, stub_bin, env):
+        # No --source: every source enabling stock_daily runs, one serial
+        # group per source (old-fetch semantics).
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.BATCH,
+            "--types", "stock_daily",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "SUMMARY source=baostock total=1 done=1" in r.stderr
+        assert "SUMMARY source=tushare total=1 done=1" in r.stderr
+        assert "SUMMARY total=2 done=2" in r.stderr
+
+    def test_batch_source_and_no_source_filters(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.BATCH,
+            "--source", "tushare", "--types", "stock_daily",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "SUMMARY source=tushare total=1 done=1" in r.stderr
+        assert "source=baostock" not in r.stderr
+
+        r = run(
+            self.BATCH,
+            "--no-source", "tushare", "--types", "stock_daily",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "SUMMARY source=baostock total=1 done=1" in r.stderr
+        assert "source=tushare" not in r.stderr
+
 
 class TestCommonLib:
     def test_env_file_loaded_and_existing_wins(self, tmp_path):

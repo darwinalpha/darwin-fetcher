@@ -8,8 +8,8 @@
 ## 1. Tier responsibilities
 
 ```
-fetch_batch.sh        orchestration: expand types x dates x (symbols) into units,
-                      run wrappers in parallel, aggregate stats
+fetch_batch.sh        orchestration: match the full (source, type) matrix, run
+                      source groups in parallel, units serial inside a source
   └─ fetch_wrapper.sh wrapper tier: checkpoint gate + writes (the only writer),
                       invokes the python CLI
        └─ darwin-fetch python tier: one collection task -> parquet + manifest
@@ -18,7 +18,7 @@ fetch_batch.sh        orchestration: expand types x dates x (symbols) into units
 
 | Tier | Does | Does not |
 |---|---|---|
-| Orchestration `scripts/fetch_batch.sh` | trading-day expansion (darwin-calendar), symbol lists (darwin-symbols), parallel throttle, result aggregation | read/write checkpoint contents, understand manifests |
+| Orchestration `scripts/fetch_batch.sh` | (source, type) matching, trading-day expansion (darwin-calendar), symbol lists (darwin-symbols), per-source grouping, result aggregation | read/write checkpoint contents, understand manifests |
 | Wrapper `scripts/fetch_wrapper.sh` | four-prefix gate + mutually-exclusive writes, exit-6 idempotent backfill, invoke python | loop/concurrency, collection |
 | Python `darwin-fetch` | auth, rate limiting, collection, parquet+manifest | read or write `data/done` (D19) |
 
@@ -32,31 +32,50 @@ bash scripts/fetch_wrapper.sh --source baostock --type stock_daily --date 2026-1
 bash scripts/fetch_wrapper.sh --source tushare --type stock_hist \
     --symbol 600000.SH --start-date 2026-01-01 --end-date 2026-01-31 --root /data
 
-# Batch: cross-section types (expanded by trading day; non-trading days no-op)
-bash scripts/fetch_batch.sh --source ftshare --types stock_snapshot \
-    --start 2026-11-25 --end 2026-11-27 --jobs 6 --root /data
+# Batch: match every enabled type (across sources; sources in parallel,
+# units serial within each source)
+bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data
+
+# Batch: narrow with filters (--source/--no-source/--types/--no-types, comma lists)
+bash scripts/fetch_batch.sh --source ftshare,tushare --types stock_snapshot,stock_daily \
+    --start 2026-11-25 --end 2026-11-27 --root /data
 
 # Batch: hist types (--symbols auto pulls the list from darwin-symbols)
 bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
-    --start 2026-12-01 --end 2026-12-31 --symbols auto --jobs 4 --root /data
+    --start 2026-12-01 --end 2026-12-31 --symbols auto --root /data
 ```
 
 Environment variables: `DARWIN_FETCHER_PYTHON` (interpreter),
 `DARWIN_FETCHER_BIN` (CLI invocation; default resolves `darwin-fetch`, falling
 back to `python -m darwin_fetcher.cli`), `DARWIN_FETCHER_DONE_DIR` (default
-`data/done/fetch`), `DARWIN_FETCHER_JOBS`, `DARWIN_FETCHER_CALENDAR`.
+`data/done/fetch`), `DARWIN_FETCHER_JOBS`, `DARWIN_FETCHER_CALENDAR`
+(explicit calendar override; the default is derived from the type region).
 
-## 3. Unit expansion (orchestration tier)
+## 3. Parallelism model (old-fetch parity)
 
-| Category | Unit granularity | Dates | Symbols |
+- **Matching**: all enabled `(source, type)` pairs are enumerated from the
+  adapter matrix, then filtered by `--source S1,S2` / `--no-source` /
+  `--types t1,t2` / `--no-types`; no filters means everything.
+- **Across sources**: one background group per source; `--jobs N` caps the
+  number of concurrent groups.
+- **Within a source**: strictly serial (one wrapper/CLI process at a time),
+  so the python-side `rate_limit.interval` is honoured exactly - unit-level
+  parallelism would multiply the request rate by N and defeat source quotas.
+- Expansion rules below; loop types without `--symbols` fail with exit 2.
+
+## 4. Unit expansion (orchestration tier)
+
+| Shape | Unit granularity | Dates | Symbols |
 |---|---|---|---|
-| `daily` / `meta` (cross-section) | 1 type x 1 trading day | `trading_days_in_range(start, end, calendar)` | n/a |
-| `hist` / `single` (loop types, `loop` key in config) | 1 type x 1 symbol (whole range in one call) | `--start/--end` passed through | `--symbols auto` (darwin-symbols; region derived from the type-name prefix cn/hk/us) / file / comma list |
+| Cross-section (no `loop` key) | 1 type x 1 trading day | `trading_days_in_range(start, end, calendar)` | n/a |
+| Loop (`loop` key in config) | 1 type x 1 symbol (whole range in one call) | `--start/--end` passed through | `--symbols auto` (darwin-symbols; region from the type-name prefix cn/hk/us; loop names containing index/etf pull the index/etf lists) / file / comma list |
 
-Disabled types are skipped (`SKIP-TYPE`); weekend/holiday ranges produce no
-units (`nothing to do`).
+Calendars derive from the type region: cn->SSE, hk->HKEX, us->NYSE
+(`--calendar` / `DARWIN_FETCHER_CALENDAR` override). Disabled types are
+skipped (`SKIP-TYPE`); weekend/holiday ranges produce no units
+(`nothing to do`).
 
-## 4. Wrapper checkpoint decisions and writes (D19 contract)
+## 5. Wrapper checkpoint decisions and writes (D19 contract)
 
 1. **Path resolution**: the wrapper calls `darwin-fetch --resolve-paths`
    (TSV: data_path, manifest_path, date_key, filename) - path templates are
@@ -75,15 +94,16 @@ units (`nothing to do`).
      manifest, `manifest` stores a root-relative reference;
 5. **Last stdout line** is machine-readable: `WRAPPER_RESULT\t<exit>\t<prefix>\t<unit>`.
 
-## 5. Scheduling (D16 twice-a-day)
+## 6. Scheduling (D16 twice-a-day + D22 empty retry)
 
 See `cron/fetch.cron.example`: daily/snapshot types run twice per trading
 day - as early as possible after the close, then again one hour later. The
-second pass relies on the checkpoint protocol: `done.` skips, `fail.`/missing
-retries, `empty.` refetches (guards against false empty results). Calendars
-via `DARWIN_FETCHER_CALENDAR` (SSE/XNYS/XHKG).
+second pass relies on the checkpoint protocol: `done.`/`skip.` skip; `fail.`
+and same-day `empty.` retry automatically (D22: `empty.` becomes terminal the
+next day). Calendars derive from the type region; `DARWIN_FETCHER_CALENDAR`
+overrides.
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 - **Retry failed units**: rerun the batch; `fail.` units retry automatically;
   force a refetch with `--overwrite`;

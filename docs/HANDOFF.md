@@ -475,3 +475,39 @@ dfx::py 回退）= 90 项全绿。真实网络验证依赖本机代理状态，�
   迭代拿到的是列名），并用 `redirect_stdout` 隔离冷缓存时 tickflow/
   ohlcvault 客户端打到 stdout 的横幅，避免污染 symbol 列表。
 - 测试：96 项离线全绿（+2 作用域回归用例）。
+
+### 10.10 batch 编排语义对齐 old-fetch（2026-12-01）
+
+用户指出新 `fetch_batch.sh` 的编排模型与旧版不符：旧版是**全局匹配所有
+`(source, cat, type)`、按 source 分组并行（`batch_parallel --groups $SOURCES`）、
+源内 category/exchange/type 串行**；新实现却是"单 source + 显式 types +
+源内单元 `--jobs` 并行"。源内并行会放大请求速率 N 倍（`rate_limit.interval`
+是进程内的，每个并行单元各持一个实例），与源配额语义冲突。
+
+**重写后的编排模型**：
+
+- 匹配：`dfx::py` 枚举配置矩阵全部 `(source, type, loop, enabled)`，
+  经 `--source S1,S2` / `--no-source` / `--types t1,t2` / `--no-types`
+  逗号列表过滤（不传 = 全量，与旧版 `--cat/--source/--type` 同构）；
+- 源间并行：每 source 一个后台组进程，`--jobs N`（默认 4）= 并行组数上限；
+- 源内串行：组内逐单元调用 wrapper，单进程 ⇒ interval 精确生效；
+- 日历按 type 区域自动推导（cn→SSE / hk→HKEX / us→NYSE），
+  `--calendar` / `DARWIN_FETCHER_CALENDAR` 可覆盖；
+- 汇总：每源一行 `SUMMARY source=<s> ...` + 全局 `SUMMARY total=...`；
+  无 WRAPPER_RESULT 行的单元落合成 NO-RESULT 记录（wrapper 崩溃可见）。
+
+**重写过程中修复的三个隐蔽 bug**：
+
+1. **Windows CRLF**：python 文本模式 stdout 在 Windows 管道下把 `\n` 翻译成
+   `\r\n`，`read` 后最后字段带 `\r` 永不匹配（如 enabled 永远 ≠ "1"）。
+   修复：三处 heredoc 统一 `sys.stdout.reconfigure(newline="\n")`。
+2. **IFS 空白折叠**：`IFS=$'\t' read` 中 tab 属于 IFS 空白字符，连续 tab
+   折叠成一个分隔符（`a\t\t1` 只读出两个字段，空 loop 字段丢失）。旧版用
+   `cut -f` 不受影响；新版 TSV 全部改用 `|` 分隔符 + `IFS='|' read`。
+3. **`$GROUPS` 是 bash 特殊变量**（当前用户补充组 ID 数组，MSYS 下
+   Administrator 主组 GID=197121），赋值被 bash 忽略——变量改名
+   `GROUP_COUNT`。症状曾是日志里恒定打印 197121。
+
+**测试**：+3 用例（跨源匹配两个组各自 done、`--source` 白名单、
+`--no-source` 黑名单）= 97 项离线全绿。`cron/fetch.cron.example` 重写：
+A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动推导。

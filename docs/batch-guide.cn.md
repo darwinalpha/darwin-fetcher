@@ -7,14 +7,14 @@
 ## 1. 三层职责
 
 ```
-fetch_batch.sh        编排层：类型×日期×(symbol) 展开成单元，并行跑 wrapper，汇总统计
+fetch_batch.sh        编排层：全局匹配 (source, type)，按源分组并行、源内串行，汇总统计
   └─ fetch_wrapper.sh wrapper 层：断点判定/写入（唯一写入方），调用 python CLI
        └─ darwin-fetch python 层：单任务采集 → parquet + manifest → 退出码（无状态，不碰 data/done）
 ```
 
 | 层 | 职责 | 不做什么 |
 |---|---|---|
-| 编排 `scripts/fetch_batch.sh` | 交易日展开（darwin-calendar）、symbol 清单（darwin-symbols）、并行节流、结果聚合 | 不读写断点内容、不懂 manifest |
+| 编排 `scripts/fetch_batch.sh` | (source, type) 匹配、交易日展开（darwin-calendar）、symbol 清单（darwin-symbols）、按源分组并行、结果聚合 | 不读写断点内容、不懂 manifest |
 | wrapper `scripts/fetch_wrapper.sh` | 断点四前缀判定与写入（互斥）、exit 6 幂等补录、调用 python | 不做循环/并发、不懂采集 |
 | python `darwin-fetch` | 认证、限流、采集、落盘 parquet+manifest | 不读不写 `data/done`（D19） |
 
@@ -28,30 +28,46 @@ bash scripts/fetch_wrapper.sh --source baostock --type stock_daily --date 2026-1
 bash scripts/fetch_wrapper.sh --source tushare --type stock_hist \
     --symbol 600000.SH --start-date 2026-01-01 --end-date 2026-01-31 --root /data
 
-# 批量：跨区域截面类型（按交易日展开，非交易日自动空转）
-bash scripts/fetch_batch.sh --source ftshare --types stock_snapshot \
-    --start 2026-11-25 --end 2026-11-27 --jobs 6 --root /data
+# 批量：一条命令匹配所有启用的类型（跨源；按源并行、源内串行）
+bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data
+
+# 批量：过滤器缩小范围（--source/--no-source/--types/--no-types，逗号分隔）
+bash scripts/fetch_batch.sh --source ftshare,tushare --types stock_snapshot,stock_daily \
+    --start 2026-11-25 --end 2026-11-27 --root /data
 
 # 批量：hist 类型（--symbols auto 从 darwin-symbols 取清单）
 bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
-    --start 2026-12-01 --end 2026-12-31 --symbols auto --jobs 4 --root /data
+    --start 2026-12-01 --end 2026-12-31 --symbols auto --root /data
 ```
 
 环境变量：`DARWIN_FETCHER_PYTHON`（解释器）、`DARWIN_FETCHER_BIN`
 （CLI 调用方式，默认自动找 `darwin-fetch`，回退 `python -m darwin_fetcher.cli`）、
 `DARWIN_FETCHER_DONE_DIR`（默认 `data/done/fetch`）、`DARWIN_FETCHER_JOBS`、
-`DARWIN_FETCHER_CALENDAR`。
+`DARWIN_FETCHER_CALENDAR`（显式日历覆盖，默认按 type 区域自动推导）。
 
-## 3. 单元展开规则（编排层）
+## 3. 并行模型（对齐 old-fetch）
 
-| 类型 category | 单元粒度 | 日期来源 | symbol 来源 |
+- **匹配**：先枚举配置矩阵里全部启用的 `(source, type)`，再用
+  `--source S1,S2` / `--no-source` / `--types t1,t2` / `--no-types` 过滤；
+  不给过滤器就是全量。
+- **源间并行**：每个 source 一个后台组进程，`--jobs N` 是并行组数上限。
+- **源内串行**：同一 source 的单元逐个跑（一次只有一个 wrapper/CLI 进程），
+  因此 python 侧的 `rate_limit.interval` 天然有效——这是与"单元并行"方案
+  的关键差异：并行会放大请求速率 N 倍，串行则完全尊重源配额。
+- 日期/symbol 展开规则见下表；循环类型缺 `--symbols` 时报错退出（exit 2）。
+
+## 4. 单元展开规则（编排层）
+
+| 类型形态 | 单元粒度 | 日期来源 | symbol 来源 |
 |---|---|---|---|
-| `daily` / `meta`（截面） | 1 类型 × 1 交易日 | `trading_days_in_range(start, end, calendar)` | 不需要 |
-| `hist` / `single`（loop 型，配置带 `loop` 键） | 1 类型 × 1 symbol（整个区间一次调用） | `--start/--end` 原样传入 | `--symbols auto`（darwin-symbols，region 按 type 名前缀 cn/hk/us 推导）/ 文件 / 逗号清单 |
+| 截面（配置无 `loop` 键） | 1 类型 × 1 交易日 | `trading_days_in_range(start, end, calendar)` | 不需要 |
+| loop 型（配置带 `loop` 键） | 1 类型 × 1 symbol（整个区间一次调用） | `--start/--end` 原样传入 | `--symbols auto`（darwin-symbols，region 按 type 名前缀 cn/hk/us 推导；loop 名含 index/etf 时取 index/etf 清单）/ 文件 / 逗号清单 |
 
-disabled 类型自动跳过（`SKIP-TYPE`），周末节假日无单元直接 `nothing to do`。
+日历按 type 区域自动推导：cn→SSE、hk→HKEX、us→NYSE（`--calendar` 或
+`DARWIN_FETCHER_CALENDAR` 可覆盖）。disabled 类型自动跳过（`SKIP-TYPE`），
+周末节假日无单元直接 `nothing to do`。
 
-## 4. wrapper 的断点判定与写入（D19 契约的实现）
+## 5. wrapper 的断点判定与写入（D19 契约的实现）
 
 1. **路径解析**：wrapper 调 `darwin-fetch --resolve-paths`（TSV：data_path、
    manifest_path、date_key、filename）——路径模板只在 python 一处定义；
@@ -68,13 +84,14 @@ disabled 类型自动跳过（`SKIP-TYPE`），周末节假日无单元直接 `n
      存相对路径引用；
 5. **最后一行 stdout** 是机器可读汇总：`WRAPPER_RESULT\t<exit>\t<prefix>\t<unit>`。
 
-## 5. 定时调度（D16 双抓）
+## 6. 定时调度（D16 双抓 + D22 空结果重试）
 
 见 `cron/fetch.cron.example`：daily/snapshot 每天两抓——闭市后尽早一次，
-一小时后复核一次。第二抓依赖断点协议：`done.` 跳过、`fail.`/无断点重试、
-`empty.` 重抓（防误判空数据）。日历用 `DARWIN_FETCHER_CALENDAR`（SSE/XNYS/XHKG）。
+一小时后复核一次。第二抓依赖断点协议：`done.`/`skip.` 跳过、`fail.` 与当日 `empty.`
+自动重试（D22：`empty.` 隔日转终态）。日历按 type 区域自动推导，
+`DARWIN_FETCHER_CALENDAR` 可覆盖。
 
-## 6. 故障排查
+## 7. 故障排查
 
 - **重跑失败单元**：直接重跑 batch 即可，`fail.` 单元自动重试；要强制重抓加 `--overwrite`；
 - **重建 done 目录**：删掉 `data/done/fetch` 后重跑一遍 batch——所有单元经
