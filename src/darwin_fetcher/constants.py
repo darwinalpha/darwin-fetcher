@@ -22,17 +22,6 @@ EXIT_INTERRUPTED = 130  # KeyboardInterrupt
 SCHEMA_VERSION = "1"
 MANIFEST_SUFFIX = ".meta.json"
 
-# Checkpoint (done-tier) protocol. Exactly one prefix per task unit;
-# done/empty/skip mean "processed", fail means "retryable".
-DONE_PREFIX_DONE = "done."
-DONE_PREFIX_EMPTY = "empty."
-DONE_PREFIX_FAIL = "fail."
-DONE_PREFIX_SKIP = "skip."
-DONE_PROCESSED_PREFIXES = (DONE_PREFIX_DONE, DONE_PREFIX_EMPTY, DONE_PREFIX_SKIP)
-DONE_ALL_PREFIXES = (DONE_PREFIX_DONE, DONE_PREFIX_EMPTY, DONE_PREFIX_FAIL, DONE_PREFIX_SKIP)
-DONE_STAGES = ("fetch", "clean", "select", "derive", "load")
-DEFAULT_DONE_DIR = "data/done"
-
 PACKAGE_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = PACKAGE_DIR / "config"
 SHARE_DIR = PACKAGE_DIR / "share"
@@ -53,14 +42,6 @@ __all__ = [
     "EXIT_INTERRUPTED",
     "SCHEMA_VERSION",
     "MANIFEST_SUFFIX",
-    "DONE_PREFIX_DONE",
-    "DONE_PREFIX_EMPTY",
-    "DONE_PREFIX_FAIL",
-    "DONE_PREFIX_SKIP",
-    "DONE_PROCESSED_PREFIXES",
-    "DONE_ALL_PREFIXES",
-    "DONE_STAGES",
-    "DEFAULT_DONE_DIR",
     "PACKAGE_DIR",
     "CONFIG_DIR",
     "SHARE_DIR",

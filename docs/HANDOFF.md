@@ -358,3 +358,19 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
 3. type 盘点：按 10.4 落实重命名/禁用/新增；接入 tushare、ohlcvault、tickflow 配置。
 4. shell 三层：wrapper（断点/重试/调 CLI/写 done）→ 编排层（darwin-shell loop / process::parallel / checkpoint / stats / notify + snapshot 双抓取时刻表）。
 5. 验证：离线测试 → 每源小批量 → 单日全市场切片；文档同步；（可选）发布。
+
+### 10.6 断点写入归属（D19，2026-12-01 补充）
+
+- **D19**：`data/done` 断点文件的**判定与写入全部归 shell wrapper 层**；
+  Python 层（`run_fetch()`）无状态——只负责采集、落盘 parquet+manifest、
+  返回退出码，不读不写 `data/done`（`src/darwin_fetcher/done.py` 已删除）。
+- 推导规则：断点记录是 **(退出码, manifest) 的纯函数**——rows/status/
+  error/时间戳取自 manifest（成功、空结果、失败均落 manifest-only 记录），
+  断点路径由 manifest 的 `data_path` 推导（父目录 = date_key，stem =
+  filename），wrapper 只补充 stage/source/type/manifest 引用与调用时刻。
+  仅有 raw/manifest 而断点丢失时可按同一规则逐字节重建。
+- 无 manifest 的早期失败（配置/类型错误）由 wrapper 依自身调用坐标记录，
+  前缀恒为 `fail.`。
+- 权威规范：`docs/done-contract.cn.md`（已按 D19 重写第 4/5 章）。
+- 10.5 第 2 步相应调整：fetch 段断点写入随第 4 步 wrapper 实现一起交付，
+  Python 侧仅保留契约文档与测试。

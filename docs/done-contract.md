@@ -1,9 +1,10 @@
 # Done-Tier Checkpoint Contract
 
 > Authoritative spec for the checkpoint tree and its four-prefix protocol.
-> Implementation: `src/darwin_fetcher/done.py`; user decisions:
-> `docs/HANDOFF.md` section 10 (2026-12-01). Chinese version:
-> [done-contract.cn.md](done-contract.cn.md).
+> **The shell wrapper tier is the writer** (implemented in stage 3); the
+> Python tier (`run_fetch()`) never reads or writes `data/done`. User
+> decisions: `docs/HANDOFF.md` section 10 (2026-12-01, incl. D19). Chinese
+> version: [done-contract.cn.md](done-contract.cn.md).
 
 ## 1. Directory layout
 
@@ -51,8 +52,8 @@ Decision rule (the shell wrapper only needs `test -f`):
 - `done.` / `empty.` / `skip.` present → the unit is processed; skip it;
 - `fail.` present (or no checkpoint) → pending / to be retried;
 - A successful retry writes `done.`/`empty.` and **deletes** `fail.`
-  (mutual exclusion is guaranteed by the writer: `write_unit_record()`
-  clears every sibling variant before writing).
+  (mutual exclusion is guaranteed by the writer: the wrapper clears every
+  sibling variant before writing the new prefix).
 
 ## 3. Exit code → prefix mapping
 
@@ -65,30 +66,57 @@ Decision rule (the shell wrapper only needs `test -f`):
 | 1 / 2 / 3 / 4 / 7 | data / config / network / auth / unsupported | `fail.` |
 | 130 | KeyboardInterrupt | **none** (neither success nor retryable failure) |
 
-## 4. Responsibility split
+## 4. Responsibility split (done belongs to the wrapper, manifest to Python)
 
-- **Python tier writes** (`run_fetch()` calls `done.write_unit_record()`
-  before returning): records are produced by Python (UTC timestamps included),
-  the shell tier cannot reconstruct them.
-- **Shell wrapper tier only reads** (implemented in a later stage):
-  `test -f` before invoking; retry counters count `fail.*` files.
+| Tier | Responsibility |
+| --- | --- |
+| Python tier (`run_fetch()`) | collect -> parquet + manifest -> **return exit code**. Stateless: never touches `data/done`; the manifest is the only on-disk process record |
+| Shell wrapper tier (stage 3) | **Owns checkpoint decisions and writes**: `test -f` before invoking; after the call derives the prefix from the **exit code + manifest** and writes it (mutually exclusive replacement); `fail.*` counters drive retries |
+| Shell orchestration tier | loops, concurrency, scheduling; never touches checkpoint contents |
+
+**Rebuild rule (core design)**: a checkpoint record is a **pure function of
+(exit code, manifest)** -- given only raw/manifest with the checkpoint tree
+lost, the wrapper can rebuild `done/` with exactly the same rules and get a
+byte-identical result. The five-stage protocol therefore has exactly one
+implementation (the wrapper), and rebuild and first-write can never diverge.
+
 - **dry-run**: writes no checkpoint and no file at all.
-- **`--overwrite`**: clears every checkpoint variant of the unit, then refetches.
+- **`--overwrite`**: the wrapper clears every checkpoint variant of the unit,
+  then re-invokes with `--overwrite`.
 - **`--outfile`**: custom output paths bypass checkpoints (no standard unit).
 
-## 5. Record contents (strictly separate from the manifest)
+## 5. Record contents (derived from exit code + manifest by the wrapper)
 
 The checkpoint file and the manifest are **two kinds of files with two
-purposes**, consistent with every other stage:
+purposes**, uniform across all five stages:
 
 | | Checkpoint (`data/done/...`) | Manifest (`.meta.json` beside the parquet) |
 | --- | --- | --- |
+| Writer | wrapper (uniform for every stage) | Python writer (per-stage artifact layer) |
 | Purpose | Pipeline coordination: finished? retryable? | Data provenance: schema, rows, source params, hash |
-| Content | Minimal process fields, fixed schema | Artifact details, free to evolve with the writer |
 | Lifetime | Mutually exclusive replacement | Rewritten with the parquet (overwrite) |
-| Link | References the manifest **by path** (`manifest` field) | Does not point back |
 
-The checkpoint JSON carries process fields only and merges no manifest fields:
+Derivation rules for the wrapper:
+
+1. **Prefix**: per the section-3 mapping; `rows` comes from the manifest's
+   `rows` field (the manifest is always present -- success, empty results and
+   failures all land a manifest-only record);
+2. **Checkpoint path**: derived from the manifest's `data_path` -- `date_key`
+   is `data_path`'s parent directory name, `filename` is its stem;
+3. **Record fields**: process fields already in the manifest (`status`,
+   `exit_code`, `rows`, `error`, `started_at`, `finished_at`) are taken as-is;
+   the wrapper only adds what it knows itself: `stage`/`source`/`type`,
+   `manifest` (relative path) and the invocation timestamps;
+4. **Early failure without a manifest** (config error, unsupported type, etc.
+   -- the manifest path was never resolved): the wrapper locates the unit from
+   its own invocation coordinates (source/type/date) and records the exit
+   code; the prefix is always `fail.`.
+
+Idempotent backfill (exit 6): when the parquet exists but the checkpoint is
+missing, the wrapper verifies the manifest's `status` and writes `done.`
+directly, leaving the manifest itself untouched.
+
+Checkpoint JSON example (every field derived from (exit code, manifest)):
 
 ```json
 {
@@ -105,11 +133,6 @@ The checkpoint JSON carries process fields only and merges no manifest fields:
   "manifest": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json"
 }
 ```
-
-For data details (hash, date ranges, source params) read the manifest at the
-referenced path; the checkpoint never duplicates them. During idempotent
-backfill (exit 6) the existing manifest next to the parquet is left untouched;
-only the `done.` record is added.
 
 ## 6. Downstream reuse
 

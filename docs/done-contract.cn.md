@@ -1,7 +1,8 @@
 # Done-Tier Checkpoint Contract
 
-> 断点目录与四前缀协议的权威规范。实现见 `src/darwin_fetcher/done.py`；
-> 用户拍板记录见 `docs/HANDOFF.md` 第 10 节（2026-12-01）。
+> 断点目录与四前缀协议的权威规范。**写入方是 shell wrapper 层**（阶段 3
+> 实现）；Python 层（`run_fetch()`）不读不写 `data/done`。用户拍板记录见
+> `docs/HANDOFF.md` 第 10 节（2026-12-01，含 D19）。
 
 ## 1. 目录布局
 
@@ -45,7 +46,7 @@ data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
 - `done.` / `empty.` / `skip.` 任一存在 → 单元已处理，跳过；
 - `fail.` 存在（或无断点）→ 待执行/待重试；
 - 重试成功后写入 `done.`/`empty.` 并**删除** `fail.`（互斥由写入方保证：
-  `write_unit_record()` 先清同单元全部前缀再写）。
+  wrapper 写新前缀前先清同单元全部旧变体）。
 
 ## 3. 退出码 → 前缀映射
 
@@ -58,28 +59,50 @@ data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
 | 1 / 2 / 3 / 4 / 7 | 数据/配置/网络/认证/不支持 | `fail.` |
 | 130 | 键盘中断 | **不写**（中断既非成功也非可重试失败） |
 
-## 4. 职责分工
+## 4. 职责分工（done 归 wrapper，manifest 归 Python）
 
-- **Python 层写入**（`run_fetch()` 返回前调用 `done.write_unit_record()`）：
-  断点记录由 Python 层生成（含 UTC 时间戳），shell 层无法重建。
-- **Shell wrapper 层只读判定**（阶段 3 实现）：调用前 `test -f` 决定跳过；
-  失败重试计数读 `fail.*` 文件数量。
+| 层 | 职责 |
+| --- | --- |
+| Python 层（`run_fetch()`） | 采集 → parquet + manifest 落盘 → **返回退出码**。无状态：不读不写 `data/done`；manifest 是唯一落盘的过程记录 |
+| Shell wrapper 层（阶段 3） | **断点的判定与写入**：调用前 `test -f` 决定跳过；调用后依据 **退出码 + manifest** 推导前缀并写断点（互斥替换）；`fail.*` 计数控制重试 |
+| Shell 编排层 | 循环、并发、调度，不触碰断点文件内容 |
+
+**重建规则（核心设计）**：断点记录是 **(退出码, manifest) 的纯函数**——
+只拿到 raw/manifest 而断点丢失时，wrapper 可用完全相同的规则重建 `done/`
+目录，与首次写入的结果逐字节一致。因此五段协议只有一份实现（wrapper），
+且重建与写入永不漂移。
+
 - **dry-run**：不写任何断点、不写任何盘上文件。
-- **`--overwrite`**：执行前清除该单元全部断点变体后重抓。
+- **`--overwrite`**：wrapper 清除该单元全部断点变体后以 `--overwrite` 重调。
 - **`--outfile`**：自定义输出路径时绕过断点（无法定位标准单元）。
 
-## 5. 记录内容（与 manifest 严格分离）
+## 5. 记录内容（wrapper 依据退出码 + manifest 推导）
 
-断点文件和 manifest 是**两种文件、两个目的**，与其他阶段保持一致：
+断点文件和 manifest 是**两种文件、两个目的**，五段一致：
 
 | | 断点文件（`data/done/...`） | manifest（parquet 旁 `.meta.json`） |
 | --- | --- | --- |
+| 写入方 | wrapper（所有阶段统一） | Python 写入器（各阶段产物层） |
 | 目的 | 流水线协调：完成没有？可重试吗？ | 数据血缘：schema、行数、来源参数、哈希 |
-| 内容 | 最小过程字段，固定 schema | 产物详情，可随写入器演进 |
 | 生命周期 | 互斥替换（新前缀清除旧变体） | 随 parquet 重写（overwrite） |
-| 关联 | 以 `manifest` 字段**按路径引用** | 不回指断点 |
 
-断点 JSON 只包含过程字段，不合并 manifest 的任何字段：
+wrapper 的推导规则：
+
+1. **前缀**：按第 3 节映射表，`rows` 从 manifest 的 `rows` 字段读取
+   （manifest 恒有值——成功、空结果、失败都会落 manifest-only 记录）；
+2. **断点路径**：由 manifest 的 `data_path` 推导——`date_key` = `data_path`
+   的父目录名，`filename` = `data_path` 的 stem；
+3. **记录字段**：manifest 已有的过程字段（`status`/`exit_code`/`rows`/
+   `error`/`started_at`/`finished_at`）直接取用；wrapper 只补充自己知道的
+   `stage`/`source`/`type`/`manifest`（manifest 相对路径）与调用时刻；
+4. **无 manifest 的早期失败**（配置错误、类型不支持等，manifest 路径还没
+   解析出来）：wrapper 依据自身调用坐标（source/type/date）定位断点单元，
+   记录退出码即可，前缀恒为 `fail.`。
+
+幂等补录（exit 6）：parquet 已存在而断点缺失时，wrapper 校验 manifest 的
+`status` 后直接写 `done.`，不改写 manifest 本体。
+
+断点 JSON 示例（字段是 (退出码, manifest) 的推导结果）：
 
 ```json
 {
@@ -96,10 +119,6 @@ data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
   "manifest": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json"
 }
 ```
-
-需要数据细节（hash、日期区间、来源参数等）时，按 `manifest` 路径去读
-manifest 本体，断点不重复存储。幂等补录（exit 6）时 parquet 旁的已有
-manifest 不被改写，仅新增 `done.` 记录。
 
 ## 6. 下游阶段复用
 
