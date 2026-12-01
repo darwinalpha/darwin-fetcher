@@ -224,3 +224,6 @@ __marimo__/
 
 # develop
 .workbuddy
+
+# runtime data
+data/
