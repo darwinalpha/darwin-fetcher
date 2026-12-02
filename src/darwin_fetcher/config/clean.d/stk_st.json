@@ -1,0 +1,20 @@
+{
+  "help": "股票 ST 状态契约",
+  "stk_st": {
+    "enabled": true,
+    "help": "股票 ST 状态契约",
+    "output": [
+      "symbol",
+      "trade_date",
+      "is_st"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

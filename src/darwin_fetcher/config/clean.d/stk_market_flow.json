@@ -1,0 +1,80 @@
+{
+  "help": "市场资金流契约",
+  "stk_market_flow": {
+    "enabled": true,
+    "help": "市场资金流（沪深全市场，主力/超大单/大单/中单/小单净流入 + 占比）",
+    "output": [
+      "trade_date",
+      "market_code",
+      "market_name",
+      "main_net",
+      "main_pct",
+      "xlarge_net",
+      "xlarge_pct",
+      "large_net",
+      "large_pct",
+      "mid_net",
+      "mid_pct",
+      "small_net",
+      "small_pct"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "market_code": "ascending"
+    },
+    "fields": {
+      "market_code": {
+        "merge": "${this.base.fields.market_code}",
+        "help": "市场代码（ALL=沪深全市场）"
+      },
+      "market_name": {
+        "merge": "${this.base.fields.market_name}",
+        "help": "市场名称（沪深全市场）"
+      },
+      "main_net": {
+        "type": "float",
+        "help": "主力净流入（亿元）"
+      },
+      "main_pct": {
+        "type": "percent",
+        "help": "主力净流入占比（%）"
+      },
+      "xlarge_net": {
+        "type": "float",
+        "help": "超大单净流入（亿元）"
+      },
+      "xlarge_pct": {
+        "type": "percent",
+        "help": "超大单净流入占比（%）"
+      },
+      "large_net": {
+        "type": "float",
+        "help": "大单净流入（亿元）"
+      },
+      "large_pct": {
+        "type": "percent",
+        "help": "大单净流入占比（%）"
+      },
+      "mid_net": {
+        "type": "float",
+        "help": "中单净流入（亿元）"
+      },
+      "mid_pct": {
+        "type": "percent",
+        "help": "中单净流入占比（%）"
+      },
+      "small_net": {
+        "type": "float",
+        "help": "小单净流入（亿元）"
+      },
+      "small_pct": {
+        "type": "percent",
+        "help": "小单净流入占比（%）"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

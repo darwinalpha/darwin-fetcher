@@ -706,14 +706,28 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
    `done_path`（向后兼容）；
 5. 文档与全套测试（本节）。
 
-### 11.3 契约与映射范围（首版）
+### 11.3 契约与映射范围（2026-12-02 全量迁移）
 
-- 仅 `stk_ohlcv`（13 列输出：symbol/trade_date/trade_status/open/high/low/
-  close/volume/amount/close_adj/change/change_pct/amplitude），映射
-  baostock/tushare 的 stock_daily/stock_hist（截面 + hist 两种形态均验证）；
-- old-fetch 其余 30 个 clean.d 契约与各源映射未迁移（stk_valuation 等），
-  按需后续批量迁移；clean.d 使用 `this`/`merge`/`import`（不是 old-fetch
-  的 `_self`/`_merge`/`_imports`）。
+- 契约已从 old-fetch 全量迁移：30 个 clean type + `stk_base`/`stk_meta`
+  两个共享基座（基座不作为独立 clean type，list_clean_types 排除）；
+  DSL 适配：`_self`→`this`、`_merge`→`merge`、`_imports`→`import`、
+  `_mount`→`mount`（clean.d 使用新键名）；
+- 映射覆盖 5 源 34 对：baostock（含 stock_code_meta 的三路 regex 行分叉）、
+  tushare（改名对齐：stock_basic_*→stock_fundamentals_*、gold_sge_*→gold_*、
+  stock_index_hist→stock_index_daily）、ftshare（stock_realtime→stock_snapshot）、
+  ohlcvault（stock_daily_hk→stock_hk_daily）、tickflow（stock_hist_hk→
+  stock_hk_hist 等）；US 三源（massive/finzdata/yfinance）契约待建；
+- **裁剪决策**：old-fetch 中 fetch 类型已不存在的映射条目不迁移
+  （如 baostock/tushare 的 stock_calendar、tushare 的 stock_code/stock_corp/
+  fund_*）；ohlcvault stock_hk_hist 有意不映射——raw 无 symbol 列，清洗需
+  单元上下文注入（symbol/trade_date 来自单元元数据），该特性未建；
+- **运行时缺口（fetch 层）**：ftshare stock_snapshot/etf_hist 的 raw 缺
+  trade_date/symbol 列（数据在 ts_millis 与单元名里），映射已迁但清洗会失败，
+  待 fetch 层支持派生列或 clean 层单元注入；etf_adj_hist/ohlcvault hk_daily/
+  tushare daily/hist/index_daily 已真数据验证通过；
+- `build_rules` 已接线 value_map/filter(json_extract 同步)/RowForkSpec；
+  `load_config` 对 clean.d/*.json 与 adapters/*_clean.json 改为 glob 挂载，
+  新增契约零代码改动。
 
 ### 11.4 关键实现事实
 

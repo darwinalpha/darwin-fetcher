@@ -1,6 +1,6 @@
 {
   "mount": "adapter.tushare",
-  "help": "Tushare fetch type -> clean type mapping (migrated from old-fetch; contracts beyond stk_ohlcv land as clean.d grows)",
+  "help": "Tushare fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; renames: stock_basic_*->stock_fundamentals_*, gold_sge_*->gold_*, stock_index_hist->stock_index_daily; dropped: stock_calendar/stock_code/stock_corp/fund_*/stock_index/stock_code_hk - fetch types not in darwin-fetcher)",
   "clean": {
     "field": {
       "mapping": {
@@ -22,8 +22,103 @@
       }
     },
     "types": {
-      "stock_daily": ["stk_ohlcv"],
-      "stock_hist": ["stk_ohlcv"]
+      "stock_daily": { "outputs": ["stk_ohlcv"] },
+      "stock_hist": { "outputs": ["stk_ohlcv"] },
+      "stock_fundamentals_daily": { "outputs": ["stk_valuation", "stk_turnover", "stk_scale"] },
+      "stock_fundamentals_hist": { "merge": "${this.clean.types.stock_fundamentals_daily}" },
+      "stock_market_daily": {
+        "outputs": ["stk_market"],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "ts_code": "market_code",
+          "ts_name": "market_name"
+        },
+        "transform": {
+          "merge": "${this.clean.field.transform}",
+          "volume": { "factor": 100000000 },
+          "amount": { "factor": 100000000 },
+          "total_share": { "factor": 100000000 },
+          "float_share": { "factor": 100000000 },
+          "free_share": { "factor": 100000000 },
+          "total_mv": { "factor": 100000000 },
+          "circ_mv": { "factor": 100000000 },
+          "trans_count": { "factor": 10000 }
+        },
+        "value_map": {
+          "market_name": {
+            "深圳市场": "深市全市场",
+            "主板": "深市主板",
+            "深圳A股": "深市A股",
+            "深圳B股": "深市B股",
+            "创业板": "创业板",
+            "中小企业板": "深市主板",
+            "深圳基金市场": "深市基金",
+            "深圳基金ETF": "深市ETF",
+            "深圳基金LOF": "深市LOF",
+            "深圳封闭基金": "深市封闭基金",
+            "深圳分级基金": "深市分级基金",
+            "深圳债券": "深市债券",
+            "深圳债券现券": "深市债券现券",
+            "深圳债券回购": "深市债券回购",
+            "深圳债券ABS": "深市债券ABS",
+            "深圳国债": "深市国债",
+            "深圳企业债": "深市企业债",
+            "深圳公司债": "深市公司债",
+            "深圳可转债": "深市可转债",
+            "深圳权证": "深市权证",
+            "上海市场": "沪市全市场",
+            "股票": "沪市全市场",
+            "上海A股": "沪市A股",
+            "上海B股": "沪市B股",
+            "科创板": "科创板",
+            "股票回购": "沪市股票回购",
+            "上海基金市场": "沪市基金",
+            "上海基金ETF": "沪市ETF",
+            "上海基金LOF": "沪市LOF",
+            "上海基金回购": "沪市基金回购",
+            "上海封闭式基金": "沪市封闭基金",
+            "上海交易型货币基金": "沪市交易型货币基金",
+            "上海基础设施公募REITs": "沪市REITs"
+          }
+        }
+      },
+      "stock_market_hist": { "merge": "${this.clean.types.stock_market_daily}" },
+      "stock_adj_daily": { "outputs": ["stk_adj"] },
+      "stock_adj_hist": { "outputs": ["stk_adj"] },
+      "stock_index_daily": {
+        "outputs": ["stk_index_ohlcv"],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "pre_close": "close_prev"
+        },
+        "transform": { "merge": "${this.clean.field.transform}" }
+      },
+      "stock_index_basic_daily": {
+        "outputs": ["stk_index_basic"],
+        "transform": {}
+      },
+      "stock_index_basic_hist": { "merge": "${this.clean.types.stock_index_basic_daily}" },
+      "stock_suspend_daily": {
+        "outputs": ["stk_suspend"],
+        "transform": {},
+        "value_map": {
+          "suspend_type": {
+            "S": "suspended",
+            "R": "resumed"
+          }
+        }
+      },
+      "stock_suspend_hist": { "merge": "${this.clean.types.stock_suspend_daily}" },
+      "stock_limit_daily": {
+        "outputs": ["stk_limit"],
+        "transform": {}
+      },
+      "stock_limit_hist": { "merge": "${this.clean.types.stock_limit_daily}" },
+      "gold_daily": {
+        "outputs": ["gold_sge"],
+        "transform": {}
+      },
+      "gold_hist": { "merge": "${this.clean.types.gold_daily}" }
     }
   }
 }

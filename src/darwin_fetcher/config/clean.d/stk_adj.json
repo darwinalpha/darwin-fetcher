@@ -1,0 +1,21 @@
+{
+  "help": "复权因子清洗契约",
+  "stk_adj": {
+    "enabled": true,
+    "help": "复权因子契约（累计后复权因子）；源形态不同：ftshare 稠密（hist 每 symbol 每交易日一行，daily 每 symbol 一行），baostock 稀疏（仅事件日一行）；Select 层统一 ffill 成稠密",
+    "output": [
+      "symbol",
+      "trade_date",
+      "adj_factor",
+      "event_factor"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

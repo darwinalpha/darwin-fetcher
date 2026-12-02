@@ -1,0 +1,25 @@
+{
+  "mount": "adapter.tickflow",
+  "help": "TickFlow fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; renames: stock_hist_hk->stock_hk_hist, stock_single_hk->stock_hk_single; dropped: stock_hist/stock_hist_us/stock_single_us/etf_code - fetch types not in darwin-fetcher)",
+  "clean": {
+    "types": {
+      "stock_hist_1m": {
+        "outputs": ["stk_xm"],
+        "transform": {
+          "trade_date": { "action": "date_to_compact" },
+          "trade_time": { "action": "datetime_to_compact" },
+          "volume": { "factor": 100 },
+          "trade_duration": { "value": 60 }
+        }
+      },
+      "stock_hk_hist": {
+        "outputs": ["stk_ohlcv_hk"],
+        "transform": {
+          "trade_date": { "action": "date_to_compact" },
+          "amount": { "action": "zero_to_nan" }
+        }
+      },
+      "stock_hk_single": { "merge": "${this.clean.types.stock_hk_hist}" }
+    }
+  }
+}

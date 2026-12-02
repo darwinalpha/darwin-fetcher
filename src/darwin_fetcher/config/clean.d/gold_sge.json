@@ -1,0 +1,40 @@
+{
+  "help": "上海黄金交易所现货行情契约",
+  "gold_sge": {
+    "enabled": true,
+    "help": "上海黄金交易所现货行情契约（主力合约 Au99.99）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "open",
+      "high",
+      "low",
+      "close",
+      "close_prev",
+      "change",
+      "change_pct"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "close_prev": {
+        "merge": "${this.base.fields.close_prev}",
+        "formula": "close - change"
+      },
+      "change": {
+        "merge": "${this.base.fields.change}",
+        "formula": "close - close_prev"
+      },
+      "change_pct": {
+        "merge": "${this.base.fields.change_pct}",
+        "formula": "change / close_prev * 100"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

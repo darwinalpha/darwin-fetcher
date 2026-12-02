@@ -158,8 +158,18 @@ def test_build_rules_tushare_factors():
 
 
 def test_clean_map_for():
-    assert config_loader.clean_map_for("baostock", "stock_daily") == ["stk_ohlcv"]
-    assert config_loader.clean_map_for("baostock", "stock_hist") == ["stk_ohlcv"]
+    assert config_loader.clean_map_for("baostock", "stock_daily") == [
+        "stk_ohlcv",
+        "stk_valuation",
+        "stk_turnover",
+        "stk_st",
+    ]
+    assert config_loader.clean_map_for("baostock", "stock_hist") == [
+        "stk_ohlcv",
+        "stk_valuation",
+        "stk_turnover",
+        "stk_st",
+    ]
     assert config_loader.clean_map_for("tushare", "stock_daily") == ["stk_ohlcv"]
     assert config_loader.clean_map_for("yfinance", "stock_us_daily") == []
 
@@ -192,8 +202,13 @@ def test_run_clean_end_to_end(tmp_path):
     assert unit == "baostock/stock_daily@2026-11-27"
     assert len(fingerprint) == 16  # engine combined fingerprint
     outputs = json.loads(outputs_json)
-    assert len(outputs) == 1
-    assert outputs[0]["clean_type"] == "stk_ohlcv"
+    # baostock stock_daily maps to four contracts sharing one raw frame.
+    assert [o["clean_type"] for o in outputs] == [
+        "stk_ohlcv",
+        "stk_valuation",
+        "stk_turnover",
+        "stk_st",
+    ]
     assert outputs[0]["rows"] == 2
     assert outputs[0]["data_hash"].startswith("sha256:")
     assert not outputs[0]["empty"]

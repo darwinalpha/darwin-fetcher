@@ -1,0 +1,31 @@
+{
+  "help": "股票信息契约",
+  "stk_code": {
+    "enabled": true,
+    "help": "股票信息契约",
+    "output": [
+      "symbol",
+      "name",
+      "abbr_name",
+      "area",
+      "industry",
+      "fullname",
+      "market_name",
+      "exchange",
+      "list_status",
+      "list_date",
+      "delist_date",
+      "is_hs",
+      "issue_price",
+      "marginable",
+      "unprofitable"
+    ],
+    "sort": {
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_meta.json"
+  ]
+}

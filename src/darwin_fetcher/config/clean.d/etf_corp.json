@@ -1,0 +1,103 @@
+{
+  "help": "基金公司信息契约",
+  "etf_corp": {
+    "enabled": true,
+    "help": "基金公司信息（工商注册 + 治理）",
+    "output": [
+      "corp_name",
+      "corp_shortname",
+      "corp_province",
+      "corp_city",
+      "corp_address",
+      "corp_phone",
+      "corp_office",
+      "corp_website",
+      "corp_chairman",
+      "corp_manager",
+      "corp_reg_capital",
+      "corp_setup_date",
+      "corp_end_date",
+      "corp_employees",
+      "corp_main_business",
+      "corp_org_code",
+      "corp_credit_code"
+    ],
+    "sort": {
+      "corp_name": "ascending"
+    },
+    "fields": {
+      "corp_name": {
+        "type": "str",
+        "help": "公司名称（全称）"
+      },
+      "corp_shortname": {
+        "type": "str",
+        "help": "公司简称"
+      },
+      "corp_province": {
+        "type": "str",
+        "help": "省份"
+      },
+      "corp_city": {
+        "type": "str",
+        "help": "城市"
+      },
+      "corp_address": {
+        "type": "str",
+        "help": "注册地址"
+      },
+      "corp_phone": {
+        "type": "str",
+        "help": "联系电话"
+      },
+      "corp_office": {
+        "type": "str",
+        "help": "办公地址"
+      },
+      "corp_website": {
+        "type": "str",
+        "help": "官网"
+      },
+      "corp_chairman": {
+        "type": "str",
+        "help": "董事长"
+      },
+      "corp_manager": {
+        "type": "str",
+        "help": "总经理"
+      },
+      "corp_reg_capital": {
+        "type": "positive",
+        "help": "注册资本（万元）"
+      },
+      "corp_setup_date": {
+        "type": "date",
+        "help": "成立日期（YYYYMMDD）"
+      },
+      "corp_end_date": {
+        "type": "date",
+        "help": "终止日期（YYYYMMDD）"
+      },
+      "corp_employees": {
+        "type": "positive",
+        "help": "员工数"
+      },
+      "corp_main_business": {
+        "type": "str",
+        "help": "主营业务"
+      },
+      "corp_org_code": {
+        "type": "str",
+        "help": "组织机构代码"
+      },
+      "corp_credit_code": {
+        "type": "str",
+        "help": "统一社会信用代码"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_meta.json"
+  ]
+}

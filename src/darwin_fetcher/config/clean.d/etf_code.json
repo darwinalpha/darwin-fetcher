@@ -1,0 +1,83 @@
+{
+  "help": "ETF 代码池契约",
+  "etf_code": {
+    "enabled": true,
+    "help": "ETF 代码池（代码 + 基金属性）",
+    "output": [
+      "symbol",
+      "name",
+      "management",
+      "custodian",
+      "fund_type",
+      "found_date",
+      "list_date",
+      "issue_date",
+      "delist_date",
+      "issue_amount",
+      "m_fee",
+      "c_fee",
+      "benchmark",
+      "list_status",
+      "invest_type",
+      "fund_class",
+      "fund_market"
+    ],
+    "sort": {
+      "symbol": "ascending"
+    },
+    "fields": {
+      "management": {
+        "type": "str",
+        "help": "基金管理人"
+      },
+      "custodian": {
+        "type": "str",
+        "help": "基金托管人"
+      },
+      "fund_type": {
+        "type": "str",
+        "help": "基金类型（股票型/债券型/货币型/QDII/REITs 等）"
+      },
+      "found_date": {
+        "type": "date",
+        "help": "成立日期（YYYYMMDD）"
+      },
+      "issue_date": {
+        "type": "date",
+        "help": "发行日期（YYYYMMDD）"
+      },
+      "issue_amount": {
+        "type": "positive",
+        "help": "发行份额"
+      },
+      "m_fee": {
+        "type": "percent_positive",
+        "help": "管理费率（%）"
+      },
+      "c_fee": {
+        "type": "percent_positive",
+        "help": "托管费率（%）"
+      },
+      "benchmark": {
+        "type": "str",
+        "help": "业绩比较基准"
+      },
+      "invest_type": {
+        "type": "str",
+        "help": "投资类型（被动指数型/增强指数型/...）"
+      },
+      "fund_class": {
+        "type": "str",
+        "help": "基金类别（股票型/混合型/...）"
+      },
+      "fund_market": {
+        "type": "str",
+        "help": "基金市场（E=场内）"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_meta.json"
+  ]
+}

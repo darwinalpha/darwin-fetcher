@@ -137,9 +137,10 @@ After a `done.` the wrapper emits an `event_kind=clean` event into
 are concurrency-safe: the latecomer hits the freshness gate, no locks needed.
 Freshness is two-tiered: a stat-only mtime scan selects stale units, the
 wrapper gate arbitrates with hash + fingerprint (see batch-guide 8.2).
-First version ships the `stk_ohlcv` contract only (baostock/tushare
-stock_daily/stock_hist); further contracts migrate on demand. See
-[batch-guide section 8](docs/batch-guide.md).
+Contracts are fully migrated from old-fetch (30 clean types plus the
+`stk_base`/`stk_meta` shared bases); mappings cover baostock/tushare/ftshare/
+ohlcvault/tickflow. US sources (massive/finzdata/yfinance) still need
+contracts. See [batch-guide section 8](docs/batch-guide.md).
 
 ### Credentials
 

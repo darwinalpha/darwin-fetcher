@@ -1,0 +1,21 @@
+{
+  "help": "ETF 复权因子契约",
+  "etf_adj": {
+    "enabled": true,
+    "help": "ETF 复权因子契约（累计复权因子 + 除息事件因子）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "adj_factor",
+      "event_factor"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

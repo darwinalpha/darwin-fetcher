@@ -1,0 +1,24 @@
+{
+  "help": "规模清洗契约",
+  "stk_scale": {
+    "enabled": true,
+    "help": "规模清洗契约（股本 + 市值）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "total_share",
+      "float_share",
+      "free_share",
+      "total_mv",
+      "circ_mv"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

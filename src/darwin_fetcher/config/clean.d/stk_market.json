@@ -1,0 +1,31 @@
+{
+  "help": "市场汇总清洗契约",
+  "stk_market": {
+    "enabled": true,
+    "help": "国内市场汇总清洗契约（各板块交易统计）",
+    "output": [
+      "trade_date",
+      "market_code",
+      "market_name",
+      "exchange",
+      "com_count",
+      "total_share",
+      "float_share",
+      "total_mv",
+      "circ_mv",
+      "amount",
+      "volume",
+      "trans_count",
+      "pe",
+      "turnover_rate"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "market_code": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

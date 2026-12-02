@@ -1,0 +1,29 @@
+{
+  "help": "指数每日指标契约（估值/规模/换手）",
+  "stk_index_basic": {
+    "enabled": true,
+    "help": "指数每日指标契约",
+    "output": [
+      "symbol",
+      "trade_date",
+      "total_mv",
+      "circ_mv",
+      "total_share",
+      "float_share",
+      "free_share",
+      "turnover_rate",
+      "turnover_rate_f",
+      "pe",
+      "pe_ttm",
+      "pb"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

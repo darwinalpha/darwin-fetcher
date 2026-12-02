@@ -1,0 +1,44 @@
+{
+  "mount": "adapter.ftshare",
+  "help": "FTShare fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; rename: stock_realtime->stock_snapshot; dropped: types not in darwin-fetcher)",
+  "clean": {
+    "field": {
+      "mapping": {
+        "turnover": "amount",
+        "change_rate": "change_pct",
+        "market_cap": "total_mv",
+        "shares": "total_share",
+        "float_a_shares": "float_share",
+        "tradable_a_market_cap": "circ_mv",
+        "st": "is_st",
+        "status": "trade_status"
+      },
+      "transform": {
+        "change_pct": { "factor": 100 },
+        "amplitude": { "factor": 100 },
+        "turnover_rate": { "factor": 100 }
+      }
+    },
+    "types": {
+      "stock_snapshot": {
+        "outputs": ["stk_ohlcv", "stk_valuation", "stk_turnover", "stk_scale", "stk_st", "stk_bidask"],
+        "value_map": {
+          "trade_status": {
+            "Normal": 1,
+            "Suspended": 0
+          }
+        }
+      },
+      "etf_hist": { "outputs": ["etf_ohlcv"] },
+      "etf_single": { "merge": "${this.clean.types.etf_hist}" },
+      "etf_adj_hist": {
+        "outputs": ["etf_adj"],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "ex_adj_factor": "adj_factor",
+          "adj_factor": "event_factor"
+        }
+      }
+    }
+  }
+}

@@ -31,14 +31,12 @@ _MOUNTED_FILES = (
     "adapters/finzdata.json",
     "adapters/yfinance.json",
     "adapters/ftshare.json",
-    # Clean stage: global cleaner config, then contracts, then per-source
-    # fetch-type -> clean-type mappings (order matters: the "cleaner" root
-    # must exist before clean.d submounts onto "cleaner.clean_type").
+    # Clean stage: global cleaner config, then contracts (clean.d/*.json),
+    # then per-source fetch-type -> clean-type mappings (adapters/*_clean.json).
+    # Both groups are globbed so adding a contract never needs a code edit
+    # (order matters: the "cleaner" root must exist before clean.d submounts
+    # onto "cleaner.clean_type").
     "cleaner.json",
-    "clean.d/stk_base.json",
-    "clean.d/stk_ohlcv.json",
-    "adapters/baostock_clean.json",
-    "adapters/tushare_clean.json",
 )
 
 
@@ -60,6 +58,11 @@ def load_config(
 
     for relative in _MOUNTED_FILES:
         add_config(str(base / relative))
+
+    for path in sorted((base / "clean.d").glob("*.json")):
+        add_config(str(path))
+    for path in sorted((base / "adapters").glob("*_clean.json")):
+        add_config(str(path))
 
     if user_config is not None:
         add_config(str(user_config))
@@ -170,15 +173,17 @@ def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
     """Return the merged ``clean.field`` rules for one (source, fetch type).
 
     ``mapping`` renames raw columns to contract names; ``transform`` applies
-    factors/actions. Per-type overrides in ``clean.types.<ft>.mapping`` /
-    ``.transform`` (merged dicts) take precedence over the source defaults.
+    factors/actions; ``value_map`` remaps column values; ``filter`` declares
+    row-fork groups (regex -> output subsets); ``json_extract`` pulls fields
+    out of JSON columns. Per-type overrides in ``clean.types.<ft>`` (merged
+    dicts) take precedence over the source defaults.
     """
     source_field = get_config(f"adapter.{source.lower()}.clean.field") or {}
     per_type = get_config(
         f"adapter.{source.lower()}.clean.types.{fetch_type}"
     ) or {}
     merged: Dict[str, Any] = {}
-    for key in ("mapping", "transform"):
+    for key in ("mapping", "transform", "value_map", "filter", "json_extract"):
         base = dict(source_field.get(key) or {}) if isinstance(source_field, dict) else {}
         if isinstance(per_type, dict):
             override = per_type.get(key)

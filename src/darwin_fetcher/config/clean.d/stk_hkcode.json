@@ -1,0 +1,32 @@
+{
+  "help": "港股信息契约",
+  "stk_hkcode": {
+    "enabled": true,
+    "help": "港股信息契约",
+    "exchange": "HKEX",
+    "output": [
+      "symbol",
+      "name",
+      "area",
+      "industry",
+      "fullname",
+      "market_name",
+      "exchange",
+      "list_status",
+      "list_date",
+      "delist_date",
+      "is_hs",
+      "enname",
+      "trade_unit",
+      "isin",
+      "curr_type"
+    ],
+    "sort": {
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_meta.json"
+  ]
+}

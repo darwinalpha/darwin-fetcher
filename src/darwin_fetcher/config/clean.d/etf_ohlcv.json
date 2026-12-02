@@ -1,0 +1,44 @@
+{
+  "help": "ETF 日线行情契约",
+  "etf_ohlcv": {
+    "enabled": true,
+    "help": "ETF 日线行情契约",
+    "output": [
+      "symbol",
+      "trade_date",
+      "trade_status",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume",
+      "amount",
+      "close_adj",
+      "change",
+      "change_pct",
+      "amplitude"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "trade_status": {
+        "merge": "${this.base.fields.trade_status}",
+        "formula": "close > 0 and volume > 0"
+      },
+      "close_adj": {
+        "merge": "${this.base.fields.close_adj}",
+        "formula": "close / (1 + change_pct / 100)"
+      },
+      "change": {
+        "merge": "${this.base.fields.change}",
+        "formula": "close - close_adj"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

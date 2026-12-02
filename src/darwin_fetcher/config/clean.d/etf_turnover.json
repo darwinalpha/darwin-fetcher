@@ -1,0 +1,22 @@
+{
+  "help": "ETF 交易面清洗契约",
+  "etf_turnover": {
+    "enabled": true,
+    "help": "交易面清洗契约（换手率 + 量比）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "turnover_rate",
+      "turnover_rate_f",
+      "volume_ratio"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

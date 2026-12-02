@@ -1,0 +1,12 @@
+{
+  "help": "OHLCV HK 清洗契约",
+  "stk_ohlcv_hk": {
+    "merge": "${this.stk_ohlcv}",
+    "help": "OHLCV HK 清洗契约",
+    "exchange": "HKEX"
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_ohlcv.json"
+  ]
+}

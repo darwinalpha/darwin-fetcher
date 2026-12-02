@@ -242,3 +242,18 @@ def test_manual_only_types_exist_and_are_unsatisfiable():
         assert unsatisfied, (
             f"{source}/{ftype} is now batch-expandable; remove it from MANUAL_ONLY_TYPES"
         )
+
+
+def test_clean_mappings_reference_existing_contracts():
+    """Every clean mapping output must name a real clean.d contract; every
+    contract must build (imports/merges resolve) after the full migration."""
+    config_loader.load_config()
+    contracts = config_loader.list_clean_types()
+    assert len(contracts) >= 30, f"expected the full old-fetch migration, got {len(contracts)}"
+    problems = []
+    for source in config_loader.sources():
+        for ftype in config_loader.list_types(source):
+            for output in config_loader.clean_map_for(source, ftype):
+                if output not in contracts:
+                    problems.append(f"{source}/{ftype} -> unknown clean type {output}")
+    assert not problems, "mappings reference missing contracts:/n" + "\n".join(problems)

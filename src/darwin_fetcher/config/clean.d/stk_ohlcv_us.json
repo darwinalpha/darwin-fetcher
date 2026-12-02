@@ -1,0 +1,12 @@
+{
+  "help": "OHLCV US 清洗契约",
+  "stk_ohlcv_us": {
+    "merge": "${this.stk_ohlcv}",
+    "help": "OHLCV US 清洗契约",
+    "exchange": "NYSE"
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_ohlcv.json"
+  ]
+}

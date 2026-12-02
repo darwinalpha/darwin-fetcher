@@ -38,7 +38,7 @@ rows="${STUB_CLEAN_ROWS:-2}"
 if [ "${STUB_CLEAN_FP+x}" = "x" ]; then
   fp="$STUB_CLEAN_FP"
 else
-  fp="$("$DARWIN_FETCHER_PYTHON" -c "from darwin_fetcher import config_loader, cleaner; config_loader.load_config(); print(cleaner.fingerprint_for('baostock','stock_daily',['stk_ohlcv']))")"
+  fp="$("$DARWIN_FETCHER_PYTHON" -c "from darwin_fetcher import config_loader, cleaner; config_loader.load_config(); print(cleaner.fingerprint_for('baostock','stock_daily', config_loader.clean_map_for('baostock','stock_daily')))")"
 fi
 if [ "$exit_code" = "130" ]; then exit 130; fi
 if [ "$exit_code" = "5" ]; then echo "stub skip" >&2; exit 5; fi
@@ -280,7 +280,8 @@ class TestCleanWrapper:
         out_parquet = tmp_path / "data/clean/stk_ohlcv/baostock/20261127/20261127.parquet"
         assert out_parquet.is_file()
         record = clean_done_record(tmp_path)
-        assert record["status"] == "success" and record["rows"] == 2
+        # baostock stock_daily now maps to four contracts (2 rows each).
+        assert record["status"] == "success" and record["rows"] == 8
         assert record["outputs"][0]["data_hash"].startswith("sha256:")
         # Fresh against the real fingerprint: second pass skips.
         r = run(self.WRAPPER, *args, env=env)

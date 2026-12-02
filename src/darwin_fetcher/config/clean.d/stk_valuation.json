@@ -1,0 +1,31 @@
+{
+  "help": "估值清洗契约",
+  "stk_valuation": {
+    "enabled": true,
+    "help": "估值清洗契约（估值 + 分红 + 财务快照）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "pe",
+      "pe_ttm",
+      "pb",
+      "ps",
+      "ps_ttm",
+      "dv_ratio",
+      "dv_ttm",
+      "pcf_ncf_ttm",
+      "eps_ttm",
+      "bvps",
+      "roe_ttm",
+      "revenue_ttm"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

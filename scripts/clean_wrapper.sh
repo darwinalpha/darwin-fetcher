@@ -102,6 +102,9 @@ SOURCE="$(dfx::done::record_field "$FETCH_DONE_ABS" source)"
 FTYPE="$(dfx::done::record_field "$FETCH_DONE_ABS" type)"
 UNIT_TAG="$(dfx::done::record_field "$FETCH_DONE_ABS" unit)"
 MANIFEST_REL="$(dfx::done::record_field "$FETCH_DONE_ABS" manifest_path)"
+# Legacy records (pre-D23) store the manifest under "manifest"; mirror the
+# clean_cli fallback so old checkpoints still parse.
+[ -z "$MANIFEST_REL" ] && MANIFEST_REL="$(dfx::done::record_field "$FETCH_DONE_ABS" manifest)"
 FETCH_HASH="$(dfx::done::record_field "$FETCH_DONE_ABS" data_hash)"
 if [ -z "$SOURCE" ] || [ -z "$FTYPE" ] || [ -z "$MANIFEST_REL" ]; then
   echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG:--}"

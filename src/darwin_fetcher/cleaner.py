@@ -34,7 +34,9 @@ from darwin_cleaner import (
     Contract,
     FieldSpec,
     FillSpec,
+    JsonExtractSpec,
     MiddlewareRegistryImpl,
+    RowForkSpec,
     Rules,
     SortSpec,
     TransformSpec,
@@ -171,7 +173,34 @@ def build_rules(source: str, fetch_type: str) -> Rules:
             transform[str(field_name)] = TransformSpec(
                 kind="value", value=spec.get("value")
             )
-    return Rules(mapping=mapping, transform=transform)
+    value_map = {
+        str(col): {str(k): str(v) for k, v in (table or {}).items()}
+        for col, table in (rules_cfg.get("value_map") or {}).items()
+    }
+    filters = {
+        str(key): RowForkSpec(
+            key=str(key),
+            outputs=tuple(str(o) for o in (spec.get("outputs") or [])),
+            field=str(spec["field"]) if spec.get("field") else None,
+            regex=spec.get("regex"),
+            exclude_regex=spec.get("exclude_regex"),
+        )
+        for key, spec in (rules_cfg.get("filter") or {}).items()
+    }
+    json_extract = {
+        str(name): JsonExtractSpec(
+            column=str(spec.get("source") or name),
+            path=tuple(str(p) for p in (spec.get("path") or [])),
+        )
+        for name, spec in (rules_cfg.get("json_extract") or {}).items()
+    }
+    return Rules(
+        mapping=mapping,
+        transform=transform,
+        value_map=value_map,
+        filters=filters,
+        json_extract=json_extract,
+    )
 
 
 def fingerprint_for(source: str, fetch_type: str, clean_types: List[str]) -> str:

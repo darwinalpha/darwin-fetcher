@@ -1,0 +1,54 @@
+{
+  "help": "池定义契约（概念/行业/指数/ETF/自定义池）",
+  "stk_pool": {
+    "enabled": true,
+    "help": "池定义（各类概念、行业、指数、标的池）",
+    "output": [
+      "source",
+      "pool_code",
+      "pool_name",
+      "pool_type",
+      "pool_level",
+      "index_code",
+      "parent_code"
+    ],
+    "sort": {
+      "source": "ascending",
+      "pool_code": "ascending"
+    },
+    "fields": {
+      "source": {
+        "type": "str",
+        "help": "来源（EM/SW/CSI/TS/BS/FT）"
+      },
+      "pool_code": {
+        "type": "str",
+        "help": "池代码（源级，如 BK0425 / 110000）"
+      },
+      "pool_name": {
+        "type": "str",
+        "help": "池名称"
+      },
+      "pool_type": {
+        "type": "str",
+        "help": "池类型（concept/industry/index/etf/custom）"
+      },
+      "pool_level": {
+        "type": "int",
+        "help": "池层级（1/2/3/...，单层池为 1）"
+      },
+      "index_code": {
+        "type": "str",
+        "help": "对应指数代码（如 801010.SI，可空）"
+      },
+      "parent_code": {
+        "type": "str",
+        "help": "上级池代码（同 source 内，可空）"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_meta.json"
+  ]
+}

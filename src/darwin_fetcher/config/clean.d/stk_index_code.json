@@ -1,0 +1,41 @@
+{
+  "help": "指数信息契约",
+  "stk_index_code": {
+    "enabled": true,
+    "help": "指数基础信息（全量）",
+    "output": [
+      "symbol",
+      "name",
+      "publisher",
+      "category",
+      "base_date",
+      "base_point",
+      "list_date"
+    ],
+    "sort": {
+      "symbol": "ascending"
+    },
+    "fields": {
+      "publisher": {
+        "type": "str",
+        "help": "发布机构（全称）"
+      },
+      "category": {
+        "type": "str",
+        "help": "指数类别（规模指数/行业指数/主题指数/策略指数/风格指数/债券指数/...）"
+      },
+      "base_date": {
+        "type": "date",
+        "help": "基期（YYYYMMDD）"
+      },
+      "base_point": {
+        "type": "positive",
+        "help": "基点"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_meta.json"
+  ]
+}

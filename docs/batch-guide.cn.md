@@ -177,9 +177,12 @@ exit 6，并 touch 断点收敛 mtime，后续扫描不再选中。
   `stk_base.json` 由应用侧合并；引擎为 **darwin-cleaner** 独立库；
 - fetch type → clean type 的映射在各源 `config/adapters/{src}_clean.json`
   的 `clean.types`（含 `clean.field.mapping`/`transform` 字段规则）；
-- 首版契约仅 `stk_ohlcv`（映射 baostock/tushare 的 stock_daily/stock_hist）。
-  配置契约测试（tests/unit/test_config.py `MANUAL_ONLY_TYPES` 同文件）守卫
-  映射与契约的一致性。
+- 契约已全量迁移：30 个 clean type + `stk_base`/`stk_meta` 共享基座；
+  映射覆盖 baostock/tushare/ftshare/ohlcvault/tickflow（US 三源待建）。
+  已知缺口：ftshare stock_snapshot/etf_hist 的 raw 缺 trade_date/symbol
+  列，清洗待 fetch 层派生列或 clean 层单元注入；配置契约测试
+  （tests/unit/test_config.py `MANUAL_ONLY_TYPES` 同文件）守卫映射与
+  契约的一致性。
 
 ### 8.4 命令
 

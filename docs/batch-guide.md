@@ -212,9 +212,12 @@ checkpoint to converge mtimes so later sweeps stop selecting it.
 - fetch type -> clean type mappings live in each source's
   `config/adapters/{src}_clean.json` under `clean.types` (plus
   `clean.field.mapping`/`transform` field rules);
-- First version ships only `stk_ohlcv` (mapped from baostock/tushare
-  stock_daily/stock_hist). Config contract tests guard mapping/contract
-  consistency.
+- Contracts are fully migrated: 30 clean types plus the `stk_base`/`stk_meta`
+  shared bases; mappings cover baostock/tushare/ftshare/ohlcvault/tickflow
+  (US sources pending). Known gap: ftshare stock_snapshot/etf_hist raw frames
+  lack trade_date/symbol columns — cleaning them waits on fetch-side derived
+  columns or clean-side unit-context injection. Config contract tests guard
+  mapping/contract consistency.
 
 ### 8.4 Commands
 

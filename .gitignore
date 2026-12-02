@@ -230,3 +230,4 @@ __marimo__/
 # runtime data
 data/
 .pytest_*
+.tmp_pytest/

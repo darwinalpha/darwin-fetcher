@@ -1,0 +1,43 @@
+{
+  "help": "指数日线行情契约",
+  "stk_index_ohlcv": {
+    "enabled": true,
+    "help": "指数日线行情契约",
+    "output": [
+      "symbol",
+      "trade_date",
+      "open",
+      "high",
+      "low",
+      "close",
+      "close_prev",
+      "volume",
+      "amount",
+      "change",
+      "change_pct",
+      "amplitude"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "change": {
+        "merge": "${this.base.fields.change}",
+        "formula": "close - close_prev"
+      },
+      "change_pct": {
+        "merge": "${this.base.fields.change_pct}",
+        "formula": "(close - close_prev) / close_prev * 100"
+      },
+      "amplitude": {
+        "merge": "${this.base.fields.amplitude}",
+        "formula": "(high - low) / close_prev * 100"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

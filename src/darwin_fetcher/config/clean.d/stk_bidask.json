@@ -1,0 +1,20 @@
+{
+  "help": "委比契约",
+  "stk_bidask": {
+    "enabled": true,
+    "help": "委比（(买盘 - 卖盘) / (买盘 + 卖盘)，[-1, 1] 小数）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "bid_ask_ratio"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

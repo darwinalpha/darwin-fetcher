@@ -1,0 +1,21 @@
+{
+  "help": "股票涨跌停价契约",
+  "stk_limit": {
+    "enabled": true,
+    "help": "股票涨跌停价契约",
+    "output": [
+      "symbol",
+      "trade_date",
+      "up_limit",
+      "down_limit"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "help": "交易日历契约",
+  "trd_calendar": {
+    "enabled": true,
+    "help": "交易日历契约",
+    "output": [
+      "exchange",
+      "cal_date",
+      "is_open",
+      "trade_date_prev",
+      "day_begin_ms",
+      "day_end_ms",
+      "trade_begin_ms",
+      "trade_end_ms"
+    ],
+    "sort": {
+      "cal_date": "descending",
+      "exchange": "ascending"
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_meta.json"
+  ]
+}
