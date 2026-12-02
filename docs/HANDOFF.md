@@ -603,3 +603,31 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
   `(task_id, data_hash)` 幂等（当前不建消费者）。
 - **测试**：+10 用例（成功/backfill 投递、5 类非 done 不投、processed 不重复
   投、禁用 no-op、队列不可写不影响 fetch），darwin-fetcher 115 项离线全绿。
+
+### 10.14 fetch 阶段深度验证：单日全市场切片（2026-12-02）
+
+- **范围**：交易日 2026-11-27，隔离 root，15 个日频截面任务 / 6 源 / 12 类型
+  （tushare 8 + baostock 3 + ftshare/massive/ohlcvault/yfinance 各 1），
+  `--jobs 6` 源间并行、源内串行；设 `DFX_EVENT_QUEUE_DIR` 观察事件。
+  全量 `--symbols auto` 展开达 190,056 任务（hist/loop × 逐 symbol），
+  不适合切片压测，故按 `--types` 过滤为 daily 类型。
+- **首轮结果**：done=6 / empty=7 / fail=2，耗时约 2 分钟。6 个 done 全部
+  从真实源取到数据（baostock 3、ftshare 1、massive 1、ohlcvault 1），
+  事件队列恰好 6 条（每个 done 一条），投递矩阵成立。
+- **断点/重试压测**：
+  - 重跑：`skip=6`（done 全跳过），empty 当日可重试被重抓（D22），事件数不变；
+  - 删 done 保留 raw/manifest 重跑：exit 6 幂等补录成功，新增
+    `event_kind=backfill` 事件（rows 与首次一致）；
+  - fail 记录重跑：`finished_at` 每次更新，验证 fail 始终重试、不被 skip。
+- **两个 fail 的归因**（均非断点/编排缺陷）：
+  - tushare `stock_index_basic_daily`：exit 3，本机代理连接被重置
+    （`127.0.0.1:54633` → api.waditu.com）——网络环境问题，非代码缺陷。
+  - yfinance `stock_us_daily`：exit 2，`cli_args=[date,symbol]` 需 `--symbol`
+    但无 `loop`，batch 只给 `--date` 故缺参。带 `--symbol AAPL,MSFT` 时
+    CLI dry-run 正常。HANDOFF/README 一贯将其定位为"手工指定 symbol 的
+    截面类型"，非可自动展开类型——此为**展开阶段未校验 cli_args 必需参数**
+    的可改进点，不是 fetch 阶段阻塞缺陷；未擅自改配置。
+- **结论**：三层链路、断点四态、D22 重试语义、exit 6 补录、事件投递矩阵
+  均在真实批量下验证成立。fetch 阶段可收口。遗留改进点：batch 展开阶段
+  应对 `cli_args` 必需参数做前置校验，避免缺参类型静默进入批量到 wrapper
+  才 exit 2（新功能，待拍板，不在本次修复范围）。
