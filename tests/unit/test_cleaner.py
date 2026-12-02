@@ -185,11 +185,12 @@ def test_run_clean_end_to_end(tmp_path):
     rc, out = _run(tmp_path, "--fetch-done", done.relative_to(tmp_path).as_posix())
     assert rc == EXIT_OK, out
 
-    # Machine-readable last line: CLEAN_RESULT\t<exit>\t<unit>\t<outputs_json>
+    # Machine-readable last line: CLEAN_RESULT\t<exit>\t<unit>\t<fingerprint>\t<outputs_json>
     last = out.strip().splitlines()[-1]
-    marker, exit_str, unit, outputs_json = last.split("\t")
+    marker, exit_str, unit, fingerprint, outputs_json = last.split("\t")
     assert marker == cleaner.CLEAN_RESULT_MARKER and exit_str == "0"
     assert unit == "baostock/stock_daily@2026-11-27"
+    assert len(fingerprint) == 16  # engine combined fingerprint
     outputs = json.loads(outputs_json)
     assert len(outputs) == 1
     assert outputs[0]["clean_type"] == "stk_ohlcv"

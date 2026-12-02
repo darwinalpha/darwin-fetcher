@@ -40,6 +40,7 @@ from darwin_cleaner import (
     TransformSpec,
     TypeSpec,
 )
+from darwin_cleaner.engine import _signature  # stable combined fingerprint helper
 
 from . import config_loader
 from .constants import (
@@ -53,7 +54,10 @@ from .errors import ConfigError, FetchError, SkipError, exit_code_for_exception
 from .writer import Writer
 
 # Machine-readable last-stdout line, mirroring the fetch wrapper's
-# WRAPPER_RESULT contract: <marker>\t<exit>\t<unit>\t<outputs_json>
+# WRAPPER_RESULT contract:
+#   CLEAN_RESULT <tab> <exit> <tab> <unit> <tab> <fingerprint> <tab> <outputs_json>
+# fingerprint covers contract + rules + middleware registry; the wrapper
+# stores it in the clean done record for freshness checks.
 CLEAN_RESULT_MARKER = "CLEAN_RESULT"
 
 _ENGINE: Optional[CleaningEngine] = None
@@ -168,6 +172,26 @@ def build_rules(source: str, fetch_type: str) -> Rules:
                 kind="value", value=spec.get("value")
             )
     return Rules(mapping=mapping, transform=transform)
+
+
+def fingerprint_for(source: str, fetch_type: str, clean_types: List[str]) -> str:
+    """Recompute the combined rule fingerprint WITHOUT running the engine.
+
+    Freshness input for the wrapper tier: a clean done record is stale when
+    its fingerprint disagrees with the current one (contract edit, mapping
+    change, middleware set change) -- even though the source data hash is
+    unchanged. Uses darwin-cleaner's own signature helpers so the value is
+    bit-identical to what a real engine run would embed in its meta.
+    """
+    contracts = {ct: build_contract(ct) for ct in clean_types}
+    rules = build_rules(source, fetch_type)
+    request = CleanRequest(input="", contracts=contracts, rules=rules)
+    engine = _engine()
+    return _signature(
+        engine._contract_signature(request),
+        engine._rules_signature(request),
+        engine._registry.signature(request.options.middleware_overrides),
+    )
 
 
 # -------------------------------------------------------------------- task
@@ -345,6 +369,7 @@ def run_clean(args: Dict[str, Any]) -> int:
                     "rows": write.rows,
                     "data_hash": "",  # filled from the sidecar manifest below
                     "empty": write.empty,
+                    "fingerprint": out.meta.rule_signature if out.meta else "",
                 }
             )
 
@@ -368,6 +393,7 @@ def run_clean(args: Dict[str, Any]) -> int:
                     CLEAN_RESULT_MARKER,
                     str(EXIT_OK),
                     unit,
+                    fingerprint_for(source, fetch_type, [e["clean_type"] for e in outputs]),
                     json.dumps(outputs, ensure_ascii=False),
                 ]
             )
@@ -392,6 +418,7 @@ __all__ = [
     "CLEAN_RESULT_MARKER",
     "build_contract",
     "build_rules",
+    "fingerprint_for",
     "parse_fetch_done",
     "run_clean",
 ]
