@@ -107,12 +107,13 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
     return 1
   fi
 
-  # Resolve done_path: absolute as-is; otherwise --root-relative (the
-  # production layout, where root == the project that emitted the event),
-  # then project-relative (emitter root != this --root).
+  # Resolve done_path: absolute as-is (POSIX "/" or Windows drive "C:/");
+  # otherwise --root-relative (the production layout, where root == the
+  # project that emitted the event), then project-relative (emitter root
+  # != this --root).
   local resolved="$done_path"
   case "$done_path" in
-    /*) ;;
+    /*|[A-Za-z]:[\\/]*) ;;
     *)
       if [ -f "$ROOT/$done_path" ]; then
         resolved="$ROOT/$done_path"

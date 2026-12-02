@@ -123,10 +123,13 @@ scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-ta
 scripts/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
 ```
 
-产物：`<root>/data/clean/<source>/<clean_type>/<filename>.parquet`；clean 断点在
+产物：`<root>/data/clean/<clean_type>/<source>/<date_key>/<filename>.parquet`
+（对齐 old-fetch：clean_type 顶层主键，select 层去源视图）；clean 断点在
 `<root>/data/done/clean/<source>/<type>/<date_key>/`。clean 完成（`done.`）后向
 `DFX_CLEAN_EVENT_QUEUE_DIR`（独立队列，未设即关闭）投递 `event_kind=clean` 事件。
-batch 与消费者并发安全：后到者经新鲜度门跳过，无需锁。首版契约仅 `stk_ohlcv`
+batch 与消费者并发安全：后到者经新鲜度门跳过，无需锁。新鲜度两级判定：
+`find -mtime` 统计扫描选待洗单元，wrapper 以 hash+指纹终裁（详见
+batch-guide 8.2）。首版契约仅 `stk_ohlcv`
 （baostock/tushare 的 stock_daily/stock_hist），其余契约按需迁移。
 详见 [batch-guide 第 8 节](docs/batch-guide.cn.md)。
 

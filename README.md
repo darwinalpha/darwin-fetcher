@@ -129,11 +129,14 @@ scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-ta
 scripts/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
 ```
 
-Outputs: `<root>/data/clean/<source>/<clean_type>/<filename>.parquet`; clean
-checkpoints under `<root>/data/done/clean/<source>/<type>/<date_key>/`. After a
-`done.` the wrapper emits an `event_kind=clean` event into
+Outputs: `<root>/data/clean/<clean_type>/<source>/<date_key>/<filename>.parquet`
+(old-fetch aligned: clean_type first — the select stage is source-agnostic);
+clean checkpoints under `<root>/data/done/clean/<source>/<type>/<date_key>/`.
+After a `done.` the wrapper emits an `event_kind=clean` event into
 `DFX_CLEAN_EVENT_QUEUE_DIR` (a separate queue; unset = off). Batch and consumer
 are concurrency-safe: the latecomer hits the freshness gate, no locks needed.
+Freshness is two-tiered: a stat-only mtime scan selects stale units, the
+wrapper gate arbitrates with hash + fingerprint (see batch-guide 8.2).
 First version ships the `stk_ohlcv` contract only (baostock/tushare
 stock_daily/stock_hist); further contracts migrate on demand. See
 [batch-guide section 8](docs/batch-guide.md).

@@ -3,7 +3,9 @@
 #
 # One unit = one fetch done record. Responsibilities mirror fetch_wrapper.sh:
 #   1. freshness gate  - skip units whose clean checkpoint is still fresh
-#                        (source_data_hash + contract fingerprint both agree)
+#                        (source_data_hash + contract fingerprint both agree;
+#                        the authoritative tier under the mtime scan — see
+#                        lib/clean_done.sh) and converge checkpoint mtimes
 #   2. invoke python   - run `darwin-clean` for exactly this fetch unit
 #   3. write checkpoint- a record that is a pure function of
 #                        (exit code, CLEAN_RESULT outputs), per clean_done.sh
@@ -77,10 +79,11 @@ done
 [ -n "$FETCH_DONE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 
-# Resolve the fetch done path: absolute as-is; otherwise try cwd first
-# (direct invocation), then --root-relative (batch/consumer convention).
+# Resolve the fetch done path: absolute as-is (POSIX "/" or Windows drive
+# "C:/"); otherwise try cwd first (direct invocation), then --root-relative
+# (batch/consumer convention).
 case "$FETCH_DONE" in
-  /*) FETCH_DONE_ABS="$FETCH_DONE" ;;
+  /*|[A-Za-z]:[\\/]*) FETCH_DONE_ABS="$FETCH_DONE" ;;
   *)
     if [ -f "$FETCH_DONE" ]; then
       FETCH_DONE_ABS="$(cd "$(dirname "$FETCH_DONE")" && pwd)/$(basename "$FETCH_DONE")"
@@ -151,6 +154,12 @@ fi
 if [ "$OVERWRITE" -eq 1 ]; then
   dfx::clean::clear "$CLEAN_BASE" "$FILENAME"
 elif dfx::clean::is_fresh "$CLEAN_BASE" "$FILENAME" "$FETCH_DONE_ABS" "$FINGERPRINT"; then
+  # Converge mtimes so the batch mtime scan stops re-selecting this unit
+  # after an idempotent fetch re-write (content identical, mtime newer).
+  for p in "$CLEAN_BASE/done.$FILENAME.json" "$CLEAN_BASE/empty.$FILENAME.json" \
+           "$CLEAN_BASE/skip.$FILENAME.json"; do
+    [ -e "$p" ] && touch "$p" 2>/dev/null || true
+  done
   dfx::log "SKIP ${UNIT_TAG}: clean checkpoint fresh"
   echo -e "WRAPPER_RESULT\t6\tprocessed\t${UNIT_TAG}"
   exit 6

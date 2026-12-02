@@ -341,11 +341,15 @@ def run_clean(args: Dict[str, Any]) -> int:
                 "fetch_type": fetch_type,
                 "date_key": data_path.parent.name,
             }
+            # old-fetch aligned layout: clean_type first so the select stage
+            # (source-agnostic) reads one clean_type across sources from a
+            # single directory; date_key mirrors the raw tree.
             out_path = (
                 root
                 / str(config_loader.clean_output_config().get("base_dir", "data/clean"))
-                / source
                 / clean_type
+                / source
+                / data_path.parent.name
                 / f"{data_path.stem}.parquet"
             )
             if out_path.is_file() and not overwrite:

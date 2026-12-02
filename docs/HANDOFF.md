@@ -662,20 +662,29 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
 
 用户拍板：三层结构沿用 fetch（clean_batch 调度 / clean_wrapper 断点 /
 clean.py 单元）；借鉴 old-fetch clean 思路；引擎换 darwin-cleaner 独立库；
-新鲜度 hash+指纹为唯一标准；batch + 事件消费者双入口；clean 完成后对称
-投递 `event_kind=clean` 事件。
+batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean` 事件。
+初版新鲜度为纯 hash+指纹，同日修订为 mtime 扫描 + wrapper hash/指纹门
+两级（见 11.1 修订）。
 
-### 11.1 布局与新鲜度
+### 11.1 布局与新鲜度（2026-12-02 修订，用户拍板）
 
-- clean 产物 `data/clean/{source}/{clean_type}/{filename}.parquet`（clean_type
-  为主键；filename 与 raw 同名）；sidecar 清单随产物；
+- clean 产物 `data/clean/{clean_type}/{source}/{date_key}/{filename}.parquet`
+  （**对齐 old-fetch**：clean_type 顶层主键——select 层是去源的，同一
+  clean_type 的多源数据在一个目录树内统一处理；date_key 镜像 raw 树；
+  filename 与 raw 同名）；sidecar 清单随产物；
 - clean 断点 `data/done/clean/{source}/{type}/{date_key}/{prefix}{filename}.json`
   镜像 fetch done 树，记录 `source_data_hash` + `fingerprint`（契约+规则+
   middleware 组合指纹，由 darwin-cleaner 签名函数计算）+ `outputs[]`；
-- 新鲜度 = hash 相同 AND 指纹相同；任一不同即过期重洗（wrapper 自动
-  --overwrite）。fail. 始终重试；empty./skip. 终态（clean 输入被 hash 钉死，
-  无上游发布延迟，不适用 D22 当日重试）。mtime 不参与——old-fetch 的
-  `--change` 语义升级为默认行为。
+- **新鲜度两级判定**（batch 扫描需支撑几十万级，逐条读 hash 不可取）：
+  1. scan 级（stat-only）：`find -printf '%T@'` 两棵树 + awk join——clean
+     断点缺失或 mtime 早于 fetch done 记录 → 待洗。全树遍历零 JSON 解析；
+  2. wrapper 级（权威门）：done./empty. 仅在 hash 相同 AND 指纹相同时
+     终态；任一不同即过期重洗（wrapper 自动 --overwrite）。fail. 始终
+     重试；skip. 恒终态；hash 只作用于被选中的少量单元。
+  推论：契约/规则变更不触碰 mtime，scan 不感知——由 wrapper 指纹门拦截
+  被选中单元，其余靠 `--all` 对账（规则变更后的标准动作）。幂等重写的
+  fetch done 由 wrapper exit 6 并 touch 断点收敛 mtime。与 old-fetch 的
+  `--newer` 预筛 + `--change` 仲裁同构。
 
 ### 11.2 实现（5 笔提交，逐步合入）
 

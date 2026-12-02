@@ -141,24 +141,34 @@ clean_batch.sh ─────┘     -> 投 event_kind=clean 事件）
 
 - 输入单元 = 1 个 fetch done 记录（`done.` 前缀，含 `data_hash`）；
 - raw 输入 = 该记录 `manifest_path` 指向的 raw parquet；
-- clean 产物 = `data/clean/{source}/{clean_type}/{filename}.parquet`
-  （以 clean_type 为主键；filename 与 raw 同名：截面 `{date_c}`，hist `{symbol}`）；
+- clean 产物 = `data/clean/{clean_type}/{source}/{date_key}/{filename}.parquet`
+  （对齐 old-fetch：clean_type 为顶层主键，select 层是去源的——同一
+  clean_type 的多源数据在同一目录树内统一处理；date_key 镜像 raw 树。
+  filename 与 raw 同名：截面 `{date_c}`，hist `{symbol}`）；
 - sidecar 清单 = 产物旁 `{...}.parquet.meta.json`（rows/columns/data_hash/params）；
 - clean 断点 = `data/done/clean/{source}/{type}/{date_key}/{prefix}{filename}.json`
   （镜像 fetch done 树、仅阶段段替换），记录 `source_data_hash`、
   `fingerprint`（契约+规则+middleware 指纹）、`outputs[]`。
 
-### 8.2 新鲜度（hash + 指纹，无 mtime）
+### 8.2 新鲜度（mtime 扫描 + wrapper hash/指纹门，两级）
 
-clean done 只在同时满足以下两条时视为"新鲜"（跳过）：
+batch 扫描要支撑几十万级记录，新鲜度判定分两级（与 old-fetch 的
+`--newer` 预筛 + `--change` hash 仲裁同构）：
 
-1. `source_data_hash` == fetch done 的 `data_hash`（raw 没变）；
-2. `fingerprint` == 当前契约/规则/middleware 指纹（清洗规则没变）。
+1. **scan 级（stat-only）**：`find -printf '%T@'` 列出 fetch done 与 clean
+   done 两棵树，一次 awk join——clean 断点缺失，或其 mtime 早于 fetch done
+   记录的 mtime → 待洗。此级全树遍历但零 JSON 解析，是唯一随全林规模
+   增长的环节；
+2. **wrapper 级（权威门）**：`done.`/`empty.` 断点仅在
+   `source_data_hash` == fetch done 的 `data_hash` **且** `fingerprint` ==
+   当前契约/规则/middleware 指纹时终态；任一不一致即过期重洗（自动
+   `--overwrite`）。`fail.` 始终重试；`skip.` 恒终态。hash 只对本级
+   （被 scan 选中的少量单元）生效，避免时钟与拷贝竞态。
 
-任一不一致即过期重洗（wrapper 自动带 `--overwrite` 替换旧产物）。
-`fail.` 始终重试；`empty.`/`skip.` 终态。`--all` 忽略新鲜度全量重洗。
-这与 old-fetch 的差异：old-fetch 以 mtime（`--newer`）为主、`--change`
-(hash) 为可选；新设计 hash+指纹为唯一标准，避免时钟与拷贝竞态。
+约定与推论：契约/规则变更不触碰 mtime，scan 不感知——被选中的单元由
+wrapper 指纹门拦截，其余靠 `--all` 全量对账（规则变更后的标准动作）。
+幂等重写的 fetch done（内容相同、mtime 更新）由 wrapper 判 hash 相同后
+exit 6，并 touch 断点收敛 mtime，后续扫描不再选中。
 
 ### 8.3 契约与映射
 

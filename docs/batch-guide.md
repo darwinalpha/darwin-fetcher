@@ -165,27 +165,43 @@ clean_batch.sh -----+    checkpoint write -> event_kind=clean emission)
 
 - Input unit = one fetch done record (`done.` prefix, carries `data_hash`);
 - raw input = the raw parquet the record's `manifest_path` points at;
-- clean output = `data/clean/{source}/{clean_type}/{filename}.parquet`
-  (keyed by clean_type; filename matches raw: `{date_c}` cross-section,
-  `{symbol}` hist);
+- clean output = `data/clean/{clean_type}/{source}/{date_key}/{filename}.parquet`
+  (old-fetch aligned: clean_type is the top-level key because the select
+  stage is source-agnostic — one clean_type's multi-source data is handled
+  together in a single directory tree; date_key mirrors the raw tree.
+  Filename matches raw: `{date_c}` cross-section, `{symbol}` hist);
 - sidecar manifests live beside each output (rows/columns/data_hash/params);
 - clean checkpoints = `data/done/clean/{source}/{type}/{date_key}/{prefix}{filename}.json`
   (the fetch done tree mirrored with the stage segment swapped), recording
   `source_data_hash`, `fingerprint` (contract + rules + middleware), `outputs[]`.
 
-### 8.2 Freshness (hash + fingerprint, no mtime)
+### 8.2 Freshness (mtime scan + wrapper hash/fingerprint gate, two tiers)
 
-A clean checkpoint counts as fresh (skip) only when BOTH hold:
+### 8.2 Freshness (mtime scan + wrapper hash/fingerprint gate, two tiers)
 
-1. `source_data_hash` == the fetch record's `data_hash` (raw unchanged);
-2. `fingerprint` == the current contract/rules/middleware fingerprint.
+The batch scan must scale to hundreds of thousands of records, so freshness
+is decided in two tiers (isomorphic to old-fetch's `--newer` pre-filter +
+`--change` hash arbitration):
 
-Any disagreement makes the unit stale: re-clean (the wrapper passes
-`--overwrite` to replace previous outputs). `fail.` always retries;
-`empty.`/`skip.` are terminal. `--all` ignores freshness entirely.
-Difference from old-fetch: old-fetch relied on mtime (`--newer`) with hash
-comparison as an optional mode; the new design uses hash + fingerprint as
-the only freshness standard, avoiding clock and copy races.
+1. **scan tier (stat-only)**: `find -printf '%T@'` lists both done trees
+   (fetch, clean); one awk join marks a unit stale when its clean checkpoint
+   is missing or older than the fetch done record's mtime. This tier walks
+   the whole forest but parses zero JSON — the only part whose cost scales
+   with tree size;
+2. **wrapper tier (authoritative gate)**: a `done.`/`empty.` checkpoint is
+   terminal only while `source_data_hash` == the fetch record's `data_hash`
+   AND `fingerprint` == the current contract/rules/middleware fingerprint.
+   Any disagreement makes the unit stale: re-clean (the wrapper passes
+   `--overwrite`). `fail.` always retries; `skip.` is always terminal. The
+   hash only applies at this tier (the few units the scan selected), avoiding
+   clock and copy races.
+
+Consequences: contract/rule changes do not bump any mtime, so the scan does
+not see them — selected units are caught by the wrapper fingerprint gate,
+the rest by a `clean_batch.sh --all` sweep (the standard action after rule
+changes). An idempotently re-written fetch record (same content, newer
+mtime) is judged fresh by the wrapper (exit 6), which then touches the
+checkpoint to converge mtimes so later sweeps stop selecting it.
 
 ### 8.3 Contracts and mappings
 

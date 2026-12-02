@@ -106,7 +106,7 @@ class TestConsumer:
             .read_text(encoding="utf-8")
         )
         assert record["status"] == "success" and record["rows"] > 0
-        assert (tmp_path / "data/clean/baostock/stk_ohlcv/20261127.parquet").is_file()
+        assert (tmp_path / "data/clean/stk_ohlcv/baostock/20261127/20261127.parquet").is_file()
         assert list(queue.glob("done/*.json")) and not list(queue.glob("pending/*.json"))
 
     def test_second_drain_is_noop(self, tmp_path, fetch_env):

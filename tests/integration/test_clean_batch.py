@@ -171,11 +171,10 @@ class TestCleanBatch:
 
     def test_batch_empty_fetch_excluded(self, tmp_path, env):
         done = write_fixture(tmp_path)
-        # A fetch unit that produced no data is not a clean candidate.
-        record = json.loads(done.read_text(encoding="utf-8"))
-        record["status"] = "empty"
-        record["rows"] = 0
-        done.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+        # A fetch unit that produced no data is recorded under the empty.
+        # prefix (D22 protocol) and is not a clean candidate.
+        empty = done.parent / f"empty.{done.name[len('done.'):]}"
+        done.rename(empty)
         r = run("--root", tmp_path.as_posix(), "--print-tasks", env=env)
         assert r.stdout.strip() == ""
 

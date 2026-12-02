@@ -43,7 +43,7 @@ fi
 if [ "$exit_code" = "130" ]; then exit 130; fi
 if [ "$exit_code" = "5" ]; then echo "stub skip" >&2; exit 5; fi
 if [ "$exit_code" != "0" ]; then echo "stub clean failure" >&2; exit "$exit_code"; fi
-out="data/clean/baostock/stk_ohlcv/20261127.parquet"
+out="data/clean/stk_ohlcv/baostock/20261127/20261127.parquet"
 mkdir -p "$ROOT/$(dirname "$out")"
 printf 'stub' > "$ROOT/$out"
 printf 'CLEAN_RESULT\t0\t%s\t%s\t[{"clean_type": "stk_ohlcv", "path": "%s", "rows": %s, "data_hash": "sha256:stub", "empty": false, "fingerprint": "%s", "data_size_bytes": 4}]\n' \
@@ -155,7 +155,7 @@ class TestCleanWrapper:
         assert record["source_data_hash"].startswith("sha256:")
         assert len(record["fingerprint"]) == 16
         assert record["outputs"][0]["clean_type"] == "stk_ohlcv"
-        assert record["outputs"][0]["path"] == "data/clean/baostock/stk_ohlcv/20261127.parquet"
+        assert record["outputs"][0]["path"] == "data/clean/stk_ohlcv/baostock/20261127/20261127.parquet"
         assert record["fetch_done"] == rel
         assert record["manifest_path"].endswith("20261127.parquet.meta.json")
         assert record["cmd"] and record["cmd"][0].endswith("clean_wrapper.sh")
@@ -277,7 +277,7 @@ class TestCleanWrapper:
         args = ["--fetch-done", done.relative_to(tmp_path).as_posix(),
                 "--root", tmp_path.as_posix()]
         assert run(self.WRAPPER, *args, env=env).returncode == 0
-        out_parquet = tmp_path / "data/clean/baostock/stk_ohlcv/20261127.parquet"
+        out_parquet = tmp_path / "data/clean/stk_ohlcv/baostock/20261127/20261127.parquet"
         assert out_parquet.is_file()
         record = clean_done_record(tmp_path)
         assert record["status"] == "success" and record["rows"] == 2

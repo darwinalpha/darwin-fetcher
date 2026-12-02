@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # clean_batch.sh - the orchestration tier of the clean stage.
 #
-# Scans the fetch done tree (data/done/fetch), selects units that NEED
-# cleaning (no fresh clean checkpoint: source hash or contract fingerprint
-# disagrees), groups them by source and runs each group through the unified
-# worker: sources in parallel, units within one source strictly serial.
+# Scans the fetch done tree (data/done/fetch) with a stat-only mtime join
+# (find -printf '%T@' + awk, no JSON parsing — scales to hundreds of
+# thousands of records) and selects units that NEED cleaning (no clean
+# checkpoint, or the checkpoint is older than the fetch record). Groups
+# them by source and runs each group through the unified worker: sources
+# in parallel, units within one source strictly serial.
+# Contract/rule changes (fingerprint) are caught by the wrapper gate and
+# by --all, not by the mtime scan — see lib/clean_done.sh.
 #
 # Two invocation paths converge on clean_wrapper.sh:
 #   - this batch: reconciliation sweep, guarantees eventual coverage

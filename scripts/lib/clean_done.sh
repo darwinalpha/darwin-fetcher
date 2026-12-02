@@ -7,13 +7,17 @@
 # (daily: {date_c}; hist: {start}_{end} + symbol stem), so a fetch unit and
 # its clean unit share coordinates by construction.
 #
-# Freshness (the clean counterpart of D22 -- hash-first, no mtime):
-#   done.  terminal ONLY while source_data_hash == the fetch record's
-#          data_hash AND fingerprint == the current contract+rules
-#          fingerprint. Either disagreement means the unit must re-clean.
-#   empty. terminal for the same fingerprint+hash (cleaning a pinned input
-#          is deterministic; there is no upstream publish delay here).
-#   skip.  always terminal.  fail.  never terminal (always retried).
+# Freshness is two-tiered (mirrors old-fetch's mtime pre-filter + hash):
+#   scan tier (dfx::clean::expand): stat-only `find -printf '%T@'` join —
+#     a unit is stale when its clean checkpoint is missing or older than
+#     the fetch done record's mtime. This is the tier that scales.
+#   wrapper tier (dfx::clean::is_fresh): authoritative gate — done./empty.
+#     is terminal ONLY while source_data_hash == the fetch record's
+#     data_hash AND fingerprint == the current contract+rules fingerprint.
+#     Either disagreement means the unit must re-clean. skip. is always
+#     terminal. fail. is never terminal (always retried).
+# Contract/rule changes do not bump mtimes: they are caught by the wrapper
+# gate for selected units and by `clean_batch.sh --all` for the rest.
 # Exit 130 (interrupted) writes nothing.
 #
 # Field boundary (mirrors fetch, D23):
@@ -74,110 +78,142 @@ dfx::clean::clear() {  # <base> <filename>
   return 0
 }
 
-# Pure scan/expansion (D24 analog): walk the fetch done tree and emit one
-# "unit|source|fetch_done_rel" line per unit that NEEDS cleaning, i.e. a
-# done. fetch record whose clean checkpoint is missing or stale (source
-# data hash or contract fingerprint disagree). With $1=all every matched
-# done. record is emitted regardless of freshness (batch --all).
+# Pure scan/expansion (D24 analog), two-tiered for scale:
+#
+#   tier 1 (shell, stat-only): two `find -printf '%p\t%T@\n'` listings (fetch
+#     done tree, clean done tree) joined by one awk pass. A unit is STALE when
+#     it has no skip. checkpoint and its done./empty. checkpoint is missing or
+#     OLDER than the fetch done record's mtime. This tier touches the whole
+#     tree but never parses JSON — it is the only part that scales with the
+#     full forest (hundreds of thousands of records).
+#   tier 2 (python, stale candidates only): resolves each candidate's unit
+#     label from its fetch record, applies the clean_type mapping filter and
+#     the per-(source,type) limit. Fresh units never reach this tier, so the
+#     steady-state sweep costs two finds + one awk.
+#
+# Tiering consequence: contract/rule changes do not bump any mtime, so they
+# are NOT detected by this scan — they are caught by the wrapper freshness
+# gate (hash + fingerprint) for units that are otherwise selected, and by an
+# explicit `clean_batch.sh --all` sweep for the rest.
 #
 # usage: dfx::clean::expand <root> <all 0|1> <source_spec> <no_source> \
 #            <types_spec> <no_types> <dates_spec> <clean_type> <limit>
 dfx::clean::expand() {
   local root="$1" all="$2" source_spec="$3" no_source="$4"
   local types_spec="$5" no_types="$6" dates_spec="$7" clean_type="$8" limit="$9"
-  dfx::py - "$root" "$all" "$source_spec" "$no_source" "$types_spec" \
-      "$no_types" "$dates_spec" "$clean_type" "$limit" <<'PYEOF'
+
+  local fetch_dir="${DFX_DONE_DIR:-data/done/fetch}"
+  local clean_dir="${DFX_CLEAN_DONE_DIR:-data/done/clean}"
+  [ -d "$root/$fetch_dir" ] || return 0
+
+  local tmp
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/dfx_clean_scan.XXXXXX")"
+  local FETCH_LIST="$tmp/fetch.tsv" CLEAN_LIST="$tmp/clean.tsv" STALE_LIST="$tmp/stale.tsv"
+
+  (
+    cd "$root" || exit 1
+
+    find "$fetch_dir" -name 'done.*.json' -printf '%p\t%T@\n' 2>/dev/null |
+      LC_ALL=C sort >"$FETCH_LIST"
+    if [ -d "$clean_dir" ] && [ "$all" -ne 1 ]; then
+      find "$clean_dir" -name '*.json' -printf '%p\t%T@\n' 2>/dev/null |
+        LC_ALL=C sort >"$CLEAN_LIST"
+    else
+      : >"$CLEAN_LIST"
+    fi
+    # awk join: clean checkpoint missing, or older than the fetch record.
+    # The list path goes through the environment: gawk applies escape
+    # processing to -v assignments, which corrupts Windows backslash paths.
+    DFX_CLEAN_SCAN_LIST="$CLEAN_LIST" \
+      awk -F'\t' \
+        -v S_SPEC="$source_spec" -v NO_S="$no_source" \
+        -v T_SPEC="$types_spec" -v NO_T="$no_types" \
+        -v D_SPEC="$dates_spec" -v ALL="$all" '
+        function contains(spec, v,   n, a, i) {
+          if (spec == "") return 1
+          n = split(spec, a, ",")
+          for (i = 1; i <= n; i++) if (a[i] == v) return 1
+          return 0
+        }
+        function rejected(spec, v,   n, a, i) {
+          if (spec == "") return 0
+          n = split(spec, a, ",")
+          for (i = 1; i <= n; i++) if (a[i] == v) return 1
+          return 0
+        }
+        # FILENAME (not NR==FNR): an empty clean list must not swallow the
+        # fetch records into the map.
+        FILENAME == ENVIRON["DFX_CLEAN_SCAN_LIST"] { clean[$1] = $2 + 0; next }
+        {
+          path = $1; mt = $2 + 0
+          fn = path; sub(/^.*\/done\./, "", fn); sub(/\.json$/, "", fn)
+          base = path; sub(/\/done\.[^\/]*$/, "", base)
+          n = split(base, seg, "/")
+          if (n < 6) next
+          src = seg[n-2]; typ = seg[n-1]; dk = seg[n]
+          if (!contains(S_SPEC, src) || rejected(NO_S, src)) next
+          if (!contains(T_SPEC, typ) || rejected(NO_T, typ)) next
+          if (!contains(D_SPEC, dk)) next
+          if (ALL == 1) { print path; next }
+          cb = base; sub("/done/fetch/", "/done/clean/", cb)
+          if ((cb "/skip." fn ".json") in clean) next          # skip. terminal
+          if ((cb "/done." fn ".json") in clean && mt <= clean[cb "/done." fn ".json"]) next
+          if ((cb "/empty." fn ".json") in clean && mt <= clean[cb "/empty." fn ".json"]) next
+          print path
+        }' "$CLEAN_LIST" "$FETCH_LIST" >"$STALE_LIST"
+  ) || return 1
+
+  # tier 2 runs from the caller's cwd so darwin_fetcher imports resolve.
+  # Reads the fetch record JSON only for stale candidates.
+  "$DFX_PYTHON" - "$root" "$clean_type" "$limit" "$STALE_LIST" <<'PYEOF'
 import json
 import sys
 from pathlib import Path
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 
-from darwin_fetcher import cleaner, config_loader
+from darwin_fetcher import config_loader
 
-(root, all_mode, source_spec, no_source, types_spec, no_types,
- dates_spec, clean_type, limit) = sys.argv[1:10]
-root = Path(root)
-all_mode = all_mode == "1"
-
-def in_spec(spec, value):
-    return not spec or value in spec.split(",")
-
-def rejected(spec, value):
-    return bool(spec) and value in spec.split(",")
+root, clean_type, limit = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+limit = int(limit) if limit else 0
 
 config_loader.load_config()
-fetch_done_root = root / "data/done/fetch"
-if not fetch_done_root.is_dir():
-    sys.exit(0)
 
-# Cache per (source, type): mapping, fingerprint, date filter hit count.
-cache: dict[tuple[str, str], tuple[list[str], str, int]] = {}
+cache: dict[tuple[str, str], bool] = {}
 emitted_per_key: dict[tuple[str, str], int] = {}
 
-for record_path in sorted(fetch_done_root.glob("*/*/*/done.*.json")):
-    source, fetch_type, date_key = record_path.parts[-4:-1]
-    if not in_spec(source_spec, source) or rejected(no_source, source):
+for line in Path(sys.argv[4]).read_text(encoding="utf-8").splitlines():
+    fetch_rel = line.strip()
+    if not fetch_rel:
         continue
-    if not in_spec(types_spec, fetch_type) or rejected(no_types, fetch_type):
+    parts = Path(fetch_rel).parts  # data/done/fetch/{s}/{t}/{dk}/done.{fn}.json
+    if len(parts) < 7:
         continue
-    if not in_spec(dates_spec, date_key):
-        continue
-
+    source, fetch_type = parts[3], parts[4]
     key = (source, fetch_type)
     if key not in cache:
         mapped = config_loader.clean_map_for(source, fetch_type)
-        if clean_type and clean_type not in mapped:
-            mapped = []
-        fingerprint = cleaner.fingerprint_for(source, fetch_type, mapped) if mapped else ""
-        cache[key] = (mapped, fingerprint, 0)
-    mapped, fingerprint, _ = cache[key]
-    if not mapped:
+        cache[key] = bool(mapped) and (
+            not clean_type or clean_type in mapped
+        )
+    if not cache[key]:
         continue
-
-    if limit and emitted_per_key.get(key, 0) >= int(limit):
-        continue
-
-    try:
-        fetch_record = json.loads(record_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        continue
-    if fetch_record.get("status") != "success" or not fetch_record.get("rows"):
-        continue  # nothing to clean: fetch produced no data
-    fetch_hash = str(fetch_record.get("data_hash", ""))
-    filename = record_path.name[len("done."):-len(".json")]
-    unit = str(fetch_record.get("unit") or f"{source}/{fetch_type}@{filename}")
-
-    fresh = False
-    if not all_mode:
-        clean_base = root / config_loader.clean_output_config().get(
-            "done_dir", "data/done/clean"
-        ) / source / fetch_type / date_key
-        for prefix in ("done.", "empty.", "skip."):
-            p = clean_base / f"{prefix}{filename}.json"
-            if not p.is_file():
-                continue
-            try:
-                clean_record = json.loads(p.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if prefix == "skip.":
-                fresh = True
-            else:
-                fresh = (
-                    str(clean_record.get("source_data_hash", "")) == fetch_hash
-                    and fetch_hash != ""
-                    and str(clean_record.get("fingerprint", "")) == fingerprint
-                )
-            break
-
-    if fresh and not all_mode:
+    if limit and emitted_per_key.get(key, 0) >= limit:
         continue
     if limit:
         emitted_per_key[key] = emitted_per_key.get(key, 0) + 1
-    rel = record_path.relative_to(root).as_posix()
-    print(f"{unit}|{source}|{rel}")
+    rec_name = parts[-1][len("done."):-len(".json")]
+    unit = f"{source}/{fetch_type}@{rec_name}"
+    try:
+        record = json.loads((root / fetch_rel).read_text(encoding="utf-8"))
+        unit = str(record.get("unit") or unit)
+    except (OSError, ValueError):
+        pass
+    print(f"{unit}|{source}|{fetch_rel}")
 PYEOF
+  local rc=$?
+  rm -rf "$tmp"
+  return "$rc"
 }
 
 # Write one clean checkpoint record. Replaces any sibling variant of THIS
