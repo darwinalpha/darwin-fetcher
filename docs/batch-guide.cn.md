@@ -72,6 +72,24 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
 `DARWIN_FETCHER_CALENDAR` 可覆盖）。disabled 类型自动跳过（`SKIP-TYPE`），
 周末节假日无单元直接 `nothing to do`。
 
+### 4.1 cli_args 前置校验
+
+batch 展开只有两种供给形态：截面单元只带 `--date`，loop 单元只带
+`--symbol --start-date --end-date`。展开时逐类型校验其 `cli_args` 能否被
+对应形态满足，供给不了的类型**不展开成单元**，stderr 打
+`SKIP-TYPE <source>/<type>: --<arg> is required but batch expansion cannot
+supply it`（指引经 `fetch_wrapper.sh` 显式传参运行），并在 BATCH 行与
+SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型静默
+进入批量、到 wrapper 才逐单元 exit 2。
+
+当前已知只能手工运行的类型（配置契约测试 `MANUAL_ONLY_TYPES` 登记）：
+
+- `yfinance/stock_us_daily`：`--symbol` 是逗号分隔 ticker 宽表，非逐 symbol 循环；
+- `baostock/stock_index_single`：单点快照需 `--date`，而 loop 单元只带区间。
+
+新增配置时若 `cli_args` 超出上述供给集，单元测试会拦截（tests/unit/test_config.py），
+需显式登记为手工类型或调整配置。
+
 ## 5. wrapper 的断点判定与写入（D19 契约的实现）
 
 1. **路径解析**：wrapper 调 `darwin-fetch --resolve-paths`（TSV：data_path、

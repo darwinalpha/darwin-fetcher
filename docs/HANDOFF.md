@@ -631,3 +631,29 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
   均在真实批量下验证成立。fetch 阶段可收口。遗留改进点：batch 展开阶段
   应对 `cli_args` 必需参数做前置校验，避免缺参类型静默进入批量到 wrapper
   才 exit 2（新功能，待拍板，不在本次修复范围）。
+  → **已落地（2026-12-02）**：展开期前置校验 + 配置契约测试 + 文档，见 10.15。
+
+### 10.15 batch 展开期 cli_args 前置校验（2026-12-02）
+
+- **动机**：10.14 发现 yfinance `stock_us_daily`（cli_args=[date,symbol]、无 loop）
+  在批量下静默展开、到 wrapper 才逐单元 exit 2。实施前置校验时实测确认这是
+  **一类缺陷**：5 个 `['date','symbol']` 的 loop 单点类型（baostock
+  stock_index_single/stock_single_5m、tickflow stock_hk_single/stock_single_1m、
+  ftshare etf_single）在 loop 展开下同样缺 `--date` 必然 exit 2——批量此前
+  从未运行过这些类型，故未暴露。
+- **实现**（`scripts/lib/batch.sh`）：
+  - `match_types` 输出增加第 5 列 cli_args（逗号连接）；
+  - 新增 `dfx::batch::unsatisfied_arg`：给定 cli_args 与展开形态，返回第一个
+    供给不了的参数。供给集：截面单元 `{date}`、loop 单元
+    `{symbol,start_date,end_date}`；
+  - `expand` 对每个类型先校验，不满足则不展开，stderr 打
+    `SKIP-TYPE src/type: --<arg> ... cannot supply it`，并以
+    `DFX_CONFIG_SKIPS`/`DFX_CONFIG_SKIPPED` 回传计数；
+  - `fetch_batch.sh` 在 BATCH 行显示 `config_skips=N`，SUMMARY 增加
+    `config_skip=N`。
+- **配置契约测试**（tests/unit/test_config.py）：`MANUAL_ONLY_TYPES`
+  登记只能手工运行的启用类型（yfinance stock_us_daily、baostock
+  stock_index_single），双向守卫——新配置缺参会被拦截，allowlist 条目
+  失效（类型删除/禁用/变为可展开）也会被拦截。
+- **测试**：新增 TestExpandConfigValidation（skip 场景 ×3 + 纯函数决策表），
+  全套离线测试通过；batch-guide 中英新增 4.1 节。

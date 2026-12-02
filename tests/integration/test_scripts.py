@@ -640,6 +640,86 @@ class TestExpansion:
             assert f"--symbol {sym} --start-date 2026-11-01 --end-date 2026-11-30" in line
 
 
+class TestExpandConfigValidation:
+    """Types whose cli_args batch cannot supply are skipped at expansion with
+    a SKIP-TYPE warning, instead of expanding into units that can only fail
+    at the wrapper tier (exit 2). Pure expansion: no units, no disk writes."""
+
+    def test_non_loop_type_needing_symbol_is_skipped(self, tmp_path, stub_bin, env):
+        # yfinance stock_us_daily: cli_args=[date, symbol] but no loop; the
+        # symbol is a comma-separated ticker list, not a loop expansion shape.
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "yfinance", "--types", "stock_us_daily",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0
+        assert r.stdout == ""
+        assert "SKIP-TYPE yfinance/stock_us_daily: --symbol" in r.stderr
+        assert not (root / "data").exists()
+
+    def test_loop_type_needing_date_is_skipped(self, tmp_path, stub_bin, env):
+        # baostock stock_index_single: cli_args=[date, symbol] with loop, but
+        # loop units carry --symbol/--start-date/--end-date only (no --date).
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "baostock", "--types", "stock_index_single",
+            "--symbols", "000001.SH",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0
+        assert r.stdout == ""
+        assert "SKIP-TYPE baostock/stock_index_single: --date" in r.stderr
+        assert not (root / "data").exists()
+
+    def test_batch_summary_reports_config_skips(self, tmp_path, stub_bin, env):
+        # Mixed run: stock_daily expands and runs; stock_index_single is
+        # skipped at expansion and surfaced as config_skip in the SUMMARY.
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "baostock", "--types", "stock_daily,stock_index_single",
+            "--symbols", "000001.SH",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "config_skips=1" in r.stderr
+        assert "SUMMARY total=1 done=1 empty=0 skip=0 fail=0 other=0 config_skip=1" in r.stderr
+
+    def test_unsatisfied_arg_pure(self, env):
+        # Direct unit checks over the helper's decision table.
+        cases = [
+            ("date", "0", ""),                                  # cross-section, satisfied
+            ("date,symbol", "0", "symbol"),                     # cross-section, missing symbol
+            ("symbol,start_date,end_date", "1", ""),            # loop, satisfied
+            ("date,symbol", "1", "date"),                       # loop, missing date
+            ("symbol", "1", ""),                                # loop, symbol only
+            ("", "0", ""),                                      # nothing declared
+        ]
+        parts = []
+        for i, (csv, looped, _) in enumerate(cases):
+            parts.append(f'printf "%s=%s\\n" {i} "$(dfx::batch::unsatisfied_arg "{csv}" "{looped}")"')
+        snippet = (
+            "source "
+            + (SCRIPTS / "lib" / "common.sh").as_posix()
+            + "; source "
+            + (SCRIPTS / "lib" / "batch.sh").as_posix()
+            + "; " + "; ".join(parts)
+        )
+        r = subprocess.run(["bash", "-c", snippet], env=env, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        got = dict(line.split("=", 1) for line in r.stdout.splitlines())
+        assert got == {str(i): expected for i, (*_, expected) in enumerate(cases)}
+
+
 class TestWorker:
     """D24: unified worker_run wraps darwin-shell with bounded concurrency."""
 

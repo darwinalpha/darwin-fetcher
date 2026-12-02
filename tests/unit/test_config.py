@@ -180,3 +180,65 @@ def test_source_defaults_are_inherited_and_overridden():
 def test_setting_defaults():
     assert config_loader.setting("fetcher.storage.raw_dir") == "data/raw"
     assert config_loader.setting("nonexistent.key", "fallback") == "fallback"
+
+
+# Types that can only be run via fetch_wrapper.sh with explicit args: batch
+# expansion has no shape that supplies their full cli_args. Every entry here
+# must be a conscious decision, documented in docs/batch-guide.cn.md.
+MANUAL_ONLY_TYPES = frozenset({
+    # cli_args=[date, symbol] without loop: --symbol is a comma-separated
+    # ticker list (wide table), not a per-symbol loop expansion shape.
+    ("yfinance", "stock_us_daily"),
+    # cli_args=[date, symbol] with loop: loop units carry --symbol and the
+    # start/end range but no --date (single-snapshot-per-symbol type).
+    ("baostock", "stock_index_single"),
+})
+
+# What batch expansion can supply for each expansion shape.
+BATCH_SUPPLIED_ARGS = {
+    False: {"date"},                             # cross-section units
+    True: {"symbol", "start_date", "end_date"},  # loop units
+}
+
+
+def test_every_enabled_type_is_batch_expandable_or_manual_only():
+    """Config contract: a type's cli_args must be fully supplyable by one of
+    the two batch expansion shapes, or the type must be explicitly listed in
+    MANUAL_ONLY_TYPES. Guards against configs that silently expand into units
+    which can only fail at the wrapper tier (exit 2)."""
+    config_loader.load_config()
+    problems = []
+    for source in config_loader.sources():
+        for ftype in config_loader.list_types(source):
+            cfg = config_loader.type_config(source, ftype) or {}
+            if not cfg.get("enabled", True):
+                continue
+            supplied = BATCH_SUPPLIED_ARGS[bool(cfg.get("loop"))]
+            cli_args = cfg.get("cli_args") or []
+            unsatisfied = [a for a in cli_args if a not in supplied]
+            if unsatisfied and (source, ftype) not in MANUAL_ONLY_TYPES:
+                problems.append(
+                    f"{source}/{ftype}: cli_args={cli_args} "
+                    f"unsatisfied={unsatisfied} (loop={bool(cfg.get('loop'))})"
+                )
+    assert not problems, (
+        "enabled types whose cli_args batch expansion cannot supply "
+        "(add to MANUAL_ONLY_TYPES only as a documented decision):\n"
+        + "\n".join(problems)
+    )
+
+
+def test_manual_only_types_exist_and_are_unsatisfiable():
+    """The allowlist must stay honest: every entry exists, is enabled, and
+    really cannot be supplied by batch expansion (no stale exceptions)."""
+    config_loader.load_config()
+    for source, ftype in MANUAL_ONLY_TYPES:
+        cfg = config_loader.type_config(source, ftype)
+        assert cfg, f"MANUAL_ONLY_TYPES entry {source}/{ftype} does not exist"
+        assert cfg.get("enabled", True), f"{source}/{ftype} is disabled; remove from allowlist"
+        supplied = BATCH_SUPPLIED_ARGS[bool(cfg.get("loop"))]
+        cli_args = cfg.get("cli_args") or []
+        unsatisfied = [a for a in cli_args if a not in supplied]
+        assert unsatisfied, (
+            f"{source}/{ftype} is now batch-expandable; remove it from MANUAL_ONLY_TYPES"
+        )

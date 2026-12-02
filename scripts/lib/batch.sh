@@ -7,6 +7,12 @@
 # whether to capture the list (normal batch) or show it (--print-tasks), which
 # makes the three-tier expansion unit-testable without network or disk.
 #
+# Types whose declared cli_args cannot be satisfied by either expansion shape
+# (loop units carry --symbol/--start-date/--end-date; cross-section units carry
+# --date) are skipped with a SKIP-TYPE warning instead of expanding into units
+# that can only fail at the wrapper tier. The caller reads DFX_CONFIG_SKIPS /
+# DFX_CONFIG_SKIPPED after expansion to surface the count in its summary.
+#
 # task_id is the same UNIT_TAG the wrapper emits in WRAPPER_RESULT:
 #   source/type@YYYY-MM-DD   (cross-section)
 #   source/type@SYMBOL       (loop/hist, one unit per symbol over the range)
@@ -59,7 +65,7 @@ dfx::batch::symbol_type_for_loop() {  # <loop name> -> darwin-symbols type
   esac
 }
 
-# Enumerate the full adapter matrix as "source|type|loop|enabled".
+# Enumerate the full adapter matrix as "source|type|loop|enabled|cli_args".
 dfx::batch::match_types() {
   dfx::py - <<'PYEOF'
 import sys
@@ -74,8 +80,33 @@ for source in config_loader.sources():
         cfg = config_loader.type_config(source, ftype) or {}
         enabled = bool(cfg.get("enabled", True))
         loop = cfg.get("loop", "") or ""
-        print(f"{source}|{ftype}|{loop}|{int(enabled)}")
+        cli_args = ",".join(cfg.get("cli_args") or [])
+        print(f"{source}|{ftype}|{loop}|{int(enabled)}|{cli_args}")
 PYEOF
+}
+
+# Which of a type's declared cli_args can batch expansion actually supply?
+#   loop units carry --symbol --start-date --end-date;
+#   cross-section units carry --date only.
+# Prints the first unsatisfied argument (config snake_case name) or nothing
+# when every declared argument is supplyable (or none are declared).
+dfx::batch::unsatisfied_arg() {  # <cli_args_csv> <looped 0|1>
+  local csv="$1" looped="$2" arg supplied
+  [ -n "$csv" ] || return 0
+  if [ "$looped" -eq 1 ]; then
+    supplied=" symbol start_date end_date "
+  else
+    supplied=" date "
+  fi
+  local -a args=()
+  IFS=',' read -ra args <<< "$csv"
+  for arg in "${args[@]}"; do
+    [ -n "$arg" ] || continue
+    case "$supplied" in
+      *" $arg "*) ;;
+      *) printf '%s' "$arg"; return 0 ;;
+    esac
+  done
 }
 
 # Resolve symbol lists for loop types: auto (darwin-symbols) | FILE | LIST.
@@ -135,9 +166,14 @@ PYEOF
 dfx::batch::expand() {
   local source_spec="$1" no_source="$2" types_spec="$3" no_types="$4"
   local start="$5" end="$6" symbols_spec="$7" calendar="$8" explicit="$9"
-  local src ftype loop enabled sym day cal unit_tag
+  local src ftype loop enabled cli_args sym day cal unit_tag
 
-  while IFS='|' read -r src ftype loop enabled; do
+  # Types whose cli_args batch cannot supply are counted here so callers can
+  # surface them in their SUMMARY instead of failing unit by unit at runtime.
+  DFX_CONFIG_SKIPS=0
+  DFX_CONFIG_SKIPPED=()
+
+  while IFS='|' read -r src ftype loop enabled cli_args; do
     [ -n "$src" ] || continue
     dfx::batch::comma_has "$source_spec" "$src" || continue
     dfx::batch::comma_rejects "$no_source" "$src" || continue
@@ -145,6 +181,15 @@ dfx::batch::expand() {
     dfx::batch::comma_rejects "$no_types" "$ftype" || continue
     if [ "$enabled" != "1" ]; then
       dfx::log "SKIP-TYPE $ftype: disabled"
+      continue
+    fi
+    local looped=0 bad
+    [ -n "$loop" ] && looped=1
+    bad="$(dfx::batch::unsatisfied_arg "$cli_args" "$looped")"
+    if [ -n "$bad" ]; then
+      DFX_CONFIG_SKIPS=$((DFX_CONFIG_SKIPS + 1))
+      DFX_CONFIG_SKIPPED+=("$src/$ftype")
+      dfx::log "SKIP-TYPE $src/$ftype: --${bad//_/-} is required but batch expansion cannot supply it; run this type via fetch_wrapper.sh with explicit args"
       continue
     fi
     if [ -n "$loop" ]; then

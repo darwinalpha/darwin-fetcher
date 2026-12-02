@@ -82,6 +82,30 @@ Calendars derive from the type region: cn->SSE, hk->HKEX, us->NYSE
 skipped (`SKIP-TYPE`); weekend/holiday ranges produce no units
 (`nothing to do`).
 
+### 4.1 cli_args pre-validation
+
+Batch expansion has exactly two supply shapes: cross-section units carry
+`--date` only, loop units carry `--symbol --start-date --end-date`. Before
+expanding, each type's `cli_args` are checked against its shape; types whose
+arguments cannot be supplied are NOT expanded - the batch logs
+`SKIP-TYPE <source>/<type>: --<arg> is required but batch expansion cannot
+supply it` (with a pointer to running the type via `fetch_wrapper.sh` with
+explicit args) and counts them as `config_skips` in the BATCH line and
+`config_skip=N` in the SUMMARY. This prevents such types from silently
+entering the batch and failing unit by unit with exit 2 at the wrapper tier.
+
+Types currently manual-only (registered in the config contract test
+`MANUAL_ONLY_TYPES`):
+
+- `yfinance/stock_us_daily`: `--symbol` is a comma-separated ticker list
+  (wide table), not a per-symbol loop shape;
+- `baostock/stock_index_single`: a point-in-time snapshot needing `--date`,
+  while loop units only carry the range.
+
+New configs whose `cli_args` exceed the supply sets above are caught by a
+unit test (tests/unit/test_config.py): either adjust the config or register
+the type as manual-only explicitly.
+
 ## 5. Wrapper checkpoint decisions and writes (D19 contract)
 
 1. **Path resolution**: the wrapper calls `darwin-fetch --resolve-paths`

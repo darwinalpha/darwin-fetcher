@@ -98,6 +98,8 @@ dfx::batch::expand \
   "$START" "$END" "$SYMBOLS_SPEC" "$CALENDAR" "$EXPLICIT_CALENDAR" \
   > "$TASKS_FILE" || exit 2
 
+CONFIG_SKIPS="${DFX_CONFIG_SKIPS:-0}"
+
 if [ "$PRINT_TASKS" -eq 1 ]; then
   cat "$TASKS_FILE"
   exit 0
@@ -111,7 +113,7 @@ done < "$TASKS_FILE"
 # shellcheck disable=SC2206  # word splitting is intentional here
 SOURCES=($(cut -d'|' -f2 "$TASKS_FILE" | sort -u))
 GROUP_COUNT=${#SOURCES[@]}
-dfx::log "BATCH sources=[${SOURCES[*]}] $START..$END: $UNITS units in $GROUP_COUNT group(s), jobs=$JOBS"
+dfx::log "BATCH sources=[${SOURCES[*]}] $START..$END: $UNITS units in $GROUP_COUNT group(s), jobs=$JOBS, config_skips=$CONFIG_SKIPS"
 [ "$UNITS" -eq 0 ] && { dfx::log "nothing to do"; exit 0; }
 
 # ---- 2. one serial group per source, groups run through worker_run ----
@@ -188,7 +190,7 @@ for src in "${SOURCES[@]}"; do
   FAILS=$((FAILS + s_fail)); OTHER=$((OTHER + s_other))
 done
 
-dfx::log "SUMMARY total=$UNITS done=$DONE empty=$EMPTY skip=$SKIP fail=$FAILS other=$OTHER"
+dfx::log "SUMMARY total=$UNITS done=$DONE empty=$EMPTY skip=$SKIP fail=$FAILS other=$OTHER config_skip=$CONFIG_SKIPS"
 if [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
   dfx::log "FAILED UNITS: ${FAILED_UNITS[*]}"
   exit 1
