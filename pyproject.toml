@@ -21,6 +21,7 @@ dependencies = [
     "darwin-cli>=0.3.2,<0.4",
     "darwin-config>=0.3.3,<0.4",
     "darwin-logger>=0.1.3,<0.2",
+    "darwin-cleaner>=0.4.0,<0.5",
     "darwin-collector>=0.1.4,<0.2",
     "darwin-symbols>=0.1.0,<0.2",
     "darwin-shell>=0.1.0,<0.2",
@@ -46,6 +47,7 @@ Documentation = "https://github.com/darwinalpha/darwin-fetcher/blob/main/README.
 
 [project.scripts]
 darwin-fetch = "darwin_fetcher.cli:main"
+darwin-clean = "darwin_fetcher.clean_cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
@@ -61,6 +63,7 @@ module-root = "src"
 [tool.uv.sources]
 darwin-symbols = { path = "../darwin-symbols", editable = true }
 darwin-shell = { path = "../darwin-shell", editable = true }
+darwin-cleaner = { path = "../darwin-cleaner", editable = true }
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

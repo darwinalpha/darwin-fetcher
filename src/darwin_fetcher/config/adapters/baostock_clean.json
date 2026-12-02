@@ -1,0 +1,30 @@
+{
+  "mount": "adapter.baostock",
+  "help": "Baostock fetch type -> clean type mapping (migrated from old-fetch; contracts beyond stk_ohlcv land as clean.d grows)",
+  "clean": {
+    "field": {
+      "mapping": {
+        "code": "symbol",
+        "date": "trade_date",
+        "time": "trade_time",
+        "preclose": "close_prev",
+        "turn": "turnover_rate",
+        "pctChg": "change_pct",
+        "peTTM": "pe_ttm",
+        "pbMRQ": "pb",
+        "psTTM": "ps_ttm",
+        "pcfNcfTTM": "pcf_ncf_ttm",
+        "isST": "is_st",
+        "tradestatus": "trade_status"
+      },
+      "transform": {
+        "symbol": { "action": "symbol_to_standard" },
+        "trade_date": { "action": "date_to_compact" }
+      }
+    },
+    "types": {
+      "stock_daily": { "outputs": ["stk_ohlcv"] },
+      "stock_hist": { "merge": "${this.clean.types.stock_daily}" }
+    }
+  }
+}

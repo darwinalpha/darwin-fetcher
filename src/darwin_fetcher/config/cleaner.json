@@ -1,0 +1,39 @@
+{
+  "mount": "cleaner",
+  "help": "清洗模块全局配置",
+  "cli_args": {
+    "fetch-done": {
+      "type": "str",
+      "required": true,
+      "help": "fetch done record path (data/done/fetch/.../done.*.json); the unit to clean"
+    },
+    "clean-type": {
+      "type": "str",
+      "help": "Restrict cleaning to one clean_type; default cleans every clean_type mapped from the fetch type"
+    },
+    "root": {
+      "type": "str",
+      "help": "Project root for data/ output (default: current directory)"
+    },
+    "overwrite": {
+      "type": "bool",
+      "help": "Overwrite existing clean outputs"
+    },
+    "check": {
+      "type": "bool",
+      "help": "Check mode: run the engine and print the result, write nothing"
+    },
+    "csv": {
+      "type": "bool",
+      "help": "Also write CSV next to each parquet output"
+    },
+    "list-types": {
+      "type": "bool",
+      "help": "List available clean types and exit"
+    }
+  },
+  "output": {
+    "base_dir": "data/clean",
+    "done_dir": "data/done/clean"
+  }
+}

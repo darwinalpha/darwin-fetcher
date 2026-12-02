@@ -1,0 +1,40 @@
+{
+  "help": "OHLCV 清洗契约",
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ],
+  "stk_ohlcv": {
+    "enabled": true,
+    "help": "OHLCV 清洗契约",
+    "output": [
+      "symbol",
+      "trade_date",
+      "trade_status",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume",
+      "amount",
+      "close_adj",
+      "change",
+      "change_pct",
+      "amplitude"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "close_adj": {
+        "merge": "${this.base.fields.close_adj}",
+        "formula": "close / (1 + change_pct / 100)"
+      },
+      "trade_status": {
+        "merge": "${this.base.fields.trade_status}",
+        "formula": "close > 0 and volume > 0"
+      }
+    }
+  }
+}

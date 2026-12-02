@@ -1,0 +1,280 @@
+{
+  "help": "基础清洗契约",
+  "mount": "cleaner.clean_type",
+  "base": {
+    "fields": {
+      "symbol": {
+        "type": "str",
+        "help": "标的代码"
+      },
+      "trade_date": {
+        "type": "date",
+        "help": "交易日"
+      },
+      "open": {
+        "type": "price",
+        "help": "开盘价"
+      },
+      "high": {
+        "type": "price",
+        "consistency": [
+          "high_ge_low",
+          "high_ge_open",
+          "high_ge_close"
+        ],
+        "help": "最高价"
+      },
+      "low": {
+        "type": "price",
+        "consistency": [
+          "low_le_open",
+          "low_le_close"
+        ],
+        "help": "最低价"
+      },
+      "close": {
+        "type": "price",
+        "help": "收盘价"
+      },
+      "close_adj": {
+        "type": "price",
+        "help": "调整后前收盘价（close(t-1) × adj_factor(t) / adj_factor(t-1)，用于计算真实涨跌幅）"
+      },
+      "close_prev": {
+        "type": "price",
+        "help": "前收盘价（close(t-1)，未调整，用于计算真实涨跌幅）"
+      },
+      "change": {
+        "type": "price_change",
+        "formula": "close - close_adj",
+        "rel_diff": 0.003,
+        "abs_diff": 0.01,
+        "help": "涨跌额"
+      },
+      "change_pct": {
+        "type": "percent",
+        "formula": "(close - close_adj) / close_adj * 100",
+        "rel_diff": 0.003,
+        "abs_diff": 0.01,
+        "help": "涨跌幅"
+      },
+      "volume": {
+        "type": "float",
+        "help": "成交量（股，不复权）"
+      },
+      "amount": {
+        "type": "float",
+        "help": "成交额（本币，不复权）"
+      },
+      "amplitude": {
+        "type": "positive",
+        "formula": "(high - low) / close_adj * 100",
+        "rel_diff": 0.003,
+        "abs_diff": 0.01,
+        "help": "振幅"
+      },
+      "is_st": {
+        "type": "boolean",
+        "help": "是否 ST（1=是 / 0=否）"
+      },
+      "trade_status": {
+        "type": "boolean",
+        "help": "交易状态（1=是 / 0=否）"
+      },
+      "pe": {
+        "type": "float",
+        "help": "市盈率（总市值/净利润，可为负）"
+      },
+      "pe_ttm": {
+        "type": "float",
+        "help": "市盈率（TTM，可为负）"
+      },
+      "pb": {
+        "type": "float",
+        "help": "市净率（可为负）"
+      },
+      "ps": {
+        "type": "float",
+        "help": "市销率（可为负）"
+      },
+      "ps_ttm": {
+        "type": "float",
+        "help": "市销率（TTM，可为负）"
+      },
+      "dv_ratio": {
+        "type": "percent_positive",
+        "help": "股息率（%）"
+      },
+      "dv_ttm": {
+        "type": "percent_positive",
+        "help": "股息率（TTM）（%）"
+      },
+      "pcf_ncf_ttm": {
+        "type": "float",
+        "help": "市现率（TTM，可为负）"
+      },
+      "eps_ttm": {
+        "type": "float",
+        "help": "每股收益（TTM，元）"
+      },
+      "bvps": {
+        "type": "float",
+        "help": "每股净资产（元）"
+      },
+      "roe_ttm": {
+        "type": "float",
+        "help": "净资产收益率（TTM，%）"
+      },
+      "revenue_ttm": {
+        "type": "float",
+        "help": "营业收入（TTM，元）"
+      },
+      "turnover_rate": {
+        "type": "percent_positive",
+        "help": "换手率（%）"
+      },
+      "turnover_rate_f": {
+        "type": "percent_positive",
+        "help": "换手率（自由流通股）（%）"
+      },
+      "volume_ratio": {
+        "type": "float",
+        "help": "量比"
+      },
+      "total_share": {
+        "type": "positive",
+        "help": "总股本（股）"
+      },
+      "float_share": {
+        "type": "positive",
+        "help": "流通股本（股）"
+      },
+      "free_share": {
+        "type": "positive",
+        "help": "自由流通股本（股）"
+      },
+      "total_mv": {
+        "type": "positive",
+        "help": "总市值（元）"
+      },
+      "circ_mv": {
+        "type": "positive",
+        "help": "流通市值（元）"
+      },
+      "market_code": {
+        "type": "str",
+        "help": "市场代码（如 SH_A / SZ_A）"
+      },
+      "market_name": {
+        "type": "str",
+        "help": "市场名称（如 上海A股）"
+      },
+      "exchange": {
+        "type": "str",
+        "help": "交易所（SH/SZ/BJ）"
+      },
+      "com_count": {
+        "type": "positive",
+        "help": "挂牌数"
+      },
+      "trans_count": {
+        "type": "positive",
+        "help": "成交笔数（笔）"
+      },
+      "adj_factor": {
+        "type": "positive",
+        "help": "复权因子"
+      },
+      "event_factor": {
+        "type": "positive",
+        "help": "除息事件因子（除息日 ≠ 1，其余 = 1）"
+      },
+      "suspend_type": {
+        "type": "str",
+        "help": "停复牌状态（suspended=停牌 / resumed=复牌）"
+      },
+      "suspend_timing": {
+        "type": "str",
+        "help": "停牌时段（如 9:34-9:44，空=全天）"
+      },
+      "up_limit": {
+        "type": "price",
+        "help": "涨停价（元；无涨跌停时为空）"
+      },
+      "down_limit": {
+        "type": "price",
+        "help": "跌停价（元；无涨跌停时为空）"
+      },
+      "bid_ask_ratio": {
+        "type": "ratio",
+        "help": "委比（(买盘 - 卖盘) / (买盘 + 卖盘)，[-1, 1] 小数）"
+      }
+    },
+    "types": {
+      "char": {
+        "min_len": 1,
+        "converter": "string"
+      },
+      "str": {
+        "min_len": 2,
+        "converter": "string"
+      },
+      "date": {
+        "merge": "${this.base.types.str}",
+        "min_len": 8,
+        "format": "YYYYMMDD",
+        "min_date": "19900101",
+        "converter": "string"
+      },
+      "float": {
+        "converter": "numeric"
+      },
+      "ratio": {
+        "merge": "${this.base.types.float}",
+        "min": -1,
+        "max": 1
+      },
+      "positive": {
+        "merge": "${this.base.types.float}",
+        "min": 0
+      },
+      "int": {
+        "merge": "${this.base.types.float}",
+        "min": -2147483648,
+        "max": 2147483647
+      },
+      "timestamp_ms": {
+        "merge": "${this.base.types.float}",
+        "min": 0,
+        "max": 9007199254740992,
+        "converter": "timestamp_ms"
+      },
+      "duration": {
+        "merge": "${this.base.types.int}",
+        "min": 1,
+        "max": 86400
+      },
+      "boolean": {
+        "merge": "${this.base.types.float}",
+        "min": 0,
+        "max": 1
+      },
+      "price": {
+        "merge": "${this.base.types.positive}",
+        "max": 1000000
+      },
+      "price_change": {
+        "merge": "${this.base.types.price}",
+        "min": -100000
+      },
+      "percent": {
+        "merge": "${this.base.types.float}",
+        "min": -100
+      },
+      "percent_positive": {
+        "merge": "${this.base.types.float}",
+        "min": 0
+      }
+    }
+  }
+}

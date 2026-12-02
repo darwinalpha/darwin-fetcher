@@ -31,6 +31,14 @@ _MOUNTED_FILES = (
     "adapters/finzdata.json",
     "adapters/yfinance.json",
     "adapters/ftshare.json",
+    # Clean stage: global cleaner config, then contracts, then per-source
+    # fetch-type -> clean-type mappings (order matters: the "cleaner" root
+    # must exist before clean.d submounts onto "cleaner.clean_type").
+    "cleaner.json",
+    "clean.d/stk_base.json",
+    "clean.d/stk_ohlcv.json",
+    "adapters/baostock_clean.json",
+    "adapters/tushare_clean.json",
 )
 
 
@@ -106,6 +114,86 @@ def auth_config(source: str) -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def clean_type_config(clean_type: str) -> Dict[str, Any]:
+    """Return the merged contract for one clean type (empty dict if none).
+
+    Mirrors old-fetch's application-side merge: the shared ``base`` contract
+    (fields/types) is unioned under the type's own declarations, so a clean.d
+    file only overrides what differs from ``stk_base``.
+    """
+    value = get_config(f"cleaner.clean_type.{clean_type}")
+    if not isinstance(value, dict):
+        return {}
+    base = get_config("cleaner.clean_type.base")
+    if clean_type != "base" and isinstance(base, dict):
+        merged = dict(base)
+        for key in ("fields", "types"):
+            combined = dict(base.get(key) or {})
+            combined.update(value.get(key) or {})
+            merged[key] = combined
+        for key, val in value.items():
+            if key not in ("fields", "types"):
+                merged[key] = val
+        return merged
+    return value
+
+
+def list_clean_types() -> List[str]:
+    """Return all configured clean type names (excluding the shared base)."""
+    value = get_config("cleaner.clean_type") or {}
+    if not isinstance(value, dict):
+        return []
+    return sorted(
+        name
+        for name, cfg in value.items()
+        if name != "base" and isinstance(cfg, dict)
+    )
+
+
+def clean_map_for(source: str, fetch_type: str) -> List[str]:
+    """Return the clean types mapped from one (source, fetch type) pair.
+
+    The mapping value is either a bare list of clean type names or a dict
+    with an ``outputs`` key (plus optional per-type ``mapping``/``transform``
+    overrides). Empty list means the fetch type has no cleaning declared.
+    """
+    value = get_config(f"adapter.{source.lower()}.clean.types.{fetch_type}")
+    if isinstance(value, list):
+        return [str(name) for name in value]
+    if isinstance(value, dict):
+        outputs = value.get("outputs") or []
+        return [str(name) for name in outputs]
+    return []
+
+
+def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
+    """Return the merged ``clean.field`` rules for one (source, fetch type).
+
+    ``mapping`` renames raw columns to contract names; ``transform`` applies
+    factors/actions. Per-type overrides in ``clean.types.<ft>.mapping`` /
+    ``.transform`` (merged dicts) take precedence over the source defaults.
+    """
+    source_field = get_config(f"adapter.{source.lower()}.clean.field") or {}
+    per_type = get_config(
+        f"adapter.{source.lower()}.clean.types.{fetch_type}"
+    ) or {}
+    merged: Dict[str, Any] = {}
+    for key in ("mapping", "transform"):
+        base = dict(source_field.get(key) or {}) if isinstance(source_field, dict) else {}
+        if isinstance(per_type, dict):
+            override = per_type.get(key)
+            if isinstance(override, dict):
+                base.update(override)
+        merged[key] = base
+    return merged
+
+
+def clean_output_config() -> Dict[str, Any]:
+    """Return the clean output layout config (base_dir / done_dir)."""
+    value = get_config("cleaner.output") or {}
+    return value if isinstance(value, dict) else {}
+
+
 __all__ = [
     "load_config",
     "type_config",
@@ -116,4 +204,9 @@ __all__ = [
     "sources",
     "setting",
     "auth_config",
+    "clean_type_config",
+    "list_clean_types",
+    "clean_map_for",
+    "clean_field_rules",
+    "clean_output_config",
 ]
