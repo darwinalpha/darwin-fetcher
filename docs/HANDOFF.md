@@ -738,12 +738,22 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
   wrapper 解析为 done 记录 outputs[]（data_hash 从 sidecar 清单回填）；
 - consumer 的 payload 解析、queue lease/ack/fail 均复用 darwin-shell；
   消费者对崩溃遗留的 leased 作业不重投（queue 语义），batch 是对账兜底；
-- 幂等性：batch 与消费者并发安全——后到者经新鲜度门 exit 6，无需锁。
+- 幂等性：batch 与消费者并发安全——后到者经新鲜度门 exit 6，无需锁；
+- clean 事件链路收口：`clean_event_consumer.sh`（drain-once）消费
+  `event_kind=clean`，维护水位索引 `data/done/clean/_watermark/{clean_type}/
+  {source}.json`（latest_date_key/latest_unit/latest_rows/total_done/
+  updated_at）；一个单元产出 N 个 clean_type 则 N 个水位各 +1；
+  外来 event_kind 直接 ack；水位是聚合索引，崩溃只是停滞，下个成功单元
+  会继续推进，全量对账用 batch 重跑（水位按事件累加，不幂等去重——
+  断点树才是权威明细）。
 
 ### 11.5 测试
 
 - 单元：tests/unit/test_cleaner.py（13：契约合并/规则/端到端/退出码协议/
-  check 模式/exists 门）；
+  check 模式/exists 门）+ test_config.py 契约一致性守卫；
 - 集成：test_clean_scripts.py（16：wrapper 门/记录/事件）、
   test_clean_batch.py（8：扫描/过滤/聚合）、test_clean_consumer.py
-  （5：事件→清洗端到端/外来与遗留 payload/失败驻留）。
+  （5：事件→清洗端到端/外来与遗留 payload/失败驻留）、
+  test_clean_event_consumer.py（5：clean 事件→水位端到端/累计/外来/
+  遗留 payload/队列空）。
+

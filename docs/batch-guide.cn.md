@@ -196,6 +196,9 @@ clean_batch.sh [--source S1,S2] [--types T1,T2] [--date 20261127,...]
 
 # 消费者（drain-once：lease fetch-done 事件 -> 清洗 -> ack/fail，队列空即退出）
 clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
+
+# clean 事件消费者（drain-once：lease clean 事件 -> 维护水位索引 -> ack/fail）
+clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--max N]
 ```
 
 ### 8.5 事件
@@ -204,6 +207,10 @@ clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
   （D25）；payload 含 `done_path`（done 记录的相对路径），消费者据此定位
   清洗单元；
 - clean 侧：wrapper 完成 `done.` 后向 `DFX_CLEAN_EVENT_QUEUE_DIR`（独立
-  队列，未设即关闭）投 `event_kind=clean`，payload 携带 outputs 摘要，
-  供下游 merge/load 消费；
+  队列，未设即关闭）投 `event_kind=clean`，payload 携带 outputs 摘要；
+- clean 事件消费者 `clean_event_consumer.sh`（drain-once）维护水位索引
+  `data/done/clean/_watermark/{clean_type}/{source}.json`（latest_date_key/
+  latest_unit/latest_rows/total_done/updated_at）：每条事件把它产出的每个
+  clean_type 水位 +1。下游查进度读一个小 JSON，无需扫断点树；外来
+  event_kind 直接 ack；
 - 幂等：batch 与消费者可并存——后到者经新鲜度门 exit 6 跳过，无需锁。

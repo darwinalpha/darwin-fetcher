@@ -231,6 +231,9 @@ clean_batch.sh [--source S1,S2] [--types T1,T2] [--date 20261127,...]
 
 # Consumer (drain-once: lease fetch-done events -> clean -> ack/fail)
 clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
+
+# Clean event consumer (drain-once: lease clean events -> update watermarks)
+clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--max N]
 ```
 
 ### 8.5 Events
@@ -240,6 +243,12 @@ clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
   consumers can locate the unit to clean;
 - Clean side: after a `done.` checkpoint the wrapper emits
   `event_kind=clean` into `DFX_CLEAN_EVENT_QUEUE_DIR` (a separate queue;
-  unset = off) with an outputs summary, for downstream merge/load consumers;
+  unset = off) with an outputs summary;
+- The clean event consumer `clean_event_consumer.sh` (drain-once) maintains
+  watermark indexes `data/done/clean/_watermark/{clean_type}/{source}.json`
+  (latest_date_key/latest_unit/latest_rows/total_done/updated_at): each event
+  bumps the watermark of every clean_type its unit produced. Downstream
+  progress queries read one small JSON instead of scanning checkpoint trees;
+  foreign event kinds are acked untouched;
 - Idempotency: batch and consumer can run concurrently - the latecomer hits
   the freshness gate (exit 6); no locks needed.

@@ -129,7 +129,9 @@ scripts/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
 `DFX_CLEAN_EVENT_QUEUE_DIR`（独立队列，未设即关闭）投递 `event_kind=clean` 事件。
 batch 与消费者并发安全：后到者经新鲜度门跳过，无需锁。新鲜度两级判定：
 `find -mtime` 统计扫描选待洗单元，wrapper 以 hash+指纹终裁（详见
-batch-guide 8.2）。契约已从 old-fetch 全量迁移（30 个 clean type +
+batch-guide 8.2）。clean 事件由 `clean_event_consumer.sh`（drain-once）消费，
+维护 `data/done/clean/_watermark/{clean_type}/{source}.json` 水位索引，
+下游查进度免扫描。契约已从 old-fetch 全量迁移（30 个 clean type +
 `stk_base`/`stk_meta` 两个共享基座），映射覆盖 baostock/tushare/ftshare/
 ohlcvault/tickflow；US 三源（massive/finzdata/yfinance）契约待建。
 详见 [batch-guide 第 8 节](docs/batch-guide.cn.md)。

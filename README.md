@@ -136,7 +136,10 @@ After a `done.` the wrapper emits an `event_kind=clean` event into
 `DFX_CLEAN_EVENT_QUEUE_DIR` (a separate queue; unset = off). Batch and consumer
 are concurrency-safe: the latecomer hits the freshness gate, no locks needed.
 Freshness is two-tiered: a stat-only mtime scan selects stale units, the
-wrapper gate arbitrates with hash + fingerprint (see batch-guide 8.2).
+wrapper gate arbitrates with hash + fingerprint (see batch-guide 8.2). Clean
+events are consumed by `clean_event_consumer.sh` (drain-once), which maintains
+`data/done/clean/_watermark/{clean_type}/{source}.json` watermark indexes so
+downstream progress queries never scan checkpoint trees.
 Contracts are fully migrated from old-fetch (30 clean types plus the
 `stk_base`/`stk_meta` shared bases); mappings cover baostock/tushare/ftshare/
 ohlcvault/tickflow. US sources (massive/finzdata/yfinance) still need
