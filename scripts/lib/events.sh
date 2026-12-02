@@ -27,6 +27,7 @@ _DFX_EVENTS_LOADED=1
 dfx::event::build_json() {
   dfx::py - "$1" "$2" "$3" "$4" "$5" <<'PYEOF'
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -51,6 +52,22 @@ except (OSError, ValueError):
 data_hash = record.get("data_hash") or manifest.get("data_hash") or ""
 manifest_rel = record.get("manifest_path", "") or record.get("manifest", "")
 
+# Root-relative path of the done record itself (consumers clean the unit it
+# describes; kept absolute only when it lives outside the project root).
+done_path = ""
+try:
+    record_path = Path(record_file).resolve()
+    project = os.environ.get("DFX_PROJECT_DIR", "")
+    if project:
+        try:
+            done_path = record_path.relative_to(Path(project).resolve()).as_posix()
+        except ValueError:
+            done_path = record_path.as_posix()
+    else:
+        done_path = record_path.as_posix()
+except OSError:
+    done_path = ""
+
 event = {
     "task_id": task_id,
     "event_kind": event_kind,
@@ -61,6 +78,7 @@ event = {
     "run_id": manifest.get("run_id", ""),
     "manifest_path": manifest_rel,
     "data_path": record.get("data_path", ""),
+    "done_path": done_path,
     "data_hash": data_hash,
     "rows": record.get("rows", 0),
     "finished_at": record.get("finished_at", ""),

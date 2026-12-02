@@ -1,0 +1,168 @@
+"""Offline tests for the clean-stage consumer (clean_consumer.sh).
+
+End-to-end: fetch wrapper (stubbed python fetch tier) emits a done event
+into a queue; the consumer drains it and cleans the unit through the real
+python tier. Also covers foreign/legacy payloads.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from test_clean_scripts import clean_done_record, write_fixture  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPTS = REPO / "scripts"
+
+# The fetch-tier stub from test_scripts.py: resolves paths + simulates fetch
+# outcomes so fetch_wrapper writes a real done record and emits a real event.
+import test_scripts as ts  # noqa: E402
+
+
+@pytest.fixture()
+def fetch_env(tmp_path: Path) -> dict:
+    e = os.environ.copy()
+    stub = tmp_path / "stub_darwin_fetch.sh"
+    stub.write_text(ts.STUB, encoding="utf-8", newline="\n")
+    e["DARWIN_FETCHER_BIN"] = stub.as_posix()
+    e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
+    # The real clean tier, offline (tmp roots only).
+    e["DARWIN_CLEAN_BIN"] = f"{Path(sys.executable).as_posix()} -m darwin_fetcher.clean_cli"
+    return e
+
+
+def run(script: Path, *args: str, env: dict) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["bash", script.as_posix(), *args],
+        env=env, cwd=str(REPO), capture_output=True, text=True, timeout=300,
+    )
+
+
+def clean_done_path(root: Path, prefix: str = "fail.") -> Path:
+    return root / f"data/done/clean/baostock/stock_daily/20261127/{prefix}20261127.json"
+
+
+def push_payload(env: dict, queue: Path, job_id: str, payload: dict) -> None:
+    """Push one payload through the darwin-shell queue module."""
+    payload_file = queue.parent / f"{job_id}.payload.json"
+    payload_file.parent.mkdir(parents=True, exist_ok=True)
+    payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    snippet = (
+        f'export DARWIN_FETCHER_PYTHON="{Path(sys.executable).as_posix()}"; '
+        f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+        f'. "{SCRIPTS / "lib" / "worker.sh"}"; '
+        f'dfx::worker::load_dsh >/dev/null 2>&1; '
+        f'dsh::use queue >/dev/null; '
+        f'dsh::queue::init "{queue.as_posix()}" >/dev/null; '
+        f'dsh::queue::push "{queue.as_posix()}" "{job_id}" "{payload_file.as_posix()}"'
+    )
+    subprocess.run(["bash", "-c", snippet], env=env, cwd=str(REPO),
+                   check=True, capture_output=True, text=True, timeout=120)
+
+
+class TestConsumer:
+    CONSUMER = SCRIPTS / "clean_consumer.sh"
+
+    def test_fetch_event_drives_clean_end_to_end(self, tmp_path, fetch_env):
+        queue = tmp_path / "queue" / "fetch-done"
+        fetch_env["DFX_EVENT_QUEUE_DIR"] = queue.as_posix()
+
+        # 1. fetch wrapper (stub python) writes done. + emits the event.
+        fetch_wrapper = SCRIPTS / "fetch_wrapper.sh"
+        r = run(fetch_wrapper, "--source", "baostock", "--type", "stock_daily",
+                "--date", "2026-11-27", "--root", tmp_path.as_posix(), env=fetch_env)
+        assert r.returncode == 0, r.stderr
+        assert list(queue.glob("pending/*.json")), "fetch event not emitted"
+
+        # The fetch stub writes only the manifest; add the raw parquet it
+        # describes so the clean tier has an input (offline, synthetic).
+        from test_clean_scripts import BAOSTOCK_FRAME
+        raw = tmp_path / "data/raw/baostock/stock_daily/20261127/20261127.parquet"
+        BAOSTOCK_FRAME.to_parquet(raw, index=False)
+
+        payload = json.loads(next(queue.glob("pending/*.json")).read_text(encoding="utf-8"))
+        assert payload["event_kind"] == "fetch"
+        # done_path points at the fetch record for the consumer (project-
+        # or root-relative; here the tmp root sits inside the project).
+        assert payload["done_path"].endswith(
+            "data/done/fetch/baostock/stock_daily/20261127/done.20261127.json"
+        )
+
+        # 2. consumer drains the queue through the real clean tier.
+        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+                "--root", tmp_path.as_posix(), env=fetch_env)
+        assert r.returncode == 0, r.stderr
+        assert "consumed=1 acked=1 failed=0" in r.stderr
+
+        # 3. the unit is actually cleaned; the job settled to done/.
+        record = json.loads(
+            (tmp_path / "data/done/clean/baostock/stock_daily/20261127/done.20261127.json")
+            .read_text(encoding="utf-8")
+        )
+        assert record["status"] == "success" and record["rows"] > 0
+        assert (tmp_path / "data/clean/baostock/stk_ohlcv/20261127.parquet").is_file()
+        assert list(queue.glob("done/*.json")) and not list(queue.glob("pending/*.json"))
+
+    def test_second_drain_is_noop(self, tmp_path, fetch_env):
+        queue = tmp_path / "queue" / "fetch-done"
+        fetch_env["DFX_EVENT_QUEUE_DIR"] = queue.as_posix()
+        run(SCRIPTS / "fetch_wrapper.sh", "--source", "baostock", "--type",
+            "stock_daily", "--date", "2026-11-27", "--root", tmp_path.as_posix(),
+            env=fetch_env)
+        for _ in range(2):
+            r = run(self.CONSUMER, "--queue", queue.as_posix(),
+                    "--root", tmp_path.as_posix(), env=fetch_env)
+            assert r.returncode == 0
+        assert "consumed=0 acked=0 failed=0" in r.stderr
+
+    def test_foreign_payload_acked_untouched(self, tmp_path, fetch_env):
+        queue = tmp_path / "queue" / "mixed"
+        queue.mkdir(parents=True)
+        push_payload(fetch_env, queue, "clean-event-1", {
+            "event_kind": "clean", "task_id": "baostock/stock_daily@2026-11-27",
+            "done_path": "nope.json",
+        })
+        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+                "--root", tmp_path.as_posix(), env=fetch_env)
+        assert r.returncode == 0
+        assert "foreign event_kind=clean" in r.stderr
+        assert "consumed=1 acked=1 failed=0" in r.stderr
+        assert list(queue.glob("done/*.json"))
+        assert not (tmp_path / "data/done/clean").exists()
+
+    def test_legacy_payload_without_done_path_fails(self, tmp_path, fetch_env):
+        queue = tmp_path / "queue" / "fetch-done"
+        queue.mkdir(parents=True)
+        push_payload(fetch_env, queue, "legacy-1", {
+            "event_kind": "fetch", "task_id": "baostock/stock_daily@2026-11-27",
+        })
+        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+                "--root", tmp_path.as_posix(), env=fetch_env)
+        assert r.returncode == 0   # drain succeeds; the job is parked
+        assert "payload has no done_path" in r.stderr
+        assert "consumed=1 acked=0 failed=1" in r.stderr
+        assert list(queue.glob("failed/*.json"))
+
+    def test_failing_clean_parks_job_in_failed(self, tmp_path, fetch_env):
+        queue = tmp_path / "queue" / "fetch-done"
+        fetch_env["DFX_EVENT_QUEUE_DIR"] = queue.as_posix()
+        # Fixture whose raw parquet is missing: the clean tier fails (exit 1).
+        done = write_fixture(tmp_path)
+        (tmp_path / "data/raw/baostock/stock_daily/20261127/20261127.parquet").unlink()
+        push_payload(fetch_env, queue, "broken-1", {
+            "event_kind": "fetch",
+            "task_id": "baostock/stock_daily@2026-11-27",
+            "done_path": done.relative_to(tmp_path).as_posix(),
+        })
+        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+                "--root", tmp_path.as_posix(), env=fetch_env)
+        assert r.returncode == 0
+        assert "consumed=1 acked=0 failed=1" in r.stderr
+        assert list(queue.glob("failed/*.json"))
+        assert clean_done_path(tmp_path, prefix="fail.").is_file()
