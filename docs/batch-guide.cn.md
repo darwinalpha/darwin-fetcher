@@ -123,3 +123,74 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
 - **单单元卡死**：wrapper 不安装 trap，Ctrl-C 时 python 返回 130，wrapper 不写断点；
 - **batch 输出**：wrapper 的完整输出按单元存于临时目录（运行结束后删除），
   失败单元的 stderr 由编排层以 `FAIL <unit>` 转述；调试时可单独运行 wrapper。
+
+## 8. clean 阶段（三层 + 双入口）
+
+clean 阶段把 fetch 产物加工成契约化的标准表，结构与 fetch 完全同构，
+汇聚到同一个单元路径：
+
+```
+clean_consumer.sh ──┐  （lease fetch-done 事件，低延迟触发）
+                    ├──> clean_wrapper.sh（新鲜度门 -> darwin-clean -> 写断点
+clean_batch.sh ─────┘     -> 投 event_kind=clean 事件）
+                          └-> darwin-clean / clean.py（单元层：fetch done ->
+                              darwin-cleaner 引擎 -> data/clean 产物）
+```
+
+### 8.1 布局
+
+- 输入单元 = 1 个 fetch done 记录（`done.` 前缀，含 `data_hash`）；
+- raw 输入 = 该记录 `manifest_path` 指向的 raw parquet；
+- clean 产物 = `data/clean/{source}/{clean_type}/{filename}.parquet`
+  （以 clean_type 为主键；filename 与 raw 同名：截面 `{date_c}`，hist `{symbol}`）；
+- sidecar 清单 = 产物旁 `{...}.parquet.meta.json`（rows/columns/data_hash/params）；
+- clean 断点 = `data/done/clean/{source}/{type}/{date_key}/{prefix}{filename}.json`
+  （镜像 fetch done 树、仅阶段段替换），记录 `source_data_hash`、
+  `fingerprint`（契约+规则+middleware 指纹）、`outputs[]`。
+
+### 8.2 新鲜度（hash + 指纹，无 mtime）
+
+clean done 只在同时满足以下两条时视为"新鲜"（跳过）：
+
+1. `source_data_hash` == fetch done 的 `data_hash`（raw 没变）；
+2. `fingerprint` == 当前契约/规则/middleware 指纹（清洗规则没变）。
+
+任一不一致即过期重洗（wrapper 自动带 `--overwrite` 替换旧产物）。
+`fail.` 始终重试；`empty.`/`skip.` 终态。`--all` 忽略新鲜度全量重洗。
+这与 old-fetch 的差异：old-fetch 以 mtime（`--newer`）为主、`--change`
+(hash) 为可选；新设计 hash+指纹为唯一标准，避免时钟与拷贝竞态。
+
+### 8.3 契约与映射
+
+- 契约在 `config/clean.d/*.json`（自 old-fetch 迁移，DSL 键名适配为
+  darwin-config 的 `mount`/`import`/`merge`/`this`），共享基础契约
+  `stk_base.json` 由应用侧合并；引擎为 **darwin-cleaner** 独立库；
+- fetch type → clean type 的映射在各源 `config/adapters/{src}_clean.json`
+  的 `clean.types`（含 `clean.field.mapping`/`transform` 字段规则）；
+- 首版契约仅 `stk_ohlcv`（映射 baostock/tushare 的 stock_daily/stock_hist）。
+  配置契约测试（tests/unit/test_config.py `MANUAL_ONLY_TYPES` 同文件）守卫
+  映射与契约的一致性。
+
+### 8.4 命令
+
+```bash
+# 单元（手动清洗一个 fetch done）
+clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json [--root DIR]
+
+# 批量对账（默认只洗过期/未洗的；--all 全量）
+clean_batch.sh [--source S1,S2] [--types T1,T2] [--date 20261127,...]
+               [--clean-type stk_ohlcv] [--limit N] [--jobs N] [--all] [--print-tasks]
+
+# 消费者（drain-once：lease fetch-done 事件 -> 清洗 -> ack/fail，队列空即退出）
+clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
+```
+
+### 8.5 事件
+
+- fetch 侧：`DFX_EVENT_QUEUE_DIR` 队列投 `event_kind=fetch|backfill`
+  （D25）；payload 含 `done_path`（done 记录的相对路径），消费者据此定位
+  清洗单元；
+- clean 侧：wrapper 完成 `done.` 后向 `DFX_CLEAN_EVENT_QUEUE_DIR`（独立
+  队列，未设即关闭）投 `event_kind=clean`，payload 携带 outputs 摘要，
+  供下游 merge/load 消费；
+- 幂等：batch 与消费者可并存——后到者经新鲜度门 exit 6 跳过，无需锁。

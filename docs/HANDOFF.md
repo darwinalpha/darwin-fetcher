@@ -657,3 +657,70 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
   失效（类型删除/禁用/变为可展开）也会被拦截。
 - **测试**：新增 TestExpandConfigValidation（skip 场景 ×3 + 纯函数决策表），
   全套离线测试通过；batch-guide 中英新增 4.1 节。
+
+## 11. clean 阶段设计与实现（2026-12-02，权威更新）
+
+用户拍板：三层结构沿用 fetch（clean_batch 调度 / clean_wrapper 断点 /
+clean.py 单元）；借鉴 old-fetch clean 思路；引擎换 darwin-cleaner 独立库；
+新鲜度 hash+指纹为唯一标准；batch + 事件消费者双入口；clean 完成后对称
+投递 `event_kind=clean` 事件。
+
+### 11.1 布局与新鲜度
+
+- clean 产物 `data/clean/{source}/{clean_type}/{filename}.parquet`（clean_type
+  为主键；filename 与 raw 同名）；sidecar 清单随产物；
+- clean 断点 `data/done/clean/{source}/{type}/{date_key}/{prefix}{filename}.json`
+  镜像 fetch done 树，记录 `source_data_hash` + `fingerprint`（契约+规则+
+  middleware 组合指纹，由 darwin-cleaner 签名函数计算）+ `outputs[]`；
+- 新鲜度 = hash 相同 AND 指纹相同；任一不同即过期重洗（wrapper 自动
+  --overwrite）。fail. 始终重试；empty./skip. 终态（clean 输入被 hash 钉死，
+  无上游发布延迟，不适用 D22 当日重试）。mtime 不参与——old-fetch 的
+  `--change` 语义升级为默认行为。
+
+### 11.2 实现（5 笔提交，逐步合入）
+
+1. `23f5bf5` python 单元层：`cleaner.py`（fetch done -> 引擎 -> 产物 +
+   sidecar + CLEAN_RESULT 机器行）、`clean_cli.py`（console script
+   `darwin-clean`）、契约迁移（clean.d/stk_base+stk_ohlcv，DSL 键名适配
+   mount/import/merge/this；`_self` 不被 darwin-config 支持）、映射
+   （baostock/tushare_clean.json）、config_loader 增 clean 访问器、
+   darwin-cleaner 加入依赖（workspace editable）；
+2. `261a6fe` 断点层：`lib/clean_done.sh` + `clean_wrapper.sh`（新鲜度门/
+   WRAPPER_RESULT 聚合行与 fetch 同标记/`DFX_CLEAN_EVENT_QUEUE_DIR` 独立
+   队列投 clean 事件）；修复 `set -e/pipefail` 下 grep 空结果杀脚本；
+3. `a56244f` 调度层：`clean_batch.sh`（纯扫描展开：选"需要清洗"的 done.
+   记录；过滤 source/types/date/clean-type/limit；--all/--dry-run/
+   --print-tasks；源间并行源内串行，聚合同 fetch_batch）；
+4. `f8be5da` 消费者：`clean_consumer.sh`（drain-once：lease -> 外来
+   event_kind 直接 ack -> done_path 双基准解析（--root 或 DFX_PROJECT_DIR）
+   -> clean_wrapper -> ack/fail；队列空退出）；events.sh payload 增补
+   `done_path`（向后兼容）；
+5. 文档与全套测试（本节）。
+
+### 11.3 契约与映射范围（首版）
+
+- 仅 `stk_ohlcv`（13 列输出：symbol/trade_date/trade_status/open/high/low/
+  close/volume/amount/close_adj/change/change_pct/amplitude），映射
+  baostock/tushare 的 stock_daily/stock_hist（截面 + hist 两种形态均验证）；
+- old-fetch 其余 30 个 clean.d 契约与各源映射未迁移（stk_valuation 等），
+  按需后续批量迁移；clean.d 使用 `this`/`merge`/`import`（不是 old-fetch
+  的 `_self`/`_merge`/`_imports`）。
+
+### 11.4 关键实现事实
+
+- 引擎调用：`darwin_cleaner.clean()`（默认 12 middleware）；公式列
+  （close_adj/change/change_pct/amplitude）由引擎 formula_compute/validate
+  处理；consistency 规则名（high_ge_low 等）与 old-fetch 契约同名兼容；
+- CLEAN_RESULT 行：`CLEAN_RESULT\t<exit>\t<unit>\t<fingerprint>\t<outputs_json>`，
+  wrapper 解析为 done 记录 outputs[]（data_hash 从 sidecar 清单回填）；
+- consumer 的 payload 解析、queue lease/ack/fail 均复用 darwin-shell；
+  消费者对崩溃遗留的 leased 作业不重投（queue 语义），batch 是对账兜底；
+- 幂等性：batch 与消费者并发安全——后到者经新鲜度门 exit 6，无需锁。
+
+### 11.5 测试
+
+- 单元：tests/unit/test_cleaner.py（13：契约合并/规则/端到端/退出码协议/
+  check 模式/exists 门）；
+- 集成：test_clean_scripts.py（16：wrapper 门/记录/事件）、
+  test_clean_batch.py（8：扫描/过滤/聚合）、test_clean_consumer.py
+  （5：事件→清洗端到端/外来与遗留 payload/失败驻留）。

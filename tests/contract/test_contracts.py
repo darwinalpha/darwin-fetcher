@@ -59,13 +59,20 @@ def test_config_files_shipped():
 
 
 def test_utf8_lf_source_files():
-    """All tracked source/docs files must be UTF-8 with LF line endings."""
+    """All tracked source/docs files must be UTF-8 with LF line endings.
+
+    Hidden directories (dot-prefixed) are scratch space (probes, pytest
+    basetemp) and are excluded -- their runtime-generated files carry
+    platform line endings by design.
+    """
     violations = []
     for path in ROOT.rglob("*"):
         if not path.is_file():
             continue
         parts = set(path.parts)
         if parts & {".git", ".venv", "__pycache__", ".pytest_cache", "dist", "build"}:
+            continue
+        if any(part.startswith(".") and part not in {"."} for part in path.parts):
             continue
         if path.suffix not in {".py", ".md", ".json", ".toml", ".sh"}:
             continue

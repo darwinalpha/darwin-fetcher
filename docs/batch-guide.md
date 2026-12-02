@@ -147,3 +147,80 @@ overrides.
 - **Batch output**: each wrapper's full output lives in a temp directory
   (removed when the batch ends); failed units are echoed as `FAIL <unit>`.
   For debugging run the wrapper directly.
+
+## 8. Clean stage (three tiers + two entry points)
+
+The clean stage turns fetch outputs into contract-shaped standard tables,
+mirroring the fetch structure and converging on one unit path:
+
+```
+clean_consumer.sh --+  (leases fetch-done events, low-latency trigger)
+                    +-> clean_wrapper.sh (freshness gate -> darwin-clean ->
+clean_batch.sh -----+    checkpoint write -> event_kind=clean emission)
+                         +-> darwin-clean (unit tier: fetch done ->
+                             darwin-cleaner engine -> data/clean outputs)
+```
+
+### 8.1 Layout
+
+- Input unit = one fetch done record (`done.` prefix, carries `data_hash`);
+- raw input = the raw parquet the record's `manifest_path` points at;
+- clean output = `data/clean/{source}/{clean_type}/{filename}.parquet`
+  (keyed by clean_type; filename matches raw: `{date_c}` cross-section,
+  `{symbol}` hist);
+- sidecar manifests live beside each output (rows/columns/data_hash/params);
+- clean checkpoints = `data/done/clean/{source}/{type}/{date_key}/{prefix}{filename}.json`
+  (the fetch done tree mirrored with the stage segment swapped), recording
+  `source_data_hash`, `fingerprint` (contract + rules + middleware), `outputs[]`.
+
+### 8.2 Freshness (hash + fingerprint, no mtime)
+
+A clean checkpoint counts as fresh (skip) only when BOTH hold:
+
+1. `source_data_hash` == the fetch record's `data_hash` (raw unchanged);
+2. `fingerprint` == the current contract/rules/middleware fingerprint.
+
+Any disagreement makes the unit stale: re-clean (the wrapper passes
+`--overwrite` to replace previous outputs). `fail.` always retries;
+`empty.`/`skip.` are terminal. `--all` ignores freshness entirely.
+Difference from old-fetch: old-fetch relied on mtime (`--newer`) with hash
+comparison as an optional mode; the new design uses hash + fingerprint as
+the only freshness standard, avoiding clock and copy races.
+
+### 8.3 Contracts and mappings
+
+- Contracts live in `config/clean.d/*.json` (migrated from old-fetch, DSL
+  keys adapted to darwin-config's `mount`/`import`/`merge`/`this`); the
+  shared base contract (`stk_base.json`) is unioned application-side. The
+  engine is the standalone **darwin-cleaner** library;
+- fetch type -> clean type mappings live in each source's
+  `config/adapters/{src}_clean.json` under `clean.types` (plus
+  `clean.field.mapping`/`transform` field rules);
+- First version ships only `stk_ohlcv` (mapped from baostock/tushare
+  stock_daily/stock_hist). Config contract tests guard mapping/contract
+  consistency.
+
+### 8.4 Commands
+
+```bash
+# Single unit
+clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json [--root DIR]
+
+# Batch reconciliation (default: stale/un-cleaned only; --all re-cleans)
+clean_batch.sh [--source S1,S2] [--types T1,T2] [--date 20261127,...]
+               [--clean-type stk_ohlcv] [--limit N] [--jobs N] [--all] [--print-tasks]
+
+# Consumer (drain-once: lease fetch-done events -> clean -> ack/fail)
+clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
+```
+
+### 8.5 Events
+
+- Fetch side: `DFX_EVENT_QUEUE_DIR` queue emits `event_kind=fetch|backfill`
+  (D25); payloads carry `done_path` (relative path of the done record) so
+  consumers can locate the unit to clean;
+- Clean side: after a `done.` checkpoint the wrapper emits
+  `event_kind=clean` into `DFX_CLEAN_EVENT_QUEUE_DIR` (a separate queue;
+  unset = off) with an outputs summary, for downstream merge/load consumers;
+- Idempotency: batch and consumer can run concurrently - the latecomer hits
+  the freshness gate (exit 6); no locks needed.

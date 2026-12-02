@@ -261,7 +261,7 @@ def test_run_clean_rejects_invalid_records(tmp_path):
 
     # A fail. record is not a done record.
     fail_path = done.parent / f"fail.{done.stem.split('.')[-1]}.json"
-    fail_path.write_text("{}", encoding="utf-8")
+    fail_path.write_text("{}", encoding="utf-8", newline="\n")
     rc, _ = _run(tmp_path, "--fetch-done", fail_path.relative_to(tmp_path).as_posix())
     assert rc == EXIT_CONFIG
 

@@ -175,7 +175,7 @@ class TestCleanBatch:
         record = json.loads(done.read_text(encoding="utf-8"))
         record["status"] = "empty"
         record["rows"] = 0
-        done.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        done.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
         r = run("--root", tmp_path.as_posix(), "--print-tasks", env=env)
         assert r.stdout.strip() == ""
 

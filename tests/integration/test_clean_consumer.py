@@ -52,7 +52,7 @@ def push_payload(env: dict, queue: Path, job_id: str, payload: dict) -> None:
     """Push one payload through the darwin-shell queue module."""
     payload_file = queue.parent / f"{job_id}.payload.json"
     payload_file.parent.mkdir(parents=True, exist_ok=True)
-    payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8", newline="\n")
     snippet = (
         f'export DARWIN_FETCHER_PYTHON="{Path(sys.executable).as_posix()}"; '
         f'. "{SCRIPTS / "lib" / "common.sh"}"; '

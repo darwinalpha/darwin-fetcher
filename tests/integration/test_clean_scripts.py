@@ -182,7 +182,7 @@ class TestCleanWrapper:
         # Raw re-fetched: fetch record's data_hash changed -> clean is stale.
         record = json.loads(done.read_text(encoding="utf-8"))
         record["data_hash"] = "sha256:refetched"
-        done.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        done.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
         r = run(self.WRAPPER, *args, env=env)
         assert r.returncode == 0
         assert "WRAPPER_RESULT\t0\tdone.\t" in r.stdout
@@ -199,7 +199,7 @@ class TestCleanWrapper:
         record = clean_done_record(tmp_path)
         record["fingerprint"] = "outdatedfingerprint"
         path = tmp_path / "data/done/clean/baostock/stock_daily/20261127/done.20261127.json"
-        path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
         r = run(self.WRAPPER, *args, env=env)
         assert r.returncode == 0
         assert clean_done_record(tmp_path)["fingerprint"] != "outdatedfingerprint"

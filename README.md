@@ -18,12 +18,14 @@ retry. Design follows the `darwin-fetch` reference; dependencies are published `
 
 | In scope | Out of scope |
 | --- | --- |
-| Single-task CLI (`darwin-fetch`): auth, rate-limit, collect, write parquet + manifest | Clean / select / derive / load stages |
-| Config-driven type registry (8 sources / 50 types, per-source JSON + merge DSL) | Database models / migrations |
-| Three-tier batch chain: shell orchestration → wrapper checkpoints/retry → python single task | Downstream scheduling (done-exit only emits events; no consumer yet) |
-| Four-prefix checkpoint contract (`done./empty./fail./skip.`) and exit-code protocol | Writing config for other projects |
+| Single-task CLIs (`darwin-fetch` / `darwin-clean`): auth, rate-limit, collect, clean, write parquet + manifest | Select / derive / load stages |
+| Config-driven type registry (8 sources / 50 types, per-source JSON + merge DSL) and clean.d contracts | Database models / migrations |
+| Three-tier batch chain (fetch and clean share the shape): shell orchestration → wrapper checkpoints/freshness → python unit | Downstream scheduling (stage exits only emit events) |
+| Four-prefix checkpoint contract (`done./empty./fail./skip.`), hash+fingerprint freshness, exit-code protocol | Writing config for other projects |
 
-Clean and select stages are provided by `darwin-cleaner` / `darwin-merger`; load is out of scope.
+Both stage exits emit events only: clean is triggered by `clean_consumer.sh` (a
+drain-once consumer) or `clean_batch.sh` (reconciliation backstop); the
+select/derive stage belongs to `darwin-merger` and has not started.
 
 ---
 
@@ -108,6 +110,34 @@ Source priority (D15): CN `tushare > baostock > ohlcvault > tickflow > ftshare`;
 `ohlcvault > tickflow`; US `massive > yfinance > finzdata`. Primary/backup arbitration happens only
 in the select stage; the download tier fetches all (D13). Naming rules: [HANDOFF 10.4](docs/HANDOFF.md).
 
+### Clean stage
+
+Fetch `done.` units can be cleaned into contract-shaped standard tables (engine:
+`darwin-cleaner`; contracts in `config/clean.d/`, mappings in
+`adapters/{src}_clean.json`). Freshness is judged by **hash + contract
+fingerprint**: a re-fetched raw file or a changed cleaning rule both trigger a
+re-clean; no mtime involved.
+
+```bash
+# Clean one fetch done unit by hand
+scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json
+
+# Batch reconciliation (default: stale/un-cleaned only; --all re-cleans everything)
+scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-tasks]
+
+# Consumer: drain-once; leases the fetch-done event queue, exits when empty
+scripts/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
+```
+
+Outputs: `<root>/data/clean/<source>/<clean_type>/<filename>.parquet`; clean
+checkpoints under `<root>/data/done/clean/<source>/<type>/<date_key>/`. After a
+`done.` the wrapper emits an `event_kind=clean` event into
+`DFX_CLEAN_EVENT_QUEUE_DIR` (a separate queue; unset = off). Batch and consumer
+are concurrency-safe: the latecomer hits the freshness gate, no locks needed.
+First version ships the `stk_ohlcv` contract only (baostock/tushare
+stock_daily/stock_hist); further contracts migrate on demand. See
+[batch-guide section 8](docs/batch-guide.md).
+
 ### Credentials
 
 Read from environment variables at runtime, never printed; comma-separated keys are rotated by
@@ -119,7 +149,7 @@ export MASSIVE_API_KEY="..."
 export FINZDATA_API_KEY="key1,key2,key3"   # optional multi-key rotation
 ```
 
-Tests: `pytest -m "not live"` (offline, 115 tests) and `pytest -m live` (real downloads).
+Tests: `pytest -m "not live"` (offline, 163 tests) and `pytest -m live` (real downloads).
 
 ---
 

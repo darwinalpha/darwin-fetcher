@@ -16,12 +16,13 @@ parquet + manifest，并用四前缀断点文件支持断点续跑与失败重�
 
 | 范围内 | 范围外 |
 | --- | --- |
-| 单任务 CLI（`darwin-fetch`）：认证、限流、采集、写 parquet + manifest | 清洗 / select / 派生 / 入库阶段 |
-| 配置驱动的类型注册表（8 源 / 50 type，per-source JSON + merge DSL） | 数据库模型 / 迁移 |
-| 三层批量链路：shell 编排 → wrapper 断点/重试 → python 单任务 | 下游阶段的调度（done 出口只投递事件，不含消费者） |
-| 四前缀断点契约（`done./empty./fail./skip.`）与退出码协议 | 为其他项目写配置文件 |
+| 单任务 CLI（`darwin-fetch` / `darwin-clean`）：认证、限流、采集、清洗、写 parquet + manifest | select / 派生 / 入库阶段 |
+| 配置驱动的类型注册表（8 源 / 50 type，per-source JSON + merge DSL）与 clean.d 契约 | 数据库模型 / 迁移 |
+| 三层批量链路（fetch 与 clean 同构）：shell 编排 → wrapper 断点/新鲜度 → python 单元 | 下游阶段的调度（出口只投递事件） |
+| 四前缀断点契约（`done./empty./fail./skip.`）、hash+指纹新鲜度、退出码协议 | 为其他项目写配置文件 |
 
-清洗、select 阶段分别由 `darwin-cleaner` / `darwin-merger` 承担；入库阶段不在本应用范围。
+fetch 与 clean 的出口都只投递事件：clean 由 `clean_consumer.sh`（drain-once 消费者）或
+`clean_batch.sh`（对账兜底）触发；select/派生阶段由 `darwin-merger` 承担，尚未开始。
 
 ---
 
@@ -105,6 +106,30 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist \
 `ohlcvault > tickflow`；美股 `massive > yfinance > finzdata`。主备只在 select 阶段裁决，
 下载层全部抓取（D13）。命名规范见 [HANDOFF 10.4](docs/HANDOFF.md)。
 
+### clean 阶段（清洗）
+
+fetch 的 `done.` 产物可清洗为契约化标准表（引擎为 `darwin-cleaner`，契约在
+`config/clean.d/`，映射在各源 `adapters/{src}_clean.json`）。新鲜度由
+**hash + 契约指纹**判定：raw 重抓或清洗规则变更都会触发重洗，无 mtime 参与。
+
+```bash
+# 手动清洗一个 fetch done 单元
+scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json
+
+# 批量对账（默认只洗过期/未洗的；--all 全量重洗）
+scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-tasks]
+
+# 消费者：drain-once，lease fetch-done 事件队列，逐单元清洗，队列空即退出
+scripts/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
+```
+
+产物：`<root>/data/clean/<source>/<clean_type>/<filename>.parquet`；clean 断点在
+`<root>/data/done/clean/<source>/<type>/<date_key>/`。clean 完成（`done.`）后向
+`DFX_CLEAN_EVENT_QUEUE_DIR`（独立队列，未设即关闭）投递 `event_kind=clean` 事件。
+batch 与消费者并发安全：后到者经新鲜度门跳过，无需锁。首版契约仅 `stk_ohlcv`
+（baostock/tushare 的 stock_daily/stock_hist），其余契约按需迁移。
+详见 [batch-guide 第 8 节](docs/batch-guide.cn.md)。
+
 ### 凭据
 
 运行时从环境变量读取，绝不打印；逗号分隔多 key 由 `darwin-collector` 的 key pool 在限流/认证
@@ -116,7 +141,7 @@ export MASSIVE_API_KEY="..."
 export FINZDATA_API_KEY="key1,key2,key3"   # 可选：多 key 轮转
 ```
 
-测试：`pytest -m "not live"`（离线，115 项）与 `pytest -m live`（真实下载）。
+测试：`pytest -m "not live"`（离线，163 项）与 `pytest -m live`（真实下载）。
 
 ---
 
