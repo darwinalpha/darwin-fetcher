@@ -74,6 +74,112 @@ dfx::clean::clear() {  # <base> <filename>
   return 0
 }
 
+# Pure scan/expansion (D24 analog): walk the fetch done tree and emit one
+# "unit|source|fetch_done_rel" line per unit that NEEDS cleaning, i.e. a
+# done. fetch record whose clean checkpoint is missing or stale (source
+# data hash or contract fingerprint disagree). With $1=all every matched
+# done. record is emitted regardless of freshness (batch --all).
+#
+# usage: dfx::clean::expand <root> <all 0|1> <source_spec> <no_source> \
+#            <types_spec> <no_types> <dates_spec> <clean_type> <limit>
+dfx::clean::expand() {
+  local root="$1" all="$2" source_spec="$3" no_source="$4"
+  local types_spec="$5" no_types="$6" dates_spec="$7" clean_type="$8" limit="$9"
+  dfx::py - "$root" "$all" "$source_spec" "$no_source" "$types_spec" \
+      "$no_types" "$dates_spec" "$clean_type" "$limit" <<'PYEOF'
+import json
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
+
+from darwin_fetcher import cleaner, config_loader
+
+(root, all_mode, source_spec, no_source, types_spec, no_types,
+ dates_spec, clean_type, limit) = sys.argv[1:10]
+root = Path(root)
+all_mode = all_mode == "1"
+
+def in_spec(spec, value):
+    return not spec or value in spec.split(",")
+
+def rejected(spec, value):
+    return bool(spec) and value in spec.split(",")
+
+config_loader.load_config()
+fetch_done_root = root / "data/done/fetch"
+if not fetch_done_root.is_dir():
+    sys.exit(0)
+
+# Cache per (source, type): mapping, fingerprint, date filter hit count.
+cache: dict[tuple[str, str], tuple[list[str], str, int]] = {}
+emitted_per_key: dict[tuple[str, str], int] = {}
+
+for record_path in sorted(fetch_done_root.glob("*/*/*/done.*.json")):
+    source, fetch_type, date_key = record_path.parts[-4:-1]
+    if not in_spec(source_spec, source) or rejected(no_source, source):
+        continue
+    if not in_spec(types_spec, fetch_type) or rejected(no_types, fetch_type):
+        continue
+    if not in_spec(dates_spec, date_key):
+        continue
+
+    key = (source, fetch_type)
+    if key not in cache:
+        mapped = config_loader.clean_map_for(source, fetch_type)
+        if clean_type and clean_type not in mapped:
+            mapped = []
+        fingerprint = cleaner.fingerprint_for(source, fetch_type, mapped) if mapped else ""
+        cache[key] = (mapped, fingerprint, 0)
+    mapped, fingerprint, _ = cache[key]
+    if not mapped:
+        continue
+
+    if limit and emitted_per_key.get(key, 0) >= int(limit):
+        continue
+
+    try:
+        fetch_record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    if fetch_record.get("status") != "success" or not fetch_record.get("rows"):
+        continue  # nothing to clean: fetch produced no data
+    fetch_hash = str(fetch_record.get("data_hash", ""))
+    filename = record_path.name[len("done."):-len(".json")]
+    unit = str(fetch_record.get("unit") or f"{source}/{fetch_type}@{filename}")
+
+    fresh = False
+    if not all_mode:
+        clean_base = root / config_loader.clean_output_config().get(
+            "done_dir", "data/done/clean"
+        ) / source / fetch_type / date_key
+        for prefix in ("done.", "empty.", "skip."):
+            p = clean_base / f"{prefix}{filename}.json"
+            if not p.is_file():
+                continue
+            try:
+                clean_record = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if prefix == "skip.":
+                fresh = True
+            else:
+                fresh = (
+                    str(clean_record.get("source_data_hash", "")) == fetch_hash
+                    and fetch_hash != ""
+                    and str(clean_record.get("fingerprint", "")) == fingerprint
+                )
+            break
+
+    if fresh and not all_mode:
+        continue
+    if limit:
+        emitted_per_key[key] = emitted_per_key.get(key, 0) + 1
+    rel = record_path.relative_to(root).as_posix()
+    print(f"{unit}|{source}|{rel}")
+PYEOF
+}
+
 # Write one clean checkpoint record. Replaces any sibling variant of THIS
 # unit first (mutual exclusion, same rule as fetch).
 #
