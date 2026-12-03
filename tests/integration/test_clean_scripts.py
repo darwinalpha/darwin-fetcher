@@ -219,6 +219,28 @@ class TestCleanWrapper:
         # The stub must never have been invoked: no mapping -> no python call.
         assert not (tmp_path / ".stub_clean_calls").exists()
 
+    def test_python_tier_failure_is_not_terminal_skip(self, tmp_path, env):
+        """A broken python tier must be retriable, not a permanent skip."""
+        done = write_fixture(tmp_path)
+        # Fail only the mapping lookup; record_field's python calls still work.
+        stub = tmp_path / "failing_python.sh"
+        stub.write_text(
+            "#!/usr/bin/env bash\n"
+            'src="$(cat)"\n'
+            'case "$src" in\n'
+            '  *clean_map_for*) echo "simulated python failure" >&2; exit 1 ;;\n'
+            'esac\n'
+            f'printf "%s" "$src" | "{Path(sys.executable).as_posix()}" "$@"\n',
+            encoding="utf-8", newline="\n",
+        )
+        stub.chmod(0o755)
+        broken = dict(env, DARWIN_FETCHER_PYTHON=stub.as_posix())
+        r = run(self.WRAPPER, "--fetch-done", done.relative_to(tmp_path).as_posix(),
+                "--root", tmp_path.as_posix(), env=broken)
+        assert r.returncode == 1
+        assert "WRAPPER_RESULT\t1\tnone" in r.stdout
+        assert not list((tmp_path / "data/done/clean").glob("**/skip.*.json"))
+
     def test_fail_is_always_retried(self, tmp_path, env):
         done = write_fixture(tmp_path)
         args = ["--fetch-done", done.relative_to(tmp_path).as_posix(),

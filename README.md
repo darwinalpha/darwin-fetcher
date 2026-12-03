@@ -106,9 +106,9 @@ live consumer's fresh lease is never stolen.
 | Source | Enabled types | Notes |
 | --- | --- | --- |
 | **tushare** | stock_daily / hist / adj_daily / adj_hist, stock_fundamentals_daily / hist, stock_index_daily / basic_daily / basic_hist, stock_limit_daily / hist, stock_market_daily / hist, stock_suspend_daily / hist, gold_daily / hist | 17 types, primary CN source; index codes from `darwin-symbols` (D21) |
-| **baostock** | stock_daily / hist / adj_daily / adj_hist, stock_index_hist / single, etf_daily | 7 types; 3 disabled (code_meta, two 5m) |
+| **baostock** | stock_daily / hist / adj_daily / adj_hist, stock_hist_5m, stock_index_hist / single, etf_daily | 8 types; code_meta / stock_single_5m removed |
 | **ohlcvault** | stock_hk_daily / hist | primary HK source (D12) |
-| **ftshare** | stock_snapshot, etf_hist / etf_adj_hist | CN snapshot + ETF; etf_single disabled |
+| **ftshare** | stock_snapshot, etf_hist / etf_adj_hist | CN snapshot + ETF; etf_single removed |
 | **finzdata** | stock_us_adj_daily / profile / fundamentals / valuation | US adjusted prices & profiles; adjustment prefers MCP (D14) |
 | **massive** | stock_us_daily / hist | primary US raw daily (grouped, all-market in one call) |
 | **yfinance** | stock_us_daily / hist / info / actions / financials | US supplement; 1m disabled |

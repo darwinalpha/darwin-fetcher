@@ -47,19 +47,6 @@
           "page": 1,
           "page_size": 2000
         }
-      },
-      "etf_single": {
-        "merge": "${this.fetch.defaults.single}",
-        "loop": "loop_symbols_from_etf_code",
-        "enabled": false,
-        "help": "One ETF's single-day K line (backup when no cross-section snapshot)",
-        "method": "etf_candlesticks",
-        "kwargs": {
-          "symbol": "{symbol}",
-          "interval_unit": "day",
-          "since_ts_millis": "{start_date_ms}",
-          "until_ts_millis": "{end_date_ms}"
-        }
       }
     }
   }

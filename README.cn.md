@@ -100,9 +100,9 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist \
 | 源 | 启用类型 | 说明 |
 | --- | --- | --- |
 | **tushare** | stock_daily / hist / adj_daily / adj_hist、stock_fundamentals_daily / hist、stock_index_daily / basic_daily / basic_hist、stock_limit_daily / hist、stock_market_daily / hist、stock_suspend_daily / hist、gold_daily / hist | 17 种，A 股主源；指数代码来自 `darwin-symbols`（D21） |
-| **baostock** | stock_daily / hist / adj_daily / adj_hist、stock_index_hist / single、etf_daily | 7 种；3 种禁用（code_meta、5m 两类） |
+| **baostock** | stock_daily / hist / adj_daily / adj_hist、stock_hist_5m、stock_index_hist / single、etf_daily | 8 种；code_meta / stock_single_5m 已删除 |
 | **ohlcvault** | stock_hk_daily / hist | 港股主源（D12） |
-| **ftshare** | stock_snapshot、etf_hist / etf_adj_hist | A 股快照 + ETF；etf_single 禁用 |
+| **ftshare** | stock_snapshot、etf_hist / etf_adj_hist | A 股快照 + ETF；etf_single 已删除 |
 | **finzdata** | stock_us_adj_daily / profile / fundamentals / valuation | 美股复权与画像；复权优先走 MCP（D14） |
 | **massive** | stock_us_daily / hist | 美股原始日线主源（grouped 一次取全市场） |
 | **yfinance** | stock_us_daily / hist / info / actions / financials | 美股补充；1m 禁用 |

@@ -35,7 +35,6 @@
         "context": { "symbol": "unit" },
         "help": "trade_date 由 ftshare_fill_trade_date middleware 从 ts_millis(UTC+8) 推导"
       },
-      "etf_single": { "merge": "${this.clean.types.etf_hist}" },
       "etf_adj_hist": {
         "outputs": ["etf_adj"],
         "mapping": {

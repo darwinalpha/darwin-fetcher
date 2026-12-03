@@ -428,7 +428,7 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
   cross-section/daily 类）。snapshot 双抓时刻表见阶段 3。
 - **D20b**：`etf_hist` / `etf_adj_hist` 保留，落地 ftshare
   （`etf_candlesticks` / `etf_adjust_factor`，loop=`loop_symbols_from_etf_code`）；
-  `etf_single` 保留但 disabled（备用）。
+  `etf_single` 已删除（2026-12-03 用户清理；不再保留备用类型）。
 - **D20c**：zzshare 接入**后置**——待阶段 3 完成后再评估（候选：snapshot 主源
   替代 ftshare、龙虎榜/涨停复盘/情绪/板块/资金流/PIT 财务六类新增）。
 - 其余旧有新无类型处置：`stock_calendar*` → darwin-calendar（不迁移）；
@@ -664,7 +664,7 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
   在批量下静默展开、到 wrapper 才逐单元 exit 2。实施前置校验时实测确认这是
   **一类缺陷**：5 个 `['date','symbol']` 的 loop 单点类型（baostock
   stock_index_single/stock_single_5m、tickflow stock_hk_single/stock_single_1m、
-  ftshare etf_single）在 loop 展开下同样缺 `--date` 必然 exit 2——批量此前
+  ftshare etf_single；后者现已删除）在 loop 展开下同样缺 `--date` 必然 exit 2——批量此前
   从未运行过这些类型，故未暴露。
 - **实现**（`scripts/lib/batch.sh`）：
   - `match_types` 输出增加第 5 列 cli_args（逗号连接）；

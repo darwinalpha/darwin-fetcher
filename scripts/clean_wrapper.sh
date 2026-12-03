@@ -138,9 +138,18 @@ fingerprint = cleaner.fingerprint_for(source, fetch_type, mapped) if mapped else
 print(",".join(mapped))
 print(fingerprint)
 PYEOF
-)" || MAPPING_INFO=""
+)"
+MAPPING_RC=$?
 CLEAN_TYPES="$(printf '%s\n' "$MAPPING_INFO" | sed -n '1p')"
 FINGERPRINT="$(printf '%s\n' "$MAPPING_INFO" | sed -n '2p')"
+
+# A failed python tier is NOT "no mapping": writing a terminal skip. checkpoint
+# here would hide a transient error (e.g. DARWIN_FETCHER_PYTHON unset) forever.
+if [ "$MAPPING_RC" -ne 0 ]; then
+  dfx::log "FAIL ${UNIT_TAG}: cannot resolve clean mapping (python tier error)"
+  echo -e "WRAPPER_RESULT\t1\tnone\t${UNIT_TAG}"
+  exit 1
+fi
 
 if [ -z "$CLEAN_TYPES" ]; then
   if [ "$DRY_RUN" -eq 0 ]; then
