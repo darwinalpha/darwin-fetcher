@@ -9,6 +9,7 @@ The per-unit wrapper tier invokes this module through the console script or
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import List, Optional
 
 from darwin_cli import ActionRegistry, CliApp
@@ -17,6 +18,7 @@ from .. import config
 from ..actions import load_type_params, print_types
 from ..constants import EXIT_CONFIG, EXIT_OK
 from ..fetcher import run_fetch
+from ..logconfig import configure_business_logging
 
 
 def build_app() -> CliApp:
@@ -36,6 +38,11 @@ def build_app() -> CliApp:
     )
 
 
+def _resolve_root(data: dict) -> Path:
+    """Return the run's data root, defaulting to the current directory."""
+    return Path(data.get("root") or Path.cwd()).resolve()
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Console-script entry point. Returns a fetch-stage exit code."""
     config.load_config()
@@ -43,6 +50,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if result.outcome == "help":
         return EXIT_OK
+
+    # Business logging: leveled + persisted, sharing the shell tier's file
+    # (DFX_LOG_FILE) so one batch log carries the wrapper and its Python child.
+    # Configured after parsing so the sink can follow --root, and before
+    # run_fetch so every diagnostic below lands in it. A failure is non-fatal.
+    configure_business_logging(root=_resolve_root(result.data or {}), component="fetch")
+
     if not result.success:
         return EXIT_CONFIG
 

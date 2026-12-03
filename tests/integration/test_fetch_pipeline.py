@@ -198,3 +198,43 @@ def test_exists_error_stays_manifest_only(tmp_path, offline_manager, capsys):
     capsys.readouterr()  # drop the first (successful) run's output
     assert fetcher_module.run_fetch(_args(tmp_path)) == EXIT_EXISTS
     assert capsys.readouterr().err == ""
+
+
+# ------------------------------------------------------------------- logging
+
+
+def test_entry_point_persists_to_the_shared_log_file(
+    tmp_path, offline_manager, monkeypatch, capsys
+):
+    """The CLI entry point appends to DFX_LOG_FILE (the shell tier's sink).
+
+    This is the whole point of wiring darwin-logger in: when the wrapper owns
+    the run it exports DFX_LOG_FILE, and the Python child's narrative must land
+    in that same batch log rather than vanishing with the wrapper's captured
+    stderr.
+    """
+    from darwin_fetcher.share.fetch import main
+
+    shared = tmp_path / "logs" / "fetch-wrapper.log"
+    monkeypatch.setenv("DFX_LOG_FILE", str(shared))
+
+    rc = main(["--source", "baostock", "--type", "stock_daily",
+               "--date", "2026-11-27", "--root", str(tmp_path)])
+    assert rc == EXIT_OK
+
+    body = shared.read_text(encoding="utf-8")
+    assert "darwin_fetcher.fetcher: fetch baostock/stock_daily: rows=1" in body
+    # The machine-readable contract keeps stdout to itself.
+    assert capsys.readouterr().out == ""
+
+
+def test_print_helpers_keep_stdout_clean(tmp_path, monkeypatch, capsys):
+    """--list-types writes machine data to stdout; logging must not intrude."""
+    from darwin_fetcher.share.fetch import main
+
+    monkeypatch.setenv("DFX_LOG_FILE", "")
+    rc = main(["--source", "baostock", "--list-types", "--root", str(tmp_path)])
+    assert rc == EXIT_OK
+    out = capsys.readouterr().out
+    assert "stock_daily" in out
+    assert "INFO" not in out and "darwin_fetcher" not in out

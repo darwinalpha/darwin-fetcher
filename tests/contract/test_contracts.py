@@ -24,6 +24,22 @@ def test_cli_args_use_kebab_case():
         assert "_" not in name, name
 
 
+def test_darwin_logger_is_confined_to_one_seam():
+    """Only ``logconfig`` may import darwin-logger directly.
+
+    darwin-fetcher is application code and must log, but the dependency stays
+    behind a single seam so it can degrade on a bare checkout and so the
+    contract is obvious. Adapters in darwin-collector are held to the stricter
+    rule of no logging at all; this test pins the local half of that split.
+    """
+    offenders = []
+    for path in (ROOT / "src" / "darwin_fetcher").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "darwin_logger" in text and path.name != "logconfig.py":
+            offenders.append(path.relative_to(ROOT).as_posix())
+    assert not offenders, f"darwin_logger imported outside logconfig.py: {offenders}"
+
+
 def test_cli_accepts_dry_run_and_list_types():
     from darwin_fetcher.share.fetch import build_app
 

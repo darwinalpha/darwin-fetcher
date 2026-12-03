@@ -97,7 +97,11 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist \
 
 **业务日志**：入口脚本（batch / wrapper / consumer）写分级日志（`[INFO]`/`[WARNING]`/`[ERROR]`）
 到 stderr，并追加到 `$ROOT/logs/<组件>.log`（可用 `DFX_LOG_FILE` / `DARWIN_SH_LOG_FILE` /
-`DARWIN_SH_LOG_DIR` 覆盖；`--stderr-only` 关闭落盘）。日志只写 stderr 与文件，stdout 仅保留
+`DARWIN_SH_LOG_DIR` 覆盖；`--stderr-only` 关闭落盘）。Python 侧（`darwin-fetch` /
+`darwin-clean`）同样接入分级日志，并**与 shell 共用同一个文件**（wrapped 运行时
+`DFX_LOG_FILE` 指向批次日志，`DFX_LOG_LEVEL` 控制级别），因此一份
+`logs/fetch-batch.log` 可串起完整链路：batch → wrapper → fetch → 事件 → clean
+wrapper → clean → 消费者 → SUMMARY。日志只写 stderr 与文件，stdout 仅保留
 `WRAPPER_RESULT` 等机器可读契约；`--print-tasks` 等纯路径不落盘。
 
 ### 数据源与类型（40 启用 / 10 禁用）

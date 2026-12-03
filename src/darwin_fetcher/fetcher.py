@@ -9,7 +9,6 @@ never reads or writes ``data/done``.
 from __future__ import annotations
 
 import os
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -39,6 +38,7 @@ from .errors import (
     UnsupportedError,
     exit_code_for_exception,
 )
+from .logconfig import ensure_business_logging, get_logger
 from .paths import resolve_paths
 from .request import (
     build_request,
@@ -49,6 +49,8 @@ from .request import (
     normalize_dates_in_params,
 )
 from .writer import Writer
+
+LOG = get_logger(__name__)
 
 
 def _register_adapters(manager: AdapterManager) -> None:
@@ -107,7 +109,7 @@ def _params_for_paths(
 
 
 def _fetch_error_label(exc: FetchError) -> str:
-    """Human-facing prefix for a fetch-stage stderr line.
+    """Human-facing prefix for a fetch-stage diagnostic.
 
     Mirrors the clean tier's ``SKIP clean:`` / ``CONFIG clean:`` / ``FAIL clean:``
     labels so both tiers read the same way in a mixed console log.
@@ -119,8 +121,23 @@ def _fetch_error_label(exc: FetchError) -> str:
     return "FAIL"
 
 
+def _log_fetch_error(exc: FetchError) -> None:
+    """Emit a fetch-stage error at a level that matches its meaning.
+
+    A SKIP (mindate gate, permanent skip) is an expected outcome, so it is a
+    WARNING; a real fault stays an ERROR. Both keep their ``SKIP fetch:`` /
+    ``FAIL fetch:`` console prefix so a human log reads the same as before.
+    """
+    message = "%s fetch: %s"
+    level = LOG.warning if isinstance(exc, SkipError) else LOG.error
+    level(message, _fetch_error_label(exc), exc)
+
+
 def run_fetch(args: Dict[str, Any]) -> int:
     started = datetime.now(timezone.utc)
+    # Diagnostics below go through the leveled logger; make sure a console
+    # handler exists even when this tier is called directly (no entry point).
+    ensure_business_logging("fetch")
 
     if args.get("list-types"):
         # Printed here rather than via a darwin-cli Action: a bool Action with
@@ -137,16 +154,16 @@ def run_fetch(args: Dict[str, Any]) -> int:
     fetch_type = str(args.get("type") or "")
 
     if not fetch_type:
-        print("--type is required", file=sys.stderr)
+        LOG.error("--type is required")
         return EXIT_CONFIG
 
     if source not in config.sources():
-        print(f"Unsupported source: {source}", file=sys.stderr)
+        LOG.error("Unsupported source: %s", source)
         return EXIT_UNSUPPORTED
 
     type_config = config.type_config(source, fetch_type)
     if not type_config:
-        print(f"Unsupported type: {source}/{fetch_type}", file=sys.stderr)
+        LOG.error("Unsupported type: %s/%s", source, fetch_type)
         return EXIT_UNSUPPORTED
 
     root = Path(args.get("root") or Path.cwd()).resolve()
@@ -250,7 +267,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
         result: CollectResult = manager.collect(request)
         frame = result.to_dataframe()
 
-        writer.write(
+        write = writer.write(
             frame,
             data_path=data_path,
             manifest_path=manifest_path,
@@ -260,10 +277,18 @@ def run_fetch(args: Dict[str, Any]) -> int:
             dry_run=dry_run,
             csv=bool(args.get("csv")),
         )
+        LOG.info(
+            "fetch %s/%s: rows=%d empty=%s -> %s",
+            source,
+            fetch_type,
+            write.rows,
+            write.empty,
+            data_path,
+        )
         return EXIT_OK
 
     except KeyboardInterrupt:
-        print("INTERRUPT fetch: KeyboardInterrupt", file=sys.stderr)
+        LOG.warning("INTERRUPT fetch: KeyboardInterrupt")
         if manifest_path is not None and not dry_run:
             writer.write_manifest_only(
                 manifest_path=manifest_path,
@@ -296,7 +321,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
         # wrapper turns it into D19 backfill), so it stays manifest-only to
         # avoid flooding stderr on every idempotent re-run in a large batch.
         if not isinstance(exc, ExistsError):
-            print(f"{_fetch_error_label(exc)} fetch: {exc}", file=sys.stderr)
+            _log_fetch_error(exc)
         return exc.exit_code
     except Exception as exc:  # noqa: BLE001 - mapped to the fetch-stage exit-code protocol
         code = exit_code_for_exception(exc)
@@ -309,7 +334,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
                 params=fetch_params,
                 error=f"{type(exc).__name__}: {exc}",
             )
-        print(f"FAIL fetch: {type(exc).__name__}: {exc}", file=sys.stderr)
+        LOG.error("FAIL fetch: %s: %s", type(exc).__name__, exc)
         return code
     finally:
         manager.close()

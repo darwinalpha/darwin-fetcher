@@ -22,7 +22,6 @@ module only builds Contract/Rules views and handles IO + exit codes.
 from __future__ import annotations
 
 import json
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -60,7 +59,10 @@ from .constants import (
     MANIFEST_SUFFIX,
 )
 from .errors import ConfigError, FetchError, SkipError, exit_code_for_exception
+from .logconfig import ensure_business_logging, get_logger
 from .writer import Writer
+
+LOG = get_logger(__name__)
 
 # Machine-readable last-stdout line, mirroring the fetch wrapper's
 # WRAPPER_RESULT contract:
@@ -313,6 +315,8 @@ def parse_fetch_done(root: Path, fetch_done: str) -> Dict[str, Any]:
 def run_clean(args: Dict[str, Any]) -> int:
     """Clean one fetch done unit. Returns a clean-stage exit code."""
     started = datetime.now(timezone.utc)
+    # See run_fetch: keep the console handler alive for direct/library calls.
+    ensure_business_logging("clean")
 
     if args.get("list-types"):
         for name in config.list_clean_types():
@@ -322,7 +326,7 @@ def run_clean(args: Dict[str, Any]) -> int:
 
     fetch_done = args.get("fetch-done")
     if not fetch_done:
-        print("--fetch-done is required", file=sys.stderr)
+        LOG.error("--fetch-done is required")
         return EXIT_CONFIG
 
     root = Path(args.get("root") or Path.cwd()).resolve()
@@ -333,7 +337,12 @@ def run_clean(args: Dict[str, Any]) -> int:
     try:
         record = parse_fetch_done(root, str(fetch_done))
     except FetchError as exc:
-        print(str(exc), file=sys.stderr)
+        # A skip-class record (empty/missing data) is an expected state, not a
+        # fault; label it accordingly while keeping the exit-code protocol.
+        if exc.exit_code == EXIT_SKIP:
+            LOG.warning("%s", exc)
+        else:
+            LOG.error("%s", exc)
         return exc.exit_code
 
     data_path: Path = record["_data_path"]
@@ -374,7 +383,7 @@ def run_clean(args: Dict[str, Any]) -> int:
         for clean_type in mapped:
             contract = build_contract(clean_type)
             if not contract.enabled:
-                print(f"SKIP clean type {clean_type}: disabled", file=sys.stderr)
+                LOG.warning("SKIP clean type %s: disabled", clean_type)
                 continue
 
             result = _engine().clean(
@@ -494,19 +503,28 @@ def run_clean(args: Dict[str, Any]) -> int:
                 ]
             )
         )
+        # Same file as the shell tier: makes "which clean type produced which
+        # output, and how many rows" answerable from one batch log.
+        LOG.info(
+            "clean %s: types=%s rows=%d",
+            unit,
+            ",".join(str(e["clean_type"]) for e in outputs) or "(none)",
+            rows_total,
+        )
         return EXIT_OK
 
     except SkipError as exc:
-        print(f"SKIP clean: {exc}", file=sys.stderr)
+        LOG.warning("SKIP clean: %s", exc)
         return EXIT_SKIP
     except ConfigError as exc:
-        print(f"CONFIG clean: {exc}", file=sys.stderr)
+        LOG.error("CONFIG clean: %s", exc)
         return EXIT_CONFIG
     except KeyboardInterrupt:
+        LOG.warning("INTERRUPT clean: KeyboardInterrupt")
         return 130
     except Exception as exc:  # noqa: BLE001 - mapped to the clean-stage exit-code protocol
         code = exit_code_for_exception(exc)
-        print(f"FAIL clean: {type(exc).__name__}: {exc}", file=sys.stderr)
+        LOG.error("FAIL clean: %s: %s", type(exc).__name__, exc)
         return code
 
 

@@ -702,6 +702,40 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
 - **测试**：`TestLogging` 5 用例（级别标记 + 组件名、落盘、无 darwin-shell 回退、
   wrapper 落盘、`--print-tasks` 不落盘）。
 
+#### 10.16.1 Python 侧接入（2026-12-04 续）
+
+- **单一接缝**：新增 `src/darwin_fetcher/logconfig.py`，是**唯一** import
+  darwin-logger 的文件（契约测试 `test_darwin_logger_is_confined_to_one_seam`
+  强制；darwin-collector 适配器仍保持"零日志"，只抛异常）。
+- **两个入口**：`share/fetch.py` / `share/clean.py` 在解析出 `--root` 后调用
+  `configure_business_logging(root=..., component=...)`；`fetcher.py` /
+  `cleaner.py` 改用 `get_logger(__name__)` 输出分级日志（`INFO` 成功叙事 /
+  `WARNING` SKIP / `ERROR` 失败）。`run_fetch` / `run_clean` 起手调用
+  `ensure_business_logging`，保证直接调用（单测、库嵌入）也有 handler。
+- **共用同一个文件**：sink 归一化——`DFX_LOG_FILE`（shell 导出，wrapped 运行时
+  即批次日志；**存在但为空 = `--stderr-only`**）> `LOG_FILE` >
+  `$ROOT/logs/<component>.log` > 无（仅 stderr）。实测一次 baostock 批次，
+  `logs/fetch-batch.log` 单文件串起完整链路：
+  `BATCH → wrapper RUN → fetcher rows=5224 → DONE → EVENT → clean-wrapper RUN
+  → cleaner types=... rows=20896 → CLEAN-DONE → CONSUMER → SUMMARY`。
+- **两个上游坑（已在接缝内绕开，记录备查）**：
+  1. **文件 sink 全坏**：darwin-logger 0.1.3 用普通 `logging.Formatter` 渲染
+     文件，但默认文本格式串含只有 `ConsoleFormatter` 认识的 `%(log_color)s`
+     / `%(reset)s` → 首条记录即 `KeyError: 'log_color'`，**文件一个字写不进**
+     （上游测试用自定义 `fmt` 恰好绕开）。接缝固定传入无占位符格式串
+     `TEXT_FORMAT`，并补测试钉死。
+  2. **handler 绑定创建时的 `sys.stderr`**：一旦发生流重定向（pytest `capsys`、
+     CI 捕获）就写向已关闭的旧流。接缝在 configure 后把自己新装的 console
+     handler 换成 `_LiveStderr`（写时转发现任 `sys.stderr`）；**只动自己新增的
+     handler**，不碰 pytest 的 `LogCaptureHandler`（否则 `caplog` 崩）。
+- **不变量**：日志仍只写 stderr + 文件；stdout 仅承载机器可读行
+  （`WRAPPER_RESULT` / `CLEAN_RESULT` / `--resolve-paths` TSV / `--list-types`），
+  已用 `cat -A` 逐字节验证。
+- **测试**：`tests/unit/test_logconfig.py` 12 用例（sink 优先级、`--stderr-only`
+  空值、环境级别、缺库降级、格式钉死、文件纯文本、context 字段）；pipeline
+  新增 2 用例（入口落盘到 `DFX_LOG_FILE`、`--list-types` 不污染 stdout）；
+  `conftest.py` 增加 `isolated_logging` autouse fixture 复位进程级 logging。
+
 ## 11. clean 阶段设计与实现（2026-12-02，权威更新）
 
 用户拍板：三层结构沿用 fetch（clean_batch 调度 / clean_wrapper 断点 /
