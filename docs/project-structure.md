@@ -45,12 +45,12 @@ darwin-fetcher/
 │   ├── __init__.py                    # __version__, package resource locators
 │   ├── constants.py                   # EXIT_* codes, default paths and filenames
 │   ├── errors.py                      # exception -> exit-code mapping
-│   ├── cli.py                         # darwin-cli parameter definitions and Actions
+│   ├── share/fetch.py                 # tier-3 darwin-fetch entry (CliApp + Actions)
 │   ├── fetcher.py                     # orchestration: render config -> collect -> write
 │   ├── request.py                     # CollectRequest construction (delegates to collector)
 │   ├── writer.py                      # atomic parquet + manifest writer
 │   ├── dates.py                       # thin wrapper over darwin-calendar + readiness rule
-│   ├── config_loader.py               # add_config() layered loading
+│   ├── config.py               # add_config() layered loading
 │   ├── config/                        # the only config tree, shipped in the wheel
 │   │   ├── app.json                   # global app/log/storage settings
 │   │   ├── adapter.json               # shared adapter defaults (DSL merge source)
@@ -175,7 +175,7 @@ tests from accidentally importing an uninstalled package.
 
 | Reference `darwin-fetch` | This app `darwin-fetcher` |
 | --- | --- |
-| `scripts/fetch.py` | console script -> `darwin_fetcher.cli:main` |
+| `scripts/fetch.py` | `share/fetch.py` (console script `darwin_fetcher.share.fetch:main`) |
 | `scripts/fetch_wrapper.sh` / `fetch_batch.sh` / `scripts/lib/*.sh` | `src/darwin_fetcher/share/` |
 | `src/darwin_fetch/adapters/baostock/adapter.json` | `src/darwin_fetcher/config/adapters/baostock.json` |
 | `src/darwin_fetch/adapters/*.py` | removed (provided by `darwin-collector`) |

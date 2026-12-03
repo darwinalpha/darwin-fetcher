@@ -1,3 +1,4 @@
+#tests/integration/test_clean_consumer.py
 """Offline tests for the clean-stage consumer (clean_consumer.sh).
 
 End-to-end: fetch wrapper (stubbed python fetch tier) emits a done event
@@ -33,7 +34,7 @@ def fetch_env(tmp_path: Path) -> dict:
     e["DARWIN_FETCHER_BIN"] = stub.as_posix()
     e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
     # The real clean tier, offline (tmp roots only).
-    e["DARWIN_CLEAN_BIN"] = f"{Path(sys.executable).as_posix()} -m darwin_fetcher.clean_cli"
+    e["DARWIN_CLEAN_BIN"] = f"{Path(sys.executable).as_posix()} -m darwin_fetcher.share.clean"
     return e
 
 
@@ -67,7 +68,7 @@ def push_payload(env: dict, queue: Path, job_id: str, payload: dict) -> None:
 
 
 class TestConsumer:
-    CONSUMER = SCRIPTS / "clean_consumer.sh"
+    CONSUMER = SCRIPTS / "utils" / "clean_consumer.sh"
 
     def test_fetch_event_drives_clean_end_to_end(self, tmp_path, fetch_env):
         queue = tmp_path / "queue" / "fetch-done"

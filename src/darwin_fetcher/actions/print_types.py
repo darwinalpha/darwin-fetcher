@@ -1,3 +1,4 @@
+#src/darwin_fetcher/actions/print_types.py
 """Action: list configured fetch types for a source."""
 
 from __future__ import annotations
@@ -6,7 +7,7 @@ from typing import Any, Dict
 
 from darwin_cli import ActionResult, ParamInfo
 
-from ..config_loader import list_types, type_config
+from ..config import list_types, type_config
 
 
 def print_types(value: Any, current_args: Dict[str, ParamInfo]) -> ActionResult:

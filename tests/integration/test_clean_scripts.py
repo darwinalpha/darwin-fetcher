@@ -1,3 +1,4 @@
+#tests/integration/test_clean_scripts.py
 """Offline tests for the clean-stage shell pipeline (wrapper tier).
 
 Mirrors test_scripts.py: the python clean tier may run real (offline, tmp
@@ -38,7 +39,7 @@ rows="${STUB_CLEAN_ROWS:-2}"
 if [ "${STUB_CLEAN_FP+x}" = "x" ]; then
   fp="$STUB_CLEAN_FP"
 else
-  fp="$("$DARWIN_FETCHER_PYTHON" -c "from darwin_fetcher import config_loader, cleaner; config_loader.load_config(); print(cleaner.fingerprint_for('baostock','stock_daily', config_loader.clean_map_for('baostock','stock_daily')))")"
+  fp="$("$DARWIN_FETCHER_PYTHON" -c "from darwin_fetcher import config, cleaner; config.load_config(); print(cleaner.fingerprint_for('baostock','stock_daily', config.clean_map_for('baostock','stock_daily')))")"
 fi
 if [ "$exit_code" = "130" ]; then exit 130; fi
 if [ "$exit_code" = "5" ]; then echo "stub skip" >&2; exit 5; fi
@@ -206,12 +207,12 @@ class TestCleanWrapper:
         assert len((tmp_path / ".stub_clean_calls").read_text(encoding="utf-8").splitlines()) == 2
 
     def test_no_mapping_writes_skip(self, tmp_path, env):
-        done = write_fixture(tmp_path, source="yfinance", fetch_type="stock_us_daily")
+        done = write_fixture(tmp_path, source="finzdata", fetch_type="stock_us_profile")
         r = run(self.WRAPPER, "--fetch-done", done.relative_to(tmp_path).as_posix(),
                 "--root", tmp_path.as_posix(), env=env)
         assert r.returncode == 5
-        assert "WRAPPER_RESULT\t5\tskip.\tyfinance/stock_us_daily@2026-11-27" in r.stdout
-        record = clean_done_record(tmp_path, source="yfinance", fetch_type="stock_us_daily",
+        assert "WRAPPER_RESULT\t5\tskip.\tfinzdata/stock_us_profile@2026-11-27" in r.stdout
+        record = clean_done_record(tmp_path, source="finzdata", fetch_type="stock_us_profile",
                                    prefix="skip.")
         assert record["status"] == "skipped"
         assert record["outputs"] == []
@@ -271,7 +272,7 @@ class TestCleanWrapper:
     def test_real_python_tier_end_to_end(self, tmp_path, env):
         """Gate + record flow against the real darwin-clean (offline)."""
         env["DARWIN_CLEAN_BIN"] = (
-            f"{Path(sys.executable).as_posix()} -m darwin_fetcher.clean_cli"
+            f"{Path(sys.executable).as_posix()} -m darwin_fetcher.share.clean"
         )
         done = write_fixture(tmp_path)
         args = ["--fetch-done", done.relative_to(tmp_path).as_posix(),

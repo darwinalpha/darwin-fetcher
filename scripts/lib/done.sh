@@ -1,3 +1,4 @@
+#scripts/lib/done.sh
 # done.sh - the fetch-stage checkpoint contract (done-contract.md, D19).
 #
 # The wrapper tier OWNS checkpoint decisions and writes. Every record is a

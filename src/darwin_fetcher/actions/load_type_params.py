@@ -1,3 +1,4 @@
+#src/darwin_fetcher/actions/load_type_params.py
 """Action: validate (source, type) and inject the type's dynamic parameters.
 
 Signature follows darwin-cli: ``(value, current_args: Dict[str, ParamInfo])``.
@@ -11,7 +12,7 @@ from typing import Any, Dict
 
 from darwin_cli import ActionError, ActionResult, Param, ParamInfo, parse_params_from_config
 
-from ..config_loader import cli_args, list_types, other_args, type_config
+from ..config import cli_args, list_types, other_args, type_config
 
 
 def load_type_params(

@@ -23,7 +23,7 @@ retry. Design follows the `darwin-fetch` reference; dependencies are published `
 | Three-tier batch chain (fetch and clean share the shape): shell orchestration → wrapper checkpoints/freshness → python unit | Downstream scheduling (stage exits only emit events) |
 | Four-prefix checkpoint contract (`done./empty./fail./skip.`), hash+fingerprint freshness, exit-code protocol | Writing config for other projects |
 
-Both stage exits emit events only: clean is triggered by `clean_consumer.sh` (a
+Both stage exits emit events only: clean is triggered by `scripts/utils/clean_consumer.sh` (a
 drain-once consumer) or `clean_batch.sh` (reconciliation backstop); the
 select/derive stage belongs to `darwin-merger` and has not started.
 
@@ -67,7 +67,7 @@ darwin-fetch --source tushare --type stock_hist --symbol 600000.SH \
   --start-date 2026-01-01 --end-date 2026-01-31 --root /data
 
 # Run from a cloned repo without installation
-python -m darwin_fetcher.cli --source baostock --type stock_daily --date 2026-11-27
+python -m darwin_fetcher.share.fetch --source baostock --type stock_daily --date 2026-11-27
 ```
 
 Batch chain (recommended entry point):
@@ -126,7 +126,7 @@ scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261
 scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-tasks]
 
 # Consumer: drain-once; leases the fetch-done event queue, exits when empty
-scripts/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
+scripts/utils/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
 ```
 
 Outputs: `<root>/data/clean/<clean_type>/<source>/<date_key>/<filename>.parquet`
@@ -137,7 +137,7 @@ After a `done.` the wrapper emits an `event_kind=clean` event into
 are concurrency-safe: the latecomer hits the freshness gate, no locks needed.
 Freshness is two-tiered: a stat-only mtime scan selects stale units, the
 wrapper gate arbitrates with hash + fingerprint (see batch-guide 8.2). Clean
-events are consumed by `clean_event_consumer.sh` (drain-once), which maintains
+events are consumed by `scripts/utils/clean_event_consumer.sh` (drain-once), which maintains
 `data/done/clean/_watermark/{clean_type}/{source}.json` watermark indexes so
 downstream progress queries never scan checkpoint trees.
 Contracts are fully migrated from old-fetch (30 clean types plus the

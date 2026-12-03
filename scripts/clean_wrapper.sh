@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#scripts/clean_wrapper.sh
 # clean_wrapper.sh - the wrapper tier of the clean stage.
 #
 # One unit = one fetch done record. Responsibilities mirror fetch_wrapper.sh:
@@ -43,7 +44,7 @@ if [ -z "${DARWIN_CLEAN_BIN:-}" ]; then
   if command -v darwin-clean >/dev/null 2>&1; then
     DARWIN_CLEAN_BIN="darwin-clean"
   else
-    DARWIN_CLEAN_BIN="$DFX_PYTHON -m darwin_fetcher.clean_cli"
+    DARWIN_CLEAN_BIN="$DFX_PYTHON -m darwin_fetcher.share.clean"
   fi
 fi
 
@@ -128,11 +129,11 @@ import sys
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 
-from darwin_fetcher import cleaner, config_loader
+from darwin_fetcher import cleaner, config
 
-config_loader.load_config()
+config.load_config()
 source, fetch_type = sys.argv[1], sys.argv[2]
-mapped = config_loader.clean_map_for(source, fetch_type)
+mapped = config.clean_map_for(source, fetch_type)
 fingerprint = cleaner.fingerprint_for(source, fetch_type, mapped) if mapped else ""
 print(",".join(mapped))
 print(fingerprint)

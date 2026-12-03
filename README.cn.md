@@ -21,7 +21,7 @@ parquet + manifest，并用四前缀断点文件支持断点续跑与失败重�
 | 三层批量链路（fetch 与 clean 同构）：shell 编排 → wrapper 断点/新鲜度 → python 单元 | 下游阶段的调度（出口只投递事件） |
 | 四前缀断点契约（`done./empty./fail./skip.`）、hash+指纹新鲜度、退出码协议 | 为其他项目写配置文件 |
 
-fetch 与 clean 的出口都只投递事件：clean 由 `clean_consumer.sh`（drain-once 消费者）或
+fetch 与 clean 的出口都只投递事件：clean 由 `scripts/utils/clean_consumer.sh`（drain-once 消费者）或
 `clean_batch.sh`（对账兜底）触发；select/派生阶段由 `darwin-merger` 承担，尚未开始。
 
 ---
@@ -63,7 +63,7 @@ darwin-fetch --source tushare --type stock_hist --symbol 600000.SH \
   --start-date 2026-01-01 --end-date 2026-01-31 --root /data
 
 # 在 clone 的仓库中免安装运行
-python -m darwin_fetcher.cli --source baostock --type stock_daily --date 2026-11-27
+python -m darwin_fetcher.share.fetch --source baostock --type stock_daily --date 2026-11-27
 ```
 
 批量链路（推荐入口）：
@@ -120,7 +120,7 @@ scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261
 scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-tasks]
 
 # 消费者：drain-once，lease fetch-done 事件队列，逐单元清洗，队列空即退出
-scripts/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
+scripts/utils/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
 ```
 
 产物：`<root>/data/clean/<clean_type>/<source>/<date_key>/<filename>.parquet`
@@ -129,7 +129,7 @@ scripts/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
 `DFX_CLEAN_EVENT_QUEUE_DIR`（独立队列，未设即关闭）投递 `event_kind=clean` 事件。
 batch 与消费者并发安全：后到者经新鲜度门跳过，无需锁。新鲜度两级判定：
 `find -mtime` 统计扫描选待洗单元，wrapper 以 hash+指纹终裁（详见
-batch-guide 8.2）。clean 事件由 `clean_event_consumer.sh`（drain-once）消费，
+batch-guide 8.2）。clean 事件由 `scripts/utils/clean_event_consumer.sh`（drain-once）消费，
 维护 `data/done/clean/_watermark/{clean_type}/{source}.json` 水位索引，
 下游查进度免扫描。契约已从 old-fetch 全量迁移（30 个 clean type +
 `stk_base`/`stk_meta` 两个共享基座），映射覆盖 baostock/tushare/ftshare/

@@ -1,3 +1,4 @@
+#tests/integration/test_live_baostock.py
 """Live smoke test: real baostock stock_daily collection.
 
 Run with: pytest -m live

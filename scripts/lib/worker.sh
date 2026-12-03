@@ -1,3 +1,4 @@
+#scripts/lib/worker.sh
 # worker.sh - unified bounded-concurrency executor for the pipeline tiers.
 #
 # D24: all tiers run units through dfx::worker::run, a thin adapter over

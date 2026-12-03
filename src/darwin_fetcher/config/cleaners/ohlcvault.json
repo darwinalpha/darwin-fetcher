@@ -1,0 +1,34 @@
+{
+  "mount": "adapter.ohlcvault",
+  "help": "OHLCVault fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; rename: stock_daily_hk->stock_hk_daily; dropped: types not in darwin-fetcher. stock_hk_hist uses clean.context to inject symbol from the unit name)",
+  "clean": {
+    "field": {
+      "mapping": {
+        "api": "symbol"
+      },
+      "transform": {
+        "date": { "action": "datetime_to_compact" },
+        "d": { "action": "date_to_compact" }
+      }
+    },
+    "types": {
+      "stock_hk_daily": {
+        "outputs": ["stk_ohlcv_hk"],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "d": "trade_date",
+          "af": "adj_factor"
+        }
+      },
+      "stock_hk_hist": {
+        "outputs": ["stk_ohlcv_hk"],
+        "context": { "symbol": "unit" },
+        "mapping": {
+          "date": "trade_date",
+          "af": "adj_factor"
+        },
+        "transform": { "trade_date": { "action": "date_to_compact" } }
+      }
+    }
+  }
+}

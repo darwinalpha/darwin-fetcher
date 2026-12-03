@@ -1,3 +1,4 @@
+#scripts/lib/events.sh
 # events.sh - wrapper-exit event emission (fire-and-forget capability).
 #
 # D25: after the wrapper writes a `done.` checkpoint, it publishes one event

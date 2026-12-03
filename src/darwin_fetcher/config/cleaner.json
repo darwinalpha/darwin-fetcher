@@ -33,7 +33,7 @@
     }
   },
   "output": {
-    "base_dir": "data/clean",
-    "done_dir": "data/done/clean"
+    "base_dir": "${root.storage.data}/clean",
+    "done_dir": "${root.storage.data}/done/clean"
   }
 }

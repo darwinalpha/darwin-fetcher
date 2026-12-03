@@ -22,6 +22,7 @@
     "types": {
       "stock_snapshot": {
         "outputs": ["stk_ohlcv", "stk_valuation", "stk_turnover", "stk_scale", "stk_st", "stk_bidask"],
+        "context": { "trade_date": "unit" },
         "value_map": {
           "trade_status": {
             "Normal": 1,
@@ -29,7 +30,11 @@
           }
         }
       },
-      "etf_hist": { "outputs": ["etf_ohlcv"] },
+      "etf_hist": {
+        "outputs": ["etf_ohlcv"],
+        "context": { "symbol": "unit" },
+        "help": "trade_date 由 ftshare_fill_trade_date middleware 从 ts_millis(UTC+8) 推导"
+      },
       "etf_single": { "merge": "${this.clean.types.etf_hist}" },
       "etf_adj_hist": {
         "outputs": ["etf_adj"],

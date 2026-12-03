@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#scripts/fetch_wrapper.sh
 # fetch_wrapper.sh - the wrapper tier of the darwin-fetcher pipeline.
 #
 # One unit = one (source, type, date) for cross-section types or one

@@ -1,3 +1,4 @@
+#scripts/lib/batch.sh
 # batch.sh - pure task expansion for the fetch orchestration tier.
 #
 # Contract (D24): expansion is a pure function of the filter/date options and
@@ -72,12 +73,12 @@ import sys
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 
-from darwin_fetcher import config_loader
+from darwin_fetcher import config
 
-config_loader.load_config()
-for source in config_loader.sources():
-    for ftype in config_loader.list_types(source):
-        cfg = config_loader.type_config(source, ftype) or {}
+config.load_config()
+for source in config.sources():
+    for ftype in config.list_types(source):
+        cfg = config.type_config(source, ftype) or {}
         enabled = bool(cfg.get("enabled", True))
         loop = cfg.get("loop", "") or ""
         cli_args = ",".join(cfg.get("cli_args") or [])

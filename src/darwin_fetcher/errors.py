@@ -1,3 +1,4 @@
+#src/darwin_fetcher/errors.py
 """Exceptions and their exit-code mapping.
 
 The mapping follows the fetch-stage exit-code protocol so that the future shell

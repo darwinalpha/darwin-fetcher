@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#scripts/utils/clean_consumer.sh
 # clean_consumer.sh - drain-once consumer of the fetch-done event queue.
 #
 # The low-latency entry into the clean stage: fetch_wrapper emits a done
@@ -17,7 +18,7 @@
 #     the field; the batch sweep covers their units).
 #
 # Usage:
-#   clean_consumer.sh --queue DIR [--root DIR] [--csv] [--dry-run] [--max N]
+#   scripts/utils/clean_consumer.sh --queue DIR [--root DIR] [--csv] [--dry-run] [--max N]
 #
 # Options:
 #   --queue DIR   fetch-done event queue (required; same dir the fetch
@@ -29,14 +30,15 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/common.sh
-. "$SCRIPT_DIR/lib/common.sh"
-# shellcheck source=lib/done.sh
-. "$SCRIPT_DIR/lib/done.sh"
-# shellcheck source=lib/clean_done.sh
-. "$SCRIPT_DIR/lib/clean_done.sh"
-# shellcheck source=lib/worker.sh
-. "$SCRIPT_DIR/lib/worker.sh"
+LIB_DIR="$SCRIPT_DIR/../lib"
+# shellcheck source=../lib/common.sh
+. "$LIB_DIR/common.sh"
+# shellcheck source=../lib/done.sh
+. "$LIB_DIR/done.sh"
+# shellcheck source=../lib/clean_done.sh
+. "$LIB_DIR/clean_done.sh"
+# shellcheck source=../lib/worker.sh
+. "$LIB_DIR/worker.sh"
 
 QUEUE=""; ROOT=""; CSV=0; DRY_RUN=0; MAX=""
 
@@ -58,7 +60,7 @@ done
 
 [ -n "$QUEUE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
-WRAPPER="$SCRIPT_DIR/clean_wrapper.sh"
+WRAPPER="$SCRIPT_DIR/../clean_wrapper.sh"
 
 # darwin-shell queue module (same loader the worker tier uses).
 if ! declare -F dsh::queue::lease >/dev/null 2>&1; then

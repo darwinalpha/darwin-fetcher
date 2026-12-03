@@ -42,12 +42,12 @@ darwin-fetcher/
 │   ├── __init__.py                    # __version__、包内资源定位辅助
 │   ├── constants.py                   # EXIT_* 退出码、默认路径与文件名
 │   ├── errors.py                      # 异常 → 退出码映射
-│   ├── cli.py                         # darwin-cli 参数定义与 Action 注册
+│   ├── share/fetch.py                 # 三层第三层：darwin-fetch 入口（CliApp + Actions）
 │   ├── fetcher.py                     # 编排：渲染配置 → 采集 → 写入
 │   ├── request.py                     # CollectRequest 构造（委托 darwin-collector）
 │   ├── writer.py                      # 原子写 parquet + manifest
 │   ├── dates.py                       # 薄封装 darwin-calendar + 数据就绪规则
-│   ├── config_loader.py               # add_config() 分层加载包内默认 + 用户覆盖
+│   ├── config.py               # add_config() 分层加载包内默认 + 用户覆盖
 │   ├── config/                        # 唯一的配置树，随 wheel 分发
 │   │   ├── app.json                   # 全局 app/log/storage 设置
 │   │   ├── adapter.json               # 共享 adapter 默认（DSL merge 源）
@@ -164,7 +164,7 @@ darwin-fetcher/
 
 | 参考 `darwin-fetch` | 本应用 `darwin-fetcher` |
 | --- | --- |
-| `scripts/fetch.py` | console script → `darwin_fetcher.cli:main` |
+| `scripts/fetch.py` | `share/fetch.py`（console script `darwin_fetcher.share.fetch:main`） |
 | `scripts/fetch_wrapper.sh` / `fetch_batch.sh` / `scripts/lib/*.sh` | `src/darwin_fetcher/share/` |
 | `src/darwin_fetch/adapters/baostock/adapter.json` | `src/darwin_fetcher/config/adapters/baostock.json` |
 | `src/darwin_fetch/adapters/*.py` | 删除（由 `darwin-collector` 提供） |

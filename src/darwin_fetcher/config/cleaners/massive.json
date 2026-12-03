@@ -1,0 +1,32 @@
+{
+  "mount": "adapter.massive",
+  "help": "Massive (Polygon.io) fetch type -> clean type mapping. Only types with an existing contract are mapped; stock_us_code_meta is disabled in fetch and has no clean contract.",
+  "clean": {
+    "types": {
+      "stock_us_daily": {
+        "outputs": ["stk_ohlcv_us"],
+        "mapping": {
+          "T": "symbol",
+          "o": "open",
+          "h": "high",
+          "l": "low",
+          "c": "close",
+          "v": "volume",
+          "vw": "amount"
+        }
+      },
+      "stock_us_hist": {
+        "outputs": ["stk_ohlcv_us"],
+        "context": { "symbol": "unit" },
+        "mapping": {
+          "o": "open",
+          "h": "high",
+          "l": "low",
+          "c": "close",
+          "v": "volume",
+          "vw": "amount"
+        }
+      }
+    }
+  }
+}

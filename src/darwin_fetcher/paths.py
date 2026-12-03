@@ -1,3 +1,4 @@
+#src/darwin_fetcher/paths.py
 """Path resolution for the fetch data tree.
 
 Single source of truth for where raw data files and manifests live. Shared
@@ -13,7 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from . import config_loader
+from . import config
 from .constants import MANIFEST_SUFFIX
 from .request import render_template
 
@@ -37,7 +38,7 @@ def resolve_paths(
         if not data_path.is_absolute():
             data_path = root / data_path
     else:
-        raw_dir = config_loader.setting("fetcher.storage.raw_dir", "data/raw")
+        raw_dir = config.setting("fetcher.storage.raw_dir", "data/raw")
         path_dir = render_template(type_config.get("path_dir", "{type}/{year}"), params)
         filename = render_template(type_config.get("filename", "{date_c}"), params)
         data_path = root / str(raw_dir) / str(path_dir) / f"{filename}.parquet"

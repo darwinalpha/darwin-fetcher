@@ -111,15 +111,18 @@ src/darwin_fetcher/
 ├── constants.py          退出码协议、SCHEMA_VERSION="1"、CONFIG_DIR、SHARE_DIR
 ├── errors.py             FetchError 层次 + exit_code_for_exception()
 ├── dates.py              darwin-calendar 的薄封装
-├── config_loader.py      darwin-config DSL 加载 + 配置访问器
+├── config.py      darwin-config DSL 加载 + 配置访问器
 ├── request.py            日期预处理链 + build_request()
 ├── fetcher.py            run_fetch()：单任务编排（核心）
 ├── writer.py             parquet + manifest 原子写
-├── cli.py                CliApp 构建、main()
 ├── actions/
 │   ├── load_type_params.py   校验 source/type，动态注入参数
 │   └── print_types.py
-├── share/fetch.py        thin script entry（sys.exit(main())）
+├── middlewares/          source 专属 clean middleware（按 {source}.py 分文件）
+├── share/                三层第三层：可直接运行的 Python 入口
+│   ├── __init__.py
+│   ├── fetch.py              CliApp 构建、main()（darwin-fetch）
+│   └── clean.py              clean 阶段 main()（darwin-clean）
 └── config/
     ├── app.json                  mount="" 全局设置
     ├── fetcher.json              mount="fetcher"：sources/storage/cli
@@ -138,7 +141,7 @@ tests/
 - `init_config(files=...)` 只接受 `str`，不接受 `pathlib.Path`（会报错）。
 - `_MOUNTED_FILES` 顺序：`fetcher.json`、`adapter.json`、`adapters/baostock.json`、`adapters/massive.json`、`adapters/finzdata.json`、`adapters/yfinance.json`。
 - DSL 支持 `mount`、`import`、`merge: ${this...}`、`${root...}`；用户配置文件最后加载以覆盖默认值。
-- 访问器：`config_loader.type_config()` / `list_types()` / `sources()` / `setting()` / `auth_config()` / `cli_args()` / `other_args()` / `cli_constraints()`。
+- 访问器：`config.type_config()` / `list_types()` / `sources()` / `setting()` / `auth_config()` / `cli_args()` / `other_args()` / `cli_constraints()`。
 
 ### 4.3 日期预处理链（`request.py`）
 
@@ -165,7 +168,9 @@ tests/
 
 ### 4.6 CLI
 
-- console script：`darwin-fetch = darwin_fetcher.cli:main`。
+- console script：`darwin-fetch = darwin_fetcher.share.fetch:main`、
+  `darwin-clean = darwin_fetcher.share.clean:main`；与 `*_batch.sh` /
+  `*_wrapper.sh` 构成三层结构，第二层通过这两个入口执行单任务。
 - 参数在 `fetcher.json` 的 `cli.cli_args` / `cli.other_args` 定义；`--type` 用 `load_type_params` action 动态注入 `symbol`/`start-date`/`end-date`。
 - `--list-types` 在 `run_fetch()` 内处理而非 Action：`darwin-cli 0.3.2` 中 bool Action 默认 False 会阻止 `--help` 短路。`--type` 也非必填（否则与 `--list-types` 冲突），由 `run_fetch` 校验。
 - 退出码：`0` OK、`1` 错误、`2` 配置、`3` 网络/限流、`4` 认证、`5` skip(mindate)、`6` exists、`7` unsupported、`130` 中断。
@@ -217,7 +222,7 @@ tests/
 
 1. 在 `darwin-fetcher/pyproject.toml` 增加 `darwin-symbols>=0.1.0,<0.2`。
 2. 新增 `src/darwin_fetcher/loop.py`：`run_loop(args)` 读取 `type_config` 的 `loop`/`item_arg` → 用 `darwin_symbols.get_symbols()` 取列表 → 逐 symbol 调 `run_fetch({**args, item_arg: symbol})` → 汇总 exit code。
-3. CLI 增 `--loop`（bool）；`cli.py:main()` 分派到 `run_loop`。
+3. CLI 增 `--loop`（bool）；`share/fetch.py:main()` 分派到 `run_loop`。
 4. loop 名 → 查询映射（放 fetcher 层，不放 darwin-symbols）：
    - `loop_symbols_from_stock_code` → `get_symbols(region="cn", type="stock")`
    - `loop_symbols_from_stock_code_no_bj` → 同上，过滤 `.BJ` 后缀
@@ -317,7 +322,7 @@ tests/
 ## 附录 B：关键文件速查
 
 - 单任务入口：`darwin-fetcher/src/darwin_fetcher/fetcher.py:run_fetch()`
-- 配置加载：`darwin-fetcher/src/darwin_fetcher/config_loader.py:load_config()`
+- 配置加载：`darwin-fetcher/src/darwin_fetcher/config.py:load_config()`
 - 请求构造：`darwin-fetcher/src/darwin_fetcher/request.py:build_request()`
 - 写盘：`darwin-fetcher/src/darwin_fetcher/writer.py:Writer.write()`
 - loop 声明：`darwin-fetcher/src/darwin_fetcher/config/adapter.json`（defaults.hist/single）
@@ -692,7 +697,7 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
    sidecar + CLEAN_RESULT 机器行）、`clean_cli.py`（console script
    `darwin-clean`）、契约迁移（clean.d/stk_base+stk_ohlcv，DSL 键名适配
    mount/import/merge/this；`_self` 不被 darwin-config 支持）、映射
-   （baostock/tushare_clean.json）、config_loader 增 clean 访问器、
+   （baostock/tushare_clean.json）、config 增 clean 访问器、
    darwin-cleaner 加入依赖（workspace editable）；
 2. `261a6fe` 断点层：`lib/clean_done.sh` + `clean_wrapper.sh`（新鲜度门/
    WRAPPER_RESULT 聚合行与 fetch 同标记/`DFX_CLEAN_EVENT_QUEUE_DIR` 独立
@@ -716,18 +721,36 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
   tushare（改名对齐：stock_basic_*→stock_fundamentals_*、gold_sge_*→gold_*、
   stock_index_hist→stock_index_daily）、ftshare（stock_realtime→stock_snapshot）、
   ohlcvault（stock_daily_hk→stock_hk_daily）、tickflow（stock_hist_hk→
-  stock_hk_hist 等）；US 三源（massive/finzdata/yfinance）契约待建；
+  stock_hk_hist 等）；US 三源（massive/finzdata/yfinance）映射已补齐，
+  只映射有现成契约的类型（见下）；
 - **裁剪决策**：old-fetch 中 fetch 类型已不存在的映射条目不迁移
   （如 baostock/tushare 的 stock_calendar、tushare 的 stock_code/stock_corp/
-  fund_*）；ohlcvault stock_hk_hist 有意不映射——raw 无 symbol 列，清洗需
-  单元上下文注入（symbol/trade_date 来自单元元数据），该特性未建；
-- **运行时缺口（fetch 层）**：ftshare stock_snapshot/etf_hist 的 raw 缺
-  trade_date/symbol 列（数据在 ts_millis 与单元名里），映射已迁但清洗会失败，
-  待 fetch 层支持派生列或 clean 层单元注入；etf_adj_hist/ohlcvault hk_daily/
-  tushare daily/hist/index_daily 已真数据验证通过；
-- `build_rules` 已接线 value_map/filter(json_extract 同步)/RowForkSpec；
-  `load_config` 对 clean.d/*.json 与 adapters/*_clean.json 改为 glob 挂载，
-  新增契约零代码改动。
+  fund_*）；
+- **source middleware 动态补列（已建，对齐 old-fetch）**：old-fetch 的
+  `cleaners/middlewares/{ftshare,ohlcvault}.py` 在 order=16 用 source 专属
+  middleware 补 raw 缺的列；新架构引擎 `CleanContext` 不带业务标识，故
+  `src/darwin_fetcher/middlewares/{source}.py` 用 `@middleware(order=16)` +
+  声明式 params（source + 解析后的单元列值）实现同样语义，已有列 early-return。
+  布局与 `actions/` 并列：每个 source 一个文件，通用 filler 在 `_common.py`，
+  `__init__.py` 以固定顺序聚合 `SOURCE_MIDDLEWARES`（顺序进指纹，新 source 追加而非插入）。
+  `clean.context` 声明 `目标列 ← done 记录字段`，`resolve_context()` 按记录
+  解析，经 `middleware_overrides()` 传给 middleware。已覆盖 ftshare
+  `stock_snapshot` (trade_date←unit, 5581 行验证)、`etf_hist` (symbol←unit,
+  7 行验证；trade_date 由 ts_millis 经 UTC+8 推导)、ohlcvault
+  `stock_hk_hist` (symbol←unit, 6 行验证)。`ReadOptions.columns` 额外读
+  `ts_millis`。US 三源扩展：massive `t`(epoch ms UTC)→trade_date、symbol←unit；
+  yfinance `Date`→trade_date 且 daily 的 `('Field','TICKER')` 元组列名在
+  order=8 展平 + 提取 symbol；finzdata valuation symbol←unit。指纹用声明
+  字段名做占位：配置变→指纹变，单元值变→指纹不变；middleware 注册进
+  registry，函数对象不进指纹（跨进程稳定已验证）。
+- **配置目录调整**：per-source clean 映射从 `adapters/{source}_clean.json`
+  迁到 `config/cleaners/{source}.json`（改名），`clean.d/` 契约目录不变；
+  `load_config()` 改为 glob `cleaners/*.json`。US 三源 6 个类型真实数据
+  验证通过（massive hist/daily、finzdata adj/valuation、yfinance daily/hist；
+  API key 从 .env 读取，未外传）。
+- `build_rules` 已接线 mapping/transform/value_map/filter/json_extract/
+  RowForkSpec；`load_config` 对 clean.d/*.json 与 cleaners/*.json 改为
+  glob 挂载，新增契约零代码改动。
 
 ### 11.4 关键实现事实
 
@@ -739,13 +762,14 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
 - consumer 的 payload 解析、queue lease/ack/fail 均复用 darwin-shell；
   消费者对崩溃遗留的 leased 作业不重投（queue 语义），batch 是对账兜底；
 - 幂等性：batch 与消费者并发安全——后到者经新鲜度门 exit 6，无需锁；
-- clean 事件链路收口：`clean_event_consumer.sh`（drain-once）消费
+- clean 事件链路收口：`scripts/utils/clean_event_consumer.sh`（drain-once）消费
   `event_kind=clean`，维护水位索引 `data/done/clean/_watermark/{clean_type}/
   {source}.json`（latest_date_key/latest_unit/latest_rows/total_done/
   updated_at）；一个单元产出 N 个 clean_type 则 N 个水位各 +1；
   外来 event_kind 直接 ack；水位是聚合索引，崩溃只是停滞，下个成功单元
-  会继续推进，全量对账用 batch 重跑（水位按事件累加，不幂等去重——
-  断点树才是权威明细）。
+  会继续推进；权威兜底是 `--rebuild`（不消费队列，从 clean 断点树按
+  finished_at 回放 done./empty./skip.，重算 total_done 并清陈旧 pair，
+  失败单元不计）。水位按事件累加、不幂等去重——断点树才是权威明细。
 
 ### 11.5 测试
 

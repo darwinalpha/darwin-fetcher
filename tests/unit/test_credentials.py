@@ -1,10 +1,11 @@
+#tests/unit/test_credentials.py
 """Runtime credential resolution: read keys from env, never print them."""
 
 from __future__ import annotations
 
 import pytest
 
-from darwin_fetcher import config_loader
+from darwin_fetcher import config
 from darwin_fetcher.constants import EXIT_CONFIG
 from darwin_fetcher import fetcher as fetcher_module
 

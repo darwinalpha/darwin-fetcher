@@ -1,3 +1,4 @@
+#src/darwin_fetcher/__init__.py
 """darwin-fetcher: library-based fetch-stage application.
 
 The package ships its configuration tree (``config/``) and shell scripts

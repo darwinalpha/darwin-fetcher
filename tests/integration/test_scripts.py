@@ -1,3 +1,4 @@
+#tests/integration/test_scripts.py
 """Offline tests for the three-tier shell pipeline (stage 3).
 
 The python tier is replaced by a stub via DARWIN_FETCHER_BIN so the wrapper

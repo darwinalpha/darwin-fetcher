@@ -1,3 +1,4 @@
+#tests/integration/test_clean_event_consumer.py
 """Offline tests for the clean-event consumer (clean_event_consumer.sh).
 
 The clean wrapper (real python tier) emits event_kind=clean events; the
@@ -25,7 +26,7 @@ SCRIPTS = REPO / "scripts"
 def env(tmp_path: Path) -> dict:
     e = os.environ.copy()
     e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
-    e["DARWIN_CLEAN_BIN"] = f"{Path(sys.executable).as_posix()} -m darwin_fetcher.clean_cli"
+    e["DARWIN_CLEAN_BIN"] = f"{Path(sys.executable).as_posix()} -m darwin_fetcher.share.clean"
     # Keep a clean slate: never inherit an outer clean queue.
     e.pop("DFX_CLEAN_EVENT_QUEUE_DIR", None)
     e.pop("DFX_EVENT_QUEUE_DIR", None)
@@ -64,7 +65,7 @@ def watermark(root: Path, clean_type: str, source: str) -> dict:
 
 
 class TestCleanEventConsumer:
-    CONSUMER = SCRIPTS / "clean_event_consumer.sh"
+    CONSUMER = SCRIPTS / "utils" / "clean_event_consumer.sh"
 
     def _emit_via_wrapper(self, tmp_path, env):
         """Run the clean wrapper for the fixture unit with the clean event
@@ -139,3 +140,47 @@ class TestCleanEventConsumer:
         assert r.returncode == 0  # drain succeeds; job parked in failed/
         assert "no done_path" in r.stderr
         assert not (tmp_path / "data/done/clean/_watermark").exists()
+
+    def test_rebuild_reconstructs_index_without_queue(self, tmp_path, env):
+        queue = self._emit_via_wrapper(tmp_path, env)
+        run(self.CONSUMER, "--queue", queue.as_posix(),
+            "--root", tmp_path.as_posix(), env=env)
+
+        # A second clean unit -> total_done 2.
+        done = write_fixture(tmp_path, date_key="20261128")
+        r = run(SCRIPTS / "clean_wrapper.sh", "--fetch-done",
+                done.relative_to(tmp_path).as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr + r.stdout
+        run(self.CONSUMER, "--queue", queue.as_posix(),
+            "--root", tmp_path.as_posix(), env=env)
+
+        # A failed unit checkpoint must never enter the index.
+        fail_dir = tmp_path / "data/done/clean/baostock/stock_daily/20261129"
+        fail_dir.mkdir(parents=True, exist_ok=True)
+        (fail_dir / "fail.x.json").write_text(json.dumps({
+            "source": "baostock", "unit": "x", "date_key": "20261129",
+            "finished_at": "2026-12-03T09:00:00Z",
+            "outputs": [{"clean_type": "stk_ohlcv", "rows": 999}],
+        }), encoding="utf-8")
+
+        # Corrupt the index: inflated count + a stale (clean_type, source) pair.
+        stale = tmp_path / "data/done/clean/_watermark/stale_ct/ghost.json"
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text(json.dumps({"clean_type": "stale_ct", "source": "ghost"}),
+                         encoding="utf-8")
+        wm_path = tmp_path / "data/done/clean/_watermark/stk_ohlcv/baostock.json"
+        wm = json.loads(wm_path.read_text(encoding="utf-8"))
+        wm["total_done"] = 99
+        wm_path.write_text(json.dumps(wm), encoding="utf-8")
+
+        # --rebuild needs no --queue at all.
+        r = run(self.CONSUMER, "--rebuild", "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert "WATERMARK rebuilt: units=2 watermarks=4" in r.stderr
+        assert not stale.exists()
+
+        rebuilt = watermark(tmp_path, "stk_ohlcv", "baostock")
+        assert rebuilt["total_done"] == 2
+        assert rebuilt["latest_date_key"] == "20261128"
+        assert rebuilt["latest_rows"] == 2

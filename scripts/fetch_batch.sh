@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#scripts/fetch_batch.sh
 # fetch_batch.sh - the orchestration tier of the darwin-fetcher pipeline.
 #
 # Matches (source, type) pairs against the full adapter matrix, expands them

@@ -1,3 +1,4 @@
+#tests/integration/test_clean_batch.py
 """Offline tests for the clean-stage orchestration tier (clean_batch.sh).
 
 Runs the real python tier offline (synthetic fetch done records + raw

@@ -1,3 +1,4 @@
+#tests/fakes/fake_adapter.py
 """Fully offline adapter for tests.
 
 darwin-collector's ``fake=True`` still calls ``ensure_ready()`` (which logs in

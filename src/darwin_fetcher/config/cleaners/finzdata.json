@@ -1,0 +1,33 @@
+{
+  "mount": "adapter.finzdata",
+  "help": "FinzData fetch type -> clean type mapping. Only types with an existing contract are mapped; profile/fundamentals have no clean contract and are skipped.",
+  "clean": {
+    "field": {
+      "mapping": {
+        "date": "trade_date"
+      },
+      "transform": {
+        "trade_date": { "action": "date_to_compact" }
+      }
+    },
+    "types": {
+      "stock_us_adj_daily": {
+        "outputs": ["stk_ohlcv_us"],
+        "mapping": { "merge": "${this.clean.field.mapping}" }
+      },
+      "stock_us_valuation": {
+        "outputs": ["stk_valuation"],
+        "context": { "symbol": "unit" },
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "pe": "pe",
+          "ps": "ps",
+          "pb": "pb",
+          "eps_ttm": "eps_ttm",
+          "revenue_ttm": "revenue_ttm",
+          "div_yield": "dv_ttm"
+        }
+      }
+    }
+  }
+}

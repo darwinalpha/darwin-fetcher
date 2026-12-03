@@ -1,3 +1,4 @@
+#src/darwin_fetcher/fetcher.py
 """Fetch orchestration: config -> request -> collect -> write -> exit code.
 
 Stateless by design: checkpoint (done-tier) decisions belong to the shell
@@ -23,7 +24,7 @@ from darwin_collector.adapters.tickflow import TickflowAdapter
 from darwin_collector.adapters.tushare import TushareAdapter
 from darwin_collector.adapters.yfinance import YfinanceAdapter
 
-from . import config_loader
+from . import config
 from .constants import (
     EXIT_CONFIG,
     EXIT_OK,
@@ -70,7 +71,7 @@ def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:
     The credentials dict key comes from the auth config's ``cred_key``
     (default ``api_key``); tushare/tickflow declare ``token``.
     """
-    auth = config_loader.auth_config(source)
+    auth = config.auth_config(source)
     if not auth or str(auth.get("type", "none")) == "none":
         return None
     env_name = auth.get("env")
@@ -114,8 +115,8 @@ def run_fetch(args: Dict[str, Any]) -> int:
         listing_source = str(args.get("source") or "").lower()
         if listing_source:
             print(f"# source: {listing_source}")
-            for name in config_loader.list_types(listing_source):
-                cfg = config_loader.type_config(listing_source, name)
+            for name in config.list_types(listing_source):
+                cfg = config.type_config(listing_source, name)
                 print(f"{name}\t{cfg.get('help', '') if cfg else ''}")
         return EXIT_OK
 
@@ -126,11 +127,11 @@ def run_fetch(args: Dict[str, Any]) -> int:
         print("--type is required", file=sys.stderr)
         return EXIT_CONFIG
 
-    if source not in config_loader.sources():
+    if source not in config.sources():
         print(f"Unsupported source: {source}", file=sys.stderr)
         return EXIT_UNSUPPORTED
 
-    type_config = config_loader.type_config(source, fetch_type)
+    type_config = config.type_config(source, fetch_type)
     if not type_config:
         print(f"Unsupported type: {source}/{fetch_type}", file=sys.stderr)
         return EXIT_UNSUPPORTED
@@ -192,12 +193,12 @@ def run_fetch(args: Dict[str, Any]) -> int:
         params_for_paths = _params_for_paths(args, source, fetch_type)
 
         rate_limit_cfg = {}
-        source_cfg = config_loader.setting(f"adapter.{source}.fetch", {}) or {}
+        source_cfg = config.setting(f"adapter.{source}.fetch", {}) or {}
         if isinstance(source_cfg, dict):
             rate_limit_cfg = source_cfg.get("rate_limit") or {}
 
         credentials = _resolve_credentials(source)
-        auth_cfg = config_loader.auth_config(source)
+        auth_cfg = config.auth_config(source)
         if auth_cfg.get("required") and not credentials:
             raise ConfigError(
                 f"Source {source} requires an API key from env "

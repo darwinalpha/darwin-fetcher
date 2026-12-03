@@ -1,3 +1,4 @@
+#src/darwin_fetcher/dates.py
 """Date helpers: thin wrapper over darwin-calendar.
 
 The reference implementation's ``utils/dates.py`` mixed three responsibilities. The calendar part now

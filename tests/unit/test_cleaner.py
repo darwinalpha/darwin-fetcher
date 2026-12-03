@@ -1,3 +1,4 @@
+#tests/unit/test_cleaner.py
 """Unit tests for the clean stage python tier (cleaner.py).
 
 Offline: synthetic fetch done records + raw parquets in tmp_path; the engine
@@ -14,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from darwin_fetcher import config_loader, cleaner
+from darwin_fetcher import cleaner, config, middlewares
 from darwin_fetcher.constants import (
     EXIT_CONFIG,
     EXIT_ERROR,
@@ -25,7 +26,7 @@ from darwin_fetcher.constants import (
 
 @pytest.fixture(scope="module", autouse=True)
 def _load_config():
-    config_loader.load_config()
+    config.load_config()
 
 
 def _write_raw(root: Path, source: str, fetch_type: str, date_key: str, frame: pd.DataFrame) -> str:
@@ -157,28 +158,151 @@ def test_build_rules_tushare_factors():
     assert rules.transform["volume"].factor == 100.0
 
 
+def test_resolve_context_from_fetch_done_record():
+    record = {"unit": "20261127", "source": "ftshare", "type": "stock_snapshot"}
+    assert cleaner.resolve_context("ftshare", "stock_snapshot", record) == {
+        "trade_date": "20261127"
+    }
+    assert cleaner.resolve_context("ftshare", "etf_hist", {"unit": "510300"}) == {
+        "symbol": "510300"
+    }
+    assert cleaner.resolve_context("ohlcvault", "stock_hk_hist", {"unit": "00700.HK"}) == {
+        "symbol": "00700.HK"
+    }
+
+
+def test_source_middleware_registered():
+    from darwin_fetcher import middlewares as cm
+
+    specs = {s.name for s in cleaner._engine()._registry.resolve()}
+    assert {fn.__name__ for fn in cm.SOURCE_MIDDLEWARES} <= specs
+    # trade_date is no longer a fake constant transform (middleware owns it)
+    assert "trade_date" not in cleaner.build_rules("ftshare", "stock_snapshot").transform
+
+
+def test_middleware_overrides_are_serializable():
+    import json
+
+    # Engine serializes middleware params with default=str; a callable would
+    # embed its memory address and break the wrapper's freshness gate. Values
+    # are plain strings from the done record, so JSON stays address-free.
+    ov = cleaner.middleware_overrides(
+        "ftshare", {"trade_date": "20261127"}, for_fingerprint=True
+    )
+    payload = {name: o.params for name, o in ov.items()}
+    blob = json.dumps(payload, sort_keys=True)
+    assert "0x" not in blob
+    assert "20261127" in blob
+
+
+def test_source_middleware_fill_columns():
+    import pandas as pd
+    from darwin_cleaner import CleanContext
+
+    ctx = CleanContext(output_key="stk_ohlcv", contract=None, rules=None, report=None)
+
+    df = pd.DataFrame({"close": [1.0]})
+    out = middlewares.ftshare_fill_trade_date(
+        df, ctx, {"source": "ftshare", "trade_date": "20261127"}
+    )
+    assert out["trade_date"].tolist() == ["20261127"]
+
+    # existing column wins (old-fetch early-return semantics)
+    df = pd.DataFrame({"trade_date": ["20250101"]})
+    assert middlewares.ftshare_fill_trade_date(
+        df, ctx, {"source": "ftshare", "trade_date": "20261127"}
+    )["trade_date"].tolist() == ["20250101"]
+
+    df = pd.DataFrame({"close": [1.0]})
+    assert middlewares.ohlcvault_fill_symbol(
+        df, ctx, {"source": "ohlcvault", "symbol": "00700.HK"}
+    )["symbol"].tolist() == ["00700.HK"]
+
+    # wrong source is a no-op
+    df = pd.DataFrame({"close": [1.0]})
+    assert "symbol" not in middlewares.ftshare_fill_symbol(
+        df, ctx, {"source": "ohlcvault", "symbol": "X"}
+    ).columns
+
+
+def test_us_source_mappings():
+    """Only types with an existing contract get a clean mapping."""
+    expected = {
+        "massive": {
+            "stock_us_daily": ["stk_ohlcv_us"],
+            "stock_us_hist": ["stk_ohlcv_us"],
+            "stock_us_code_meta": [],
+        },
+        "finzdata": {
+            "stock_us_adj_daily": ["stk_ohlcv_us"],
+            "stock_us_valuation": ["stk_valuation"],
+            "stock_us_profile": [],
+            "stock_us_fundamentals": [],
+        },
+        "yfinance": {
+            "stock_us_daily": ["stk_ohlcv_us"],
+            "stock_us_hist": ["stk_ohlcv_us"],
+            "stock_us_info": [],
+            "stock_us_financials": [],
+            "stock_us_actions": [],
+            "stock_us_1m": [],
+        },
+    }
+    for source, types in expected.items():
+        for fetch_type, mapped in types.items():
+            assert config.clean_map_for(source, fetch_type) == mapped
+
+
+def test_us_source_middleware():
+    import pandas as pd
+    from darwin_cleaner import CleanContext
+
+    ctx = CleanContext(output_key="stk_ohlcv_us", contract=None, rules=None, report=None)
+
+    # massive: epoch-ms `t` -> compact trade_date (UTC)
+    df = pd.DataFrame({"t": [1795150800000]})
+    assert middlewares.massive_fill_trade_date(
+        df, ctx, {"source": "massive"}
+    )["trade_date"].tolist() == ["20261120"]
+
+    # yfinance: tz-aware Date -> compact trade_date
+    df = pd.DataFrame({"Date": pd.to_datetime(["2026-11-20"]).tz_localize("America/New_York")})
+    assert middlewares.yfinance_fill_trade_date(
+        df, ctx, {"source": "yfinance"}
+    )["trade_date"].tolist() == ["20261120"]
+
+    # yfinance daily: MultiIndex labels serialized as "('Field','TICKER')"
+    df = pd.DataFrame(
+        {("('Date', '')"): ["2026-11-20"], ("('Close', 'AAPL')"): [1.0]}
+    )
+    out = middlewares.yfinance_flatten_columns(df, ctx, {"source": "yfinance"})
+    assert list(out.columns) == ["Date", "Close", "symbol"]
+    assert out["symbol"].tolist() == ["AAPL"]
+
+
 def test_clean_map_for():
-    assert config_loader.clean_map_for("baostock", "stock_daily") == [
+    assert config.clean_map_for("baostock", "stock_daily") == [
         "stk_ohlcv",
         "stk_valuation",
         "stk_turnover",
         "stk_st",
     ]
-    assert config_loader.clean_map_for("baostock", "stock_hist") == [
+    assert config.clean_map_for("baostock", "stock_hist") == [
         "stk_ohlcv",
         "stk_valuation",
         "stk_turnover",
         "stk_st",
     ]
-    assert config_loader.clean_map_for("tushare", "stock_daily") == ["stk_ohlcv"]
-    assert config_loader.clean_map_for("yfinance", "stock_us_daily") == []
+    assert config.clean_map_for("tushare", "stock_daily") == ["stk_ohlcv"]
+    assert config.clean_map_for("yfinance", "stock_us_daily") == ["stk_ohlcv_us"]
+    assert config.clean_map_for("yfinance", "stock_us_info") == []
 
 
 # --------------------------------------------------------------- run_clean
 
 
 def _run(tmp_path: Path, *args: str) -> tuple[int, str]:
-    from darwin_fetcher.clean_cli import main
+    from darwin_fetcher.share.clean import main
 
     import io, contextlib
 
@@ -260,10 +384,10 @@ def test_run_clean_skips_empty_fetch(tmp_path):
 
 
 def test_run_clean_skips_unmapped_type(tmp_path):
-    manifest_rel = _write_raw(tmp_path, "yfinance", "stock_us_daily", "20261127", BAOSTOCK_FRAME)
+    manifest_rel = _write_raw(tmp_path, "finzdata", "stock_us_profile", "20261127", BAOSTOCK_FRAME)
     done = _write_fetch_done(
-        tmp_path, "yfinance", "stock_us_daily", "20261127", manifest_rel,
-        unit_suffix="2026-11-27",
+        tmp_path, "finzdata", "stock_us_profile", "20261127", manifest_rel,
+        unit_suffix="AAPL",
     )
     rc, _ = _run(tmp_path, "--fetch-done", done.relative_to(tmp_path).as_posix())
     assert rc == EXIT_SKIP

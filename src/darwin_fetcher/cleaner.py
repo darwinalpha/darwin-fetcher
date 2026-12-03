@@ -1,3 +1,4 @@
+#src/darwin_fetcher/cleaner.py
 """Clean stage python tier.
 
 Unit of work = one fetch done record (D23 snapshot): the record points at a
@@ -13,7 +14,7 @@ needs cleaning) is also a wrapper/batch concern.
 
 Contracts come from ``cleaner.clean_type.*`` (clean.d/*.json, migrated from
 old-fetch with the shared ``base`` unioned application-side by
-``config_loader.clean_type_config``); per-source field rules come from
+``config.clean_type_config``); per-source field rules come from
 ``adapter.<source>.clean.*``. The engine itself is darwin-cleaner; this
 module only builds Contract/Rules views and handles IO + exit codes.
 """
@@ -36,6 +37,7 @@ from darwin_cleaner import (
     FillSpec,
     JsonExtractSpec,
     MiddlewareRegistryImpl,
+    ReadOptions,
     RowForkSpec,
     Rules,
     SortSpec,
@@ -44,7 +46,12 @@ from darwin_cleaner import (
 )
 from darwin_cleaner.engine import _signature  # stable combined fingerprint helper
 
-from . import config_loader
+from . import config
+from .middlewares import (
+    EXTRA_READ_COLUMNS,
+    SOURCE_MIDDLEWARES,
+    middleware_overrides,
+)
 from .constants import (
     EXIT_CONFIG,
     EXIT_ERROR,
@@ -66,11 +73,13 @@ _ENGINE: Optional[CleaningEngine] = None
 
 
 def _engine() -> CleaningEngine:
-    """Lazily built engine with the 12 built-in middleware."""
+    """Lazily built engine: 12 built-in steps + source-specific middleware (order=16)."""
     global _ENGINE
     if _ENGINE is None:
         registry = MiddlewareRegistryImpl()
         registry.builtins()
+        for fn in SOURCE_MIDDLEWARES:
+            registry.register(fn)
         _ENGINE = CleaningEngine(registry)
     return _ENGINE
 
@@ -87,9 +96,9 @@ def build_contract(clean_type: str) -> Contract:
 
     Raises CleanConfigError when the clean type does not exist.
     """
-    cfg = config_loader.clean_type_config(clean_type)
+    cfg = config.clean_type_config(clean_type)
     if not cfg:
-        available = ", ".join(config_loader.list_clean_types()) or "(none)"
+        available = ", ".join(config.list_clean_types()) or "(none)"
         raise CleanConfigError(
             f"Unknown clean type '{clean_type}'; available: {available}"
         )
@@ -152,8 +161,13 @@ def build_contract(clean_type: str) -> Contract:
 
 
 def build_rules(source: str, fetch_type: str) -> Rules:
-    """Build the engine Rules from the adapter's clean field declarations."""
-    rules_cfg = config_loader.clean_field_rules(source, fetch_type)
+    """Build the engine Rules from the adapter's clean field declarations.
+
+    Dynamic columns missing from raw frames (trade_date/symbol) are handled by
+    source-specific middleware at order=16, not by fake constants here; see
+    the ``darwin_fetcher.middlewares`` package.
+    """
+    rules_cfg = config.clean_field_rules(source, fetch_type)
     mapping = {
         str(raw): str(clean)
         for raw, clean in (rules_cfg.get("mapping") or {}).items()
@@ -203,6 +217,19 @@ def build_rules(source: str, fetch_type: str) -> Rules:
     )
 
 
+def resolve_context(
+    source: str, fetch_type: str, record: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Resolve ``clean.context`` declarations against one fetch done record.
+
+    Returns ``{target column: value from record}``. A declared field missing
+    from the record yields ``None`` (rather than the field name) so the engine
+    writes a null column and contract validation can report it explicitly.
+    """
+    declared = config.clean_field_rules(source, fetch_type).get("context") or {}
+    return {str(column): record.get(str(field)) for column, field in declared.items()}
+
+
 def fingerprint_for(source: str, fetch_type: str, clean_types: List[str]) -> str:
     """Recompute the combined rule fingerprint WITHOUT running the engine.
 
@@ -214,7 +241,17 @@ def fingerprint_for(source: str, fetch_type: str, clean_types: List[str]) -> str
     """
     contracts = {ct: build_contract(ct) for ct in clean_types}
     rules = build_rules(source, fetch_type)
-    request = CleanRequest(input="", contracts=contracts, rules=rules)
+    declared = config.clean_field_rules(source, fetch_type).get("context") or {}
+    request = CleanRequest(
+        input="",
+        contracts=contracts,
+        rules=rules,
+        options=CleanOptions(
+            middleware_overrides=middleware_overrides(
+                source, declared, for_fingerprint=True
+            )
+        ),
+    )
     engine = _engine()
     return _signature(
         engine._contract_signature(request),
@@ -278,8 +315,8 @@ def run_clean(args: Dict[str, Any]) -> int:
     started = datetime.now(timezone.utc)
 
     if args.get("list-types"):
-        for name in config_loader.list_clean_types():
-            cfg = config_loader.clean_type_config(name)
+        for name in config.list_clean_types():
+            cfg = config.clean_type_config(name)
             print(f"{name}\t{cfg.get('help', '') if cfg else ''}")
         return EXIT_OK
 
@@ -305,7 +342,7 @@ def run_clean(args: Dict[str, Any]) -> int:
     unit = str(record.get("unit", ""))
 
     try:
-        mapped = config_loader.clean_map_for(source, fetch_type)
+        mapped = config.clean_map_for(source, fetch_type)
         if not mapped:
             raise SkipError(
                 f"no clean mapping for {source}/{fetch_type}; nothing to clean"
@@ -320,7 +357,17 @@ def run_clean(args: Dict[str, Any]) -> int:
                 )
             mapped = [requested]
 
+        context = resolve_context(source, fetch_type, record)
         rules = build_rules(source, fetch_type)
+        overrides = middleware_overrides(source, context)
+        # yfinance daily writes MultiIndex columns as "('Field','TICKER')"
+        # strings; the middleware flattens them, so read the full schema.
+        if source == "yfinance":
+            import pyarrow.parquet as pq
+
+            read_columns: Optional[tuple] = tuple(pq.read_schema(data_path).names)
+        else:
+            read_columns = None
         outputs: List[Dict[str, Any]] = []
         rows_total = 0
 
@@ -335,7 +382,23 @@ def run_clean(args: Dict[str, Any]) -> int:
                     input=data_path,
                     contracts={clean_type: contract},
                     rules=rules,
-                    options=CleanOptions(),
+                    options=CleanOptions(
+                        middleware_overrides=overrides,
+                        read=ReadOptions(
+                            columns=read_columns
+                            if read_columns is not None
+                            else tuple(
+                                dict.fromkeys(
+                                    list(contract.output)
+                                    + list(contract.keys)
+                                    + [s.field for s in contract.sort]
+                                    + list(rules.mapping)
+                                    + list(rules.transform)
+                                    + list(EXTRA_READ_COLUMNS)
+                                )
+                            )
+                        ),
+                    ),
                 )
             )
             if not result.success:
@@ -375,7 +438,7 @@ def run_clean(args: Dict[str, Any]) -> int:
             # single directory; date_key mirrors the raw tree.
             out_path = (
                 root
-                / str(config_loader.clean_output_config().get("base_dir", "data/clean"))
+                / str(config.clean_output_config().get("base_dir", "data/clean"))
                 / clean_type
                 / source
                 / data_path.parent.name
@@ -451,6 +514,7 @@ __all__ = [
     "CLEAN_RESULT_MARKER",
     "build_contract",
     "build_rules",
+    "resolve_context",
     "fingerprint_for",
     "parse_fetch_done",
     "run_clean",

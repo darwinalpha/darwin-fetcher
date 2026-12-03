@@ -1,3 +1,4 @@
+#scripts/lib/common.sh
 # common.sh - shared shell helpers for the darwin-fetcher three-tier pipeline.
 #
 # Tier layout (HANDOFF D12/D19):
@@ -25,13 +26,13 @@ export DFX_PROJECT_DIR
 DFX_PYTHON="${DARWIN_FETCHER_PYTHON:-python}"
 
 # How to invoke the fetch CLI. Override with DARWIN_FETCHER_BIN (e.g. a venv
-# path or `uv run python -m darwin_fetcher.cli`). Default resolves the
-# installed console script, falling back to `python -m darwin_fetcher.cli`.
+# path or `uv run python -m darwin_fetcher.share.fetch`). Default resolves the
+# installed console script, falling back to `python -m darwin_fetcher.share.fetch`.
 if [ -z "${DARWIN_FETCHER_BIN:-}" ]; then
   if command -v darwin-fetch >/dev/null 2>&1; then
     DARWIN_FETCHER_BIN="darwin-fetch"
   else
-    DARWIN_FETCHER_BIN="$DFX_PYTHON -m darwin_fetcher.cli"
+    DARWIN_FETCHER_BIN="$DFX_PYTHON -m darwin_fetcher.share.fetch"
   fi
 fi
 

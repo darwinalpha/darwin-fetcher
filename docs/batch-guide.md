@@ -47,7 +47,7 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
 
 Environment variables: `DARWIN_FETCHER_PYTHON` (interpreter),
 `DARWIN_FETCHER_BIN` (CLI invocation; default resolves `darwin-fetch`, falling
-back to `python -m darwin_fetcher.cli`), `DARWIN_FETCHER_DONE_DIR` (default
+back to `python -m darwin_fetcher.share.fetch`), `DARWIN_FETCHER_DONE_DIR` (default
 `data/done/fetch`), `DARWIN_FETCHER_JOBS`, `DARWIN_FETCHER_CALENDAR`
 (explicit calendar override; the default is derived from the type region).
 
@@ -154,7 +154,7 @@ The clean stage turns fetch outputs into contract-shaped standard tables,
 mirroring the fetch structure and converging on one unit path:
 
 ```
-clean_consumer.sh --+  (leases fetch-done events, low-latency trigger)
+utils/clean_consumer.sh --+  (leases fetch-done events, low-latency trigger)
                     +-> clean_wrapper.sh (freshness gate -> darwin-clean ->
 clean_batch.sh -----+    checkpoint write -> event_kind=clean emission)
                          +-> darwin-clean (unit tier: fetch done ->
@@ -210,14 +210,30 @@ checkpoint to converge mtimes so later sweeps stop selecting it.
   shared base contract (`stk_base.json`) is unioned application-side. The
   engine is the standalone **darwin-cleaner** library;
 - fetch type -> clean type mappings live in each source's
-  `config/adapters/{src}_clean.json` under `clean.types` (plus
-  `clean.field.mapping`/`transform` field rules);
-- Contracts are fully migrated: 30 clean types plus the `stk_base`/`stk_meta`
-  shared bases; mappings cover baostock/tushare/ftshare/ohlcvault/tickflow
-  (US sources pending). Known gap: ftshare stock_snapshot/etf_hist raw frames
-  lack trade_date/symbol columns — cleaning them waits on fetch-side derived
-  columns or clean-side unit-context injection. Config contract tests guard
-  mapping/contract consistency.
+  `config/cleaners/{source}.json` under `clean.types` (plus
+  `clean.field.mapping`/`transform`/`value_map`/`filter`/`json_extract`/
+  `context` field rules);
+- `clean.context` declares `target column <- fetch done record field`.
+  `cleaner.resolve_context()` resolves actual values, passed as middleware
+  params (mirroring old-fetch's source-specific `cleaners/middlewares/`).
+  `src/darwin_fetcher/middlewares/{source}.py` (next to `actions/`; common
+  fillers in `_common.py`, fixed-order aggregation in `__init__.py`) fills
+  missing columns at engine order=16 (after field_transform, before
+  type_conversion), early-returning
+  when the column already exists. Covered: ftshare `stock_snapshot`
+  (trade_date<-unit), `etf_hist` (symbol<-unit; trade_date derived from
+  `ts_millis` at UTC+8), ohlcvault `stock_hk_hist` (symbol<-unit), massive
+  `stock_us_hist` (epoch-ms `t` -> date, symbol<-unit), yfinance hist/daily
+  (Date -> date, tuple column labels flattened), finzdata valuation
+  (symbol<-unit). `ReadOptions.columns` adds `ts_millis`/`t` (middleware-only
+  inputs); yfinance reads the full schema. The fingerprint uses declared field
+  names as placeholders: config changes change the fingerprint, unit value
+  changes do not (checkpoints are per-unit).
+- Contracts are fully migrated: 32 contracts including the `stk_base`/
+  `stk_meta` shared bases; mappings cover baostock/tushare/ftshare/ohlcvault/
+  tickflow plus the three US sources (only types with an existing contract;
+  profile/info/financials/fundamentals without contracts are skipped). Config
+  contract tests guard mapping/contract consistency.
 
 ### 8.4 Commands
 
@@ -230,10 +246,13 @@ clean_batch.sh [--source S1,S2] [--types T1,T2] [--date 20261127,...]
                [--clean-type stk_ohlcv] [--limit N] [--jobs N] [--all] [--print-tasks]
 
 # Consumer (drain-once: lease fetch-done events -> clean -> ack/fail)
-clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
+scripts/utils/clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
 
 # Clean event consumer (drain-once: lease clean events -> update watermarks)
-clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--max N]
+scripts/utils/clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--max N]
+
+# Watermark backstop: no queue consumption, rebuild from the clean checkpoint tree
+scripts/utils/clean_event_consumer.sh --rebuild [--root DIR]
 ```
 
 ### 8.5 Events
@@ -244,11 +263,13 @@ clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--max N]
 - Clean side: after a `done.` checkpoint the wrapper emits
   `event_kind=clean` into `DFX_CLEAN_EVENT_QUEUE_DIR` (a separate queue;
   unset = off) with an outputs summary;
-- The clean event consumer `clean_event_consumer.sh` (drain-once) maintains
+- The clean event consumer `scripts/utils/clean_event_consumer.sh` (drain-once) maintains
   watermark indexes `data/done/clean/_watermark/{clean_type}/{source}.json`
   (latest_date_key/latest_unit/latest_rows/total_done/updated_at): each event
   bumps the watermark of every clean_type its unit produced. Downstream
   progress queries read one small JSON instead of scanning checkpoint trees;
-  foreign event kinds are acked untouched;
+  foreign event kinds are acked untouched. `--rebuild` replays the checkpoint
+  tree (done./empty./skip. in finished_at order, failed units excluded) to
+  recover a lost or stalled index and drops stale pairs; see 8.4;
 - Idempotency: batch and consumer can run concurrently - the latecomer hits
   the freshness gate (exit 6); no locks needed.

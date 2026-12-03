@@ -1,3 +1,4 @@
+#scripts/lib/clean_done.sh
 # clean_done.sh - the clean-stage checkpoint contract.
 #
 # One clean unit = one fetch done record. The clean done tree mirrors the
@@ -172,12 +173,12 @@ from pathlib import Path
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 
-from darwin_fetcher import config_loader
+from darwin_fetcher import config
 
 root, clean_type, limit = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 limit = int(limit) if limit else 0
 
-config_loader.load_config()
+config.load_config()
 
 cache: dict[tuple[str, str], bool] = {}
 emitted_per_key: dict[tuple[str, str], int] = {}
@@ -192,7 +193,7 @@ for line in Path(sys.argv[4]).read_text(encoding="utf-8").splitlines():
     source, fetch_type = parts[3], parts[4]
     key = (source, fetch_type)
     if key not in cache:
-        mapped = config_loader.clean_map_for(source, fetch_type)
+        mapped = config.clean_map_for(source, fetch_type)
         cache[key] = bool(mapped) and (
             not clean_type or clean_type in mapped
         )

@@ -1,3 +1,4 @@
+#tests/unit/test_writer.py
 """Unit tests for the atomic parquet + manifest writer."""
 
 from __future__ import annotations

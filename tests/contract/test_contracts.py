@@ -1,3 +1,4 @@
+#tests/contract/test_contracts.py
 """Contract tests: public API, encoding and packaging basics."""
 
 from __future__ import annotations
@@ -17,14 +18,14 @@ def test_public_api():
 
 def test_cli_args_use_kebab_case():
     """Every public CLI parameter must use '-' rather than '_'."""
-    from darwin_fetcher import config_loader
+    from darwin_fetcher import config
 
-    for name in config_loader.cli_args():
+    for name in config.cli_args():
         assert "_" not in name, name
 
 
 def test_cli_accepts_dry_run_and_list_types():
-    from darwin_fetcher.cli import build_app
+    from darwin_fetcher.share.fetch import build_app
 
     assert build_app().run(["--help"]).outcome == "help"
 

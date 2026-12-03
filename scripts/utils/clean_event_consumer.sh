@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#scripts/utils/clean_event_consumer.sh
 # clean_event_consumer.sh - drain-once consumer of the clean event queue.
 #
 # Closes the clean event loop: clean_wrapper emits one event_kind=clean event
@@ -18,26 +19,33 @@
 #   - drain-once: exits as soon as the queue has no pending job. Run from cron
 #     or a watcher; the watermark is an aggregate index, so a crash simply
 #     stalls progress until the next sweep (batch re-emits nothing, but the
-#     next successful unit updates the file again; --rebuild is the backstop).
+#     next successful unit updates the file again).
+#   - --rebuild: ignore the queue and reconstruct every watermark from the
+#     clean done tree (recomputes total_done, drops stale (ct, source) pairs).
+#     This is the backstop for a lost or stalled index; no event is consumed.
 #   - foreign payloads (event_kind != clean, e.g. fetch events in a shared
 #     queue) are acked untouched.
 #   - payloads without done_path or with an unreadable record fail (per-job,
 #     parked in failed/); they never abort the drain.
 #
 # Usage:
-#   clean_event_consumer.sh --queue DIR [--root DIR] [--max N]
+#   scripts/utils/clean_event_consumer.sh --queue DIR [--root DIR] [--max N]
+#   scripts/utils/clean_event_consumer.sh --rebuild [--root DIR]
 #
-# Exit codes: 0 drained (failures are per-job, parked in failed/), 2 usage.
+# Exit codes: 0 drained/rebuilt (failures are per-job, parked in failed/), 2 usage.
 
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/common.sh
-. "$SCRIPT_DIR/lib/common.sh"
-# shellcheck source=lib/worker.sh
-. "$SCRIPT_DIR/lib/worker.sh"
+LIB_DIR="$SCRIPT_DIR/../lib"
+# shellcheck source=../lib/common.sh
+. "$LIB_DIR/common.sh"
+# shellcheck source=../lib/worker.sh
+. "$LIB_DIR/worker.sh"
+# shellcheck source=../lib/watermark.sh
+. "$LIB_DIR/watermark.sh"
 
-QUEUE=""; ROOT=""; MAX=""
+QUEUE=""; ROOT=""; MAX=""; REBUILD=0
 
 usage() {
   grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -48,13 +56,23 @@ while [ $# -gt 0 ]; do
     --queue) QUEUE="$2"; shift 2 ;;
     --root) ROOT="$2"; shift 2 ;;
     --max) MAX="$2"; shift 2 ;;
+    --rebuild) REBUILD=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
   esac
 done
 
-[ -n "$QUEUE" ] || { usage; exit 2; }
+[ "$REBUILD" -eq 1 ] || [ -n "$QUEUE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
+
+if [ "$REBUILD" -eq 1 ]; then
+  if stats="$(dfx::watermark::rebuild "$ROOT" "$(dfx::now_iso)")"; then
+    dfx::log "WATERMARK rebuilt: $stats"
+    exit 0
+  fi
+  dfx::log "WATERMARK rebuild failed"
+  exit 2
+fi
 
 # darwin-shell queue module (same loader the worker tier uses).
 if ! declare -F dsh::queue::lease >/dev/null 2>&1; then
@@ -122,66 +140,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
   local now
   now="$(dfx::now_iso)"
 
-  if dfx::py - "$resolved" "$ROOT" "$now" <<'PYEOF'
-import json, os, sys
-from pathlib import Path
-
-sys.stdout.reconfigure(newline="\n")
-
-record_path, root, now = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
-try:
-    record = json.load(open(record_path, encoding="utf-8"))
-except (OSError, ValueError) as exc:
-    print(f"unreadable clean done record: {exc}", file=sys.stderr)
-    sys.exit(1)
-
-outputs = record.get("outputs") or []
-if not outputs:
-    print("clean done record has no outputs", file=sys.stderr)
-    sys.exit(1)
-
-source = str(record.get("source", ""))
-if not source:
-    print("clean done record has no source", file=sys.stderr)
-    sys.exit(1)
-
-# Aggregate facts; a unit's outputs may span several clean types.
-rows_by_type: dict[str, int] = {}
-for entry in outputs:
-    ct = str(entry.get("clean_type", ""))
-    if ct:
-        rows_by_type[ct] = max(rows_by_type.get(ct, 0), int(entry.get("rows") or 0))
-
-date_key = str(record.get("date_key", ""))
-unit = str(record.get("unit", ""))
-finished_at = str(record.get("finished_at", "") or now)
-
-watermark_root = root / "data/done/clean/_watermark"
-for clean_type, rows in rows_by_type.items():
-    wm_path = watermark_root / clean_type / f"{source}.json"
-    wm_path.parent.mkdir(parents=True, exist_ok=True)
-    wm = {}
-    try:
-        wm = json.loads(wm_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        wm = {}
-    wm.update({
-        "clean_type": clean_type,
-        "source": source,
-        "latest_date_key": date_key or wm.get("latest_date_key", ""),
-        "latest_unit": unit or wm.get("latest_unit", ""),
-        "latest_finished_at": finished_at or wm.get("latest_finished_at", ""),
-        "latest_rows": rows,
-        "total_done": int(wm.get("total_done") or 0) + 1,
-        "updated_at": now,
-    })
-    tmp = wm_path.with_suffix(".json.tmp")
-    tmp.write_text(
-        json.dumps(wm, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    os.replace(tmp, wm_path)
-PYEOF
-  then
+  if dfx::watermark::update "$resolved" "$ROOT" "$now"; then
     dfx::log "WATERMARK ok $id ($task_id)"
     return 0
   else

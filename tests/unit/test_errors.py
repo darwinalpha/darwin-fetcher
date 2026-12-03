@@ -1,3 +1,4 @@
+#tests/unit/test_errors.py
 """Unit tests for exception -> exit-code mapping."""
 
 from __future__ import annotations

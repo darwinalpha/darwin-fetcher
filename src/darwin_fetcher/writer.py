@@ -1,3 +1,4 @@
+#src/darwin_fetcher/writer.py
 """Atomic parquet + manifest writer.
 
 Manifest keeps a flat field contract so existing readers keep working;

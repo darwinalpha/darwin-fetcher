@@ -1,0 +1,27 @@
+{
+  "mount": "adapter.yfinance",
+  "help": "Yahoo Finance fetch type -> clean type mapping. Only types with an existing contract are mapped; actions/financials/info have no clean contract and are skipped. stock_us_daily has MultiIndex column labels flattened by yfinance_flatten_columns middleware.",
+  "clean": {
+    "field": {
+      "mapping": {
+        "Open": "open",
+        "High": "high",
+        "Low": "low",
+        "Close": "close",
+        "Adj Close": "close_adj",
+        "Volume": "volume"
+      }
+    },
+    "types": {
+      "stock_us_daily": {
+        "outputs": ["stk_ohlcv_us"],
+        "mapping": { "merge": "${this.clean.field.mapping}" }
+      },
+      "stock_us_hist": {
+        "outputs": ["stk_ohlcv_us"],
+        "context": { "symbol": "unit" },
+        "mapping": { "merge": "${this.clean.field.mapping}" }
+      }
+    }
+  }
+}

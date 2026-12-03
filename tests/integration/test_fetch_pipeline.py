@@ -1,3 +1,4 @@
+#tests/integration/test_fetch_pipeline.py
 """Integration tests for the full fetch pipeline using an offline adapter."""
 
 from __future__ import annotations

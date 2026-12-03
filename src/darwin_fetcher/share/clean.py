@@ -1,8 +1,10 @@
-"""CLI entry point for the clean stage (``darwin-clean``).
+#src/darwin_fetcher/share/clean.py
+"""Tier-3 Python entry point: clean one unit (``darwin-clean``).
 
-Mirrors ``cli.py``: darwin-cli parses ``cleaner.cli_args`` from the loaded
-config, then delegates to ``run_clean()`` which returns a clean-stage exit
-code.
+Mirrors ``share/fetch.py``: darwin-cli parses ``cleaner.cli_args`` from the
+loaded config, then delegates to ``run_clean()`` which returns a clean-stage
+exit code. The per-unit wrapper tier invokes this module through the console
+script or ``python -m darwin_fetcher.share.clean``.
 """
 
 from __future__ import annotations
@@ -12,16 +14,16 @@ from typing import List, Optional
 
 from darwin_cli import ActionRegistry, CliApp
 
-from . import config_loader
-from .constants import EXIT_CONFIG, EXIT_OK
-from .cleaner import run_clean
+from .. import config
+from ..constants import EXIT_CONFIG, EXIT_OK
+from ..cleaner import run_clean
 
 
 def build_app() -> CliApp:
     """Build the clean CLI app from the loaded configuration."""
     return CliApp.from_config(
         config={
-            "cli_args": config_loader.setting("cleaner.cli_args") or {},
+            "cli_args": config.setting("cleaner.cli_args") or {},
         },
         prog="darwin-clean",
         help="darwin-fetcher: single-unit cleaning of fetch done outputs",
@@ -31,7 +33,7 @@ def build_app() -> CliApp:
 
 def main(argv: Optional[List[str]] = None) -> int:
     """Console-script entry point. Returns a clean-stage exit code."""
-    config_loader.load_config()
+    config.load_config()
     result = build_app().run(argv if argv is not None else sys.argv[1:])
 
     if result.outcome == "help":

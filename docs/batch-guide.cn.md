@@ -41,7 +41,7 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
 ```
 
 环境变量：`DARWIN_FETCHER_PYTHON`（解释器）、`DARWIN_FETCHER_BIN`
-（CLI 调用方式，默认自动找 `darwin-fetch`，回退 `python -m darwin_fetcher.cli`）、
+（CLI 调用方式，默认自动找 `darwin-fetch`，回退 `python -m darwin_fetcher.share.fetch`）、
 `DARWIN_FETCHER_DONE_DIR`（默认 `data/done/fetch`）、`DARWIN_FETCHER_JOBS`、
 `DARWIN_FETCHER_CALENDAR`（显式日历覆盖，默认按 type 区域自动推导）。
 
@@ -130,7 +130,7 @@ clean 阶段把 fetch 产物加工成契约化的标准表，结构与 fetch 完
 汇聚到同一个单元路径：
 
 ```
-clean_consumer.sh ──┐  （lease fetch-done 事件，低延迟触发）
+utils/clean_consumer.sh ──┐  （lease fetch-done 事件，低延迟触发）
                     ├──> clean_wrapper.sh（新鲜度门 -> darwin-clean -> 写断点
 clean_batch.sh ─────┘     -> 投 event_kind=clean 事件）
                           └-> darwin-clean / clean.py（单元层：fetch done ->
@@ -175,14 +175,28 @@ exit 6，并 touch 断点收敛 mtime，后续扫描不再选中。
 - 契约在 `config/clean.d/*.json`（自 old-fetch 迁移，DSL 键名适配为
   darwin-config 的 `mount`/`import`/`merge`/`this`），共享基础契约
   `stk_base.json` 由应用侧合并；引擎为 **darwin-cleaner** 独立库；
-- fetch type → clean type 的映射在各源 `config/adapters/{src}_clean.json`
-  的 `clean.types`（含 `clean.field.mapping`/`transform` 字段规则）；
-- 契约已全量迁移：30 个 clean type + `stk_base`/`stk_meta` 共享基座；
-  映射覆盖 baostock/tushare/ftshare/ohlcvault/tickflow（US 三源待建）。
-  已知缺口：ftshare stock_snapshot/etf_hist 的 raw 缺 trade_date/symbol
-  列，清洗待 fetch 层派生列或 clean 层单元注入；配置契约测试
-  （tests/unit/test_config.py `MANUAL_ONLY_TYPES` 同文件）守卫映射与
-  契约的一致性。
+- fetch type → clean type 的映射在各源 `config/cleaners/{source}.json`
+  的 `clean.types`（含 `clean.field.mapping`/`transform`/`value_map`/
+  `filter`/`json_extract`/`context` 字段规则）；`config/clean.d/` 仍放契约；
+- `clean.context` 声明 `目标列 ← fetch done 记录字段`，实际值由
+  `cleaner.resolve_context()` 解析后作为 middleware params 传入（对齐
+  old-fetch `cleaners/middlewares/{ftshare,ohlcvault}.py` 的 source 专属
+  middleware 做法）：`src/darwin_fetcher/middlewares/{source}.py`（与
+  `actions/` 并列；通用 filler 在 `_common.py`，`__init__.py` 按固定顺序聚合
+  `SOURCE_MIDDLEWARES`）在引擎 order=16（field_transform 后、type_conversion 前）
+  补缺列，已有列则
+  early-return。覆盖 ftshare `stock_snapshot`(trade_date←unit)、
+  `etf_hist`(symbol←unit，trade_date 由 `ts_millis` 经 UTC+8 推导)、
+  ohlcvault `stock_hk_hist`(symbol←unit)、massive `stock_us_hist`(t 毫秒→date、
+  symbol←unit)、yfinance hist/daily(Date→date、daily 元组列名展平)、
+  finzdata valuation(symbol←unit)。`ReadOptions.columns` 额外读
+  `ts_millis`/`t`（middleware 用，不在契约输出里）；yfinance 读全 schema。
+  指纹用声明字段名做占位：配置变→指纹变，单元值变→指纹不变（不同 unit 各自断点）。
+- 契约已全量迁移：32 个契约（含 `stk_base`/`stk_meta` 共享基座）；
+  映射覆盖 baostock/tushare/ftshare/ohlcvault/tickflow + US 三源
+  （massive/finzdata/yfinance 只映射有现成契约的类型，profile/info/
+  financials/fundamentals 等无契约的跳过）；
+  配置契约测试（tests/unit/test_config.py）守卫映射与契约的一致性。
 
 ### 8.4 命令
 
@@ -195,10 +209,13 @@ clean_batch.sh [--source S1,S2] [--types T1,T2] [--date 20261127,...]
                [--clean-type stk_ohlcv] [--limit N] [--jobs N] [--all] [--print-tasks]
 
 # 消费者（drain-once：lease fetch-done 事件 -> 清洗 -> ack/fail，队列空即退出）
-clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
+scripts/utils/clean_consumer.sh --queue data/queue/fetch-done [--root DIR] [--max N]
 
 # clean 事件消费者（drain-once：lease clean 事件 -> 维护水位索引 -> ack/fail）
-clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--max N]
+scripts/utils/clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--max N]
+
+# 水位索引兜底：不消费队列，从 clean 断点树重建（清陈旧 pair、重算 total_done）
+scripts/utils/clean_event_consumer.sh --rebuild [--root DIR]
 ```
 
 ### 8.5 事件
@@ -208,9 +225,10 @@ clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--max N]
   清洗单元；
 - clean 侧：wrapper 完成 `done.` 后向 `DFX_CLEAN_EVENT_QUEUE_DIR`（独立
   队列，未设即关闭）投 `event_kind=clean`，payload 携带 outputs 摘要；
-- clean 事件消费者 `clean_event_consumer.sh`（drain-once）维护水位索引
+- clean 事件消费者 `scripts/utils/clean_event_consumer.sh`（drain-once）维护水位索引
   `data/done/clean/_watermark/{clean_type}/{source}.json`（latest_date_key/
   latest_unit/latest_rows/total_done/updated_at）：每条事件把它产出的每个
   clean_type 水位 +1。下游查进度读一个小 JSON，无需扫断点树；外来
-  event_kind 直接 ack；
+  event_kind 直接 ack；索引丢失或停滞后用 `--rebuild` 从断点树重算
+  （按 finished_at 回放 done./empty./skip.，失败单元不计），见 8.4；
 - 幂等：batch 与消费者可并存——后到者经新鲜度门 exit 6 跳过，无需锁。

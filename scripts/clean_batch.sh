@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#scripts/clean_batch.sh
 # clean_batch.sh - the orchestration tier of the clean stage.
 #
 # Scans the fetch done tree (data/done/fetch) with a stat-only mtime join
@@ -12,7 +13,7 @@
 #
 # Two invocation paths converge on clean_wrapper.sh:
 #   - this batch: reconciliation sweep, guarantees eventual coverage
-#   - clean_consumer.sh: low-latency trigger from fetch-done events
+#   - utils/clean_consumer.sh: low-latency trigger from fetch-done events
 #
 # Usage:
 #   clean_batch.sh [--source S1,S2] [--no-source S3,S4]
