@@ -38,9 +38,9 @@ AdapterDataError: Baostock 数据异常: query_history_k_data_plus() missing 1 r
 
 **修复**：为 `stock_hist` 补 `fields`（对齐 old-fetch）。同源同方法的 `stock_index_hist` / `stock_index_single` / `stock_hist_5m` 一并补齐，使 baostock 源整体可用。
 
-**附带诊断短板**：CLI 失败时 stdout/stderr 全空，错误只落 manifest。建议 CLI 失败路径回显 `error` 到 stderr，避免必须读 manifest 才能定位。
+**附带诊断短板（已修复）**：CLI 失败时 stdout/stderr 全空，错误只落 manifest。已在 `fetcher.py:run_fetch()` 补 stderr 回显（`FAIL/SKIP/CONFIG fetch:` 标签，与 clean 侧对称；exit 6 保持 manifest-only），后续失败无需再读 manifest 即可定位。
 
-> **状态提醒**：工作区当前还观察到一处**非本次操作**的配置漂移——`adapters/baostock.json` 与 `cleaners/baostock.json` 相对 HEAD 少了 `stock_code_meta` / `stock_single_5m` 两个禁用类型声明，且新增未跟踪的 `clean.d/stk_5m.json`（HEAD 为 `stk_xm.json`）。这导致 `tests/unit/test_config.py` 3 项失败。**与本次抓取无关**，需另行确认来源后处理。
+> **配置变更（用户确认）**：工作区的 `adapters/baostock.json` / `cleaners/baostock.json` 相对 HEAD 有用户的有意改动——删除 `stock_code_meta`（darwin-symbols 接管代码表）、删除 `stock_single_5m`、启用 `stock_hist_5m`，并为 5 分钟数据新增契约 `clean.d/stk_5m.json`（与通用契约 `stk_xm.json` 并存，后者仍供 tickflow 1m 使用）。`tests/unit/test_config.py` 已同步至新状态（20 项全绿）。**与本次抓取无关**。
 
 ---
 

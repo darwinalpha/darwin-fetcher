@@ -20,13 +20,11 @@ EXPECTED_TYPES = [
     "etf_daily",
     "stock_adj_daily",
     "stock_adj_hist",
-    "stock_code_meta",
     "stock_daily",
     "stock_hist",
     "stock_hist_5m",
     "stock_index_hist",
     "stock_index_single",
-    "stock_single_5m",
 ]
 
 
@@ -55,18 +53,20 @@ def test_type_config_merges_single_defaults():
 
 
 def test_type_config_merges_meta_defaults():
-    cfg = config.type_config("baostock", "stock_code_meta")
+    # baostock stock_code_meta was dropped (darwin-symbols owns code tables);
+    # massive keeps a disabled meta type that still exercises meta defaults.
+    cfg = config.type_config("massive", "stock_us_code_meta")
     assert cfg["category"] == "meta"
     assert cfg["path_dir"] == "{source}/{type}/{date_c}"
     assert cfg["filename"] == "{type}"
-    assert cfg["kwargs"] == {"day": "{date}"}
+    assert cfg["cli_args"] == ["date"]
+    assert cfg["enabled"] is False
 
 
 def test_type_specific_overrides():
     assert config.type_config("baostock", "etf_daily")["mindate"] == "2026-01-05"
     assert config.type_config("baostock", "stock_index_hist")["mindate"] == "2005-01-01"
-    assert config.type_config("baostock", "stock_hist_5m")["enabled"] is False
-    assert config.type_config("baostock", "stock_single_5m")["enabled"] is False
+    assert config.type_config("baostock", "stock_hist_5m")["enabled"] is True
 
 
 def test_stock_calendar_not_migrated():

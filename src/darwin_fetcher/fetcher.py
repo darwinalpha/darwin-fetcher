@@ -106,6 +106,19 @@ def _params_for_paths(
     return params
 
 
+def _fetch_error_label(exc: FetchError) -> str:
+    """Human-facing prefix for a fetch-stage stderr line.
+
+    Mirrors the clean tier's ``SKIP clean:`` / ``CONFIG clean:`` / ``FAIL clean:``
+    labels so both tiers read the same way in a mixed console log.
+    """
+    if isinstance(exc, SkipError):
+        return "SKIP"
+    if isinstance(exc, ConfigError):
+        return "CONFIG"
+    return "FAIL"
+
+
 def run_fetch(args: Dict[str, Any]) -> int:
     started = datetime.now(timezone.utc)
 
@@ -250,6 +263,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
         return EXIT_OK
 
     except KeyboardInterrupt:
+        print("INTERRUPT fetch: KeyboardInterrupt", file=sys.stderr)
         if manifest_path is not None and not dry_run:
             writer.write_manifest_only(
                 manifest_path=manifest_path,
@@ -276,6 +290,13 @@ def run_fetch(args: Dict[str, Any]) -> int:
                     params=fetch_params,
                     error=str(exc),
                 )
+        # Mirror the clean tier (cleaner.run_clean): surface the reason on
+        # stderr so a human at the console / a CI log sees it, not only the
+        # sidecar manifest. Exit 6 is the designed idempotency signal (the
+        # wrapper turns it into D19 backfill), so it stays manifest-only to
+        # avoid flooding stderr on every idempotent re-run in a large batch.
+        if not isinstance(exc, ExistsError):
+            print(f"{_fetch_error_label(exc)} fetch: {exc}", file=sys.stderr)
         return exc.exit_code
     except Exception as exc:  # noqa: BLE001 - mapped to the fetch-stage exit-code protocol
         code = exit_code_for_exception(exc)
@@ -288,6 +309,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
                 params=fetch_params,
                 error=f"{type(exc).__name__}: {exc}",
             )
+        print(f"FAIL fetch: {type(exc).__name__}: {exc}", file=sys.stderr)
         return code
     finally:
         manager.close()

@@ -155,3 +155,46 @@ def test_python_tier_never_writes_done_tier(tmp_path, offline_manager):
     # Failure outcomes leave no done record either.
     assert fetcher_module.run_fetch(_args(tmp_path, source="unknown")) == 7
     assert not (tmp_path / "data/done").exists()
+
+
+@pytest.fixture
+def failing_manager(monkeypatch):
+    """Register an adapter whose collect raises an AdapterDataError."""
+
+    def fake_register(manager):
+        from tests.fakes.failing_adapter import FailingAdapter
+
+        manager.register("baostock", lambda: FailingAdapter())
+
+    monkeypatch.setattr(fetcher_module, "_register_adapters", fake_register)
+
+
+def test_adapter_error_is_echoed_to_stderr(tmp_path, failing_manager, capsys):
+    """A data error must reach stderr, not only the sidecar manifest.
+
+    Mirrors the clean tier (``FAIL clean: ...``); without this the CLI is
+    silent on failure and the only evidence is the manifest's ``error`` field.
+    """
+    assert fetcher_module.run_fetch(_args(tmp_path)) == 1
+    err = capsys.readouterr().err
+    assert "FAIL fetch:" in err
+    assert "AdapterDataError" in err
+
+    manifest = tmp_path / "data/raw/baostock/stock_daily/20261127/20261127.parquet.meta.json"
+    assert manifest.is_file()
+    assert json.loads(manifest.read_text(encoding="utf-8"))["status"] == "failed"
+
+
+def test_skip_error_is_echoed_to_stderr(tmp_path, offline_manager, capsys):
+    """SKIP (mindate gate) is labelled on stderr, matching the clean tier."""
+    args = _args(tmp_path, type="etf_daily", date="2026-01-01")
+    assert fetcher_module.run_fetch(args) == EXIT_SKIP
+    assert "SKIP fetch:" in capsys.readouterr().err
+
+
+def test_exists_error_stays_manifest_only(tmp_path, offline_manager, capsys):
+    """Exit 6 is the designed idempotency signal: no stderr noise in batches."""
+    assert fetcher_module.run_fetch(_args(tmp_path)) == EXIT_OK
+    capsys.readouterr()  # drop the first (successful) run's output
+    assert fetcher_module.run_fetch(_args(tmp_path)) == EXIT_EXISTS
+    assert capsys.readouterr().err == ""

@@ -92,7 +92,7 @@ manifest/done 边界（D23）、展开/执行解耦（D24）、done 出口事件
 
 | 源 | 启用类型 | 说明 |
 | --- | --- | --- |
-| baostock | 8 | `stock_daily`、`stock_adj_daily`、`stock_hist`、`stock_adj_hist`、`stock_index_hist`、`stock_index_single`、`stock_code_meta`、`etf_daily`；另有 `stock_hist_5m`、`stock_single_5m` 禁用 |
+| baostock | 8 | `stock_daily`、`stock_adj_daily`、`stock_hist`、`stock_adj_hist`、`stock_index_hist`、`stock_index_single`、`stock_hist_5m`、`etf_daily`（`stock_code_meta`、`stock_single_5m` 已删除） |
 | massive | 3 | `stock_us_daily`（grouped，一次取全市场原始 OHLCV）、`stock_us_hist`（逐 symbol）、`stock_us_code_meta` |
 | finzdata | 4 | `stock_us_adj_daily`（`adjust=all` 含分红+拆股复权，REST 逐 symbol，多 key）、`stock_us_profile`、`stock_us_fundamentals`、`stock_us_valuation` |
 | yfinance | 5 | `stock_us_daily`（`download(auto_adjust=false)`，保留 `Close`+`Adj Close`）、`stock_us_hist`、`stock_us_info`、`stock_us_actions`、`stock_us_financials`；`stock_us_1m` 禁用 |
@@ -319,6 +319,20 @@ tests/
 | 7 | 不支持的 source/type |
 | 130 | KeyboardInterrupt |
 
+### 错误可见性（stderr）
+
+失败原因**同时**写到 stderr 与 sidecar manifest 的 `error` 字段，两侧对称：
+
+| 层 | stderr 标签 | 触发 |
+| --- | --- | --- |
+| fetch | `FAIL fetch: <Type>: <msg>` | 数据/通用错误、未映射异常 |
+| fetch | `SKIP fetch: <msg>` | mindate 跳过 |
+| fetch | `CONFIG fetch: <msg>` | 配置错误 |
+| fetch | `INTERRUPT fetch: KeyboardInterrupt` | 中断 |
+| clean | `FAIL clean:` / `SKIP clean:` / `CONFIG clean:` | 同上（`cleaner.run_clean`）|
+
+例外：**exit 6（exists）不打 stderr** —— 它是设计内的幂等信号，wrapper 据此走 D19 backfill；大批量重跑时打日志会淹没控制台，故保持 manifest-only。
+
 ## 附录 B：关键文件速查
 
 - 单任务入口：`darwin-fetcher/src/darwin_fetcher/fetcher.py:run_fetch()`
@@ -365,8 +379,8 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
 | stock_daily / stock_adj_daily / stock_hist / stock_adj_hist / etf_daily | ✓ 合规 |
 | stock_index_hist / stock_index_single | ✓（single 进周期枚举） |
 | stock_us_daily / stock_us_hist / stock_us_adj_daily / stock_us_profile / stock_us_fundamentals / stock_us_valuation / stock_us_info / stock_us_actions / stock_us_financials | ✓ 合规 |
-| stock_code_meta、stock_us_code_meta | **已禁用**（darwin-symbols 接管代码表） |
-| stock_hist_5m、stock_single_5m（禁用中） | 保留；回测数据正式启用时复核命名 |
+| stock_code_meta（已删除）、stock_us_code_meta（禁用） | darwin-symbols 接管代码表 |
+| stock_hist_5m | **已启用**（5 分钟 K 线，输出契约 `stk_5m`）；stock_single_5m 已删除 |
 
 按 D17/D16/D14 待新增类型（源均为 collector 已有适配器，fetcher 需新增配置）：
 
