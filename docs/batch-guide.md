@@ -154,12 +154,19 @@ The clean stage turns fetch outputs into contract-shaped standard tables,
 mirroring the fetch structure and converging on one unit path:
 
 ```
-utils/clean_consumer.sh --+  (leases fetch-done events, low-latency trigger)
-                    +-> clean_wrapper.sh (freshness gate -> darwin-clean ->
-clean_batch.sh -----+    checkpoint write -> event_kind=clean emission)
-                         +-> darwin-clean (unit tier: fetch done ->
+fetch_batch.sh ------+     (default: sets DFX_EVENT_QUEUE_DIR and drains per unit)
+                     +-> clean_consumer.sh (leases fetch-done events, low-latency)
+utils/clean_consumer -+-> clean_wrapper.sh (freshness gate -> darwin-clean ->
+                     |    checkpoint write -> event_kind=clean emission)
+clean_batch.sh ------+    +-> darwin-clean (unit tier: fetch done ->
                              darwin-cleaner engine -> data/clean outputs)
 ```
+
+`fetch_batch.sh` **enables** `utils/clean_consumer.sh` by default: every fetched
+unit emits a fetch-done event and is drained inline (`--max 1`), with a final
+sweep at the end. `--no-clean` / `--dry-run` restore fetch-only behaviour; an
+explicit `DFX_EVENT_QUEUE_DIR` redirects to a shared spool. `clean_batch.sh`
+remains the reconciliation backstop.
 
 ### 8.1 Layout
 

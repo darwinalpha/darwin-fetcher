@@ -130,12 +130,19 @@ clean 阶段把 fetch 产物加工成契约化的标准表，结构与 fetch 完
 汇聚到同一个单元路径：
 
 ```
-utils/clean_consumer.sh ──┐  （lease fetch-done 事件，低延迟触发）
-                    ├──> clean_wrapper.sh（新鲜度门 -> darwin-clean -> 写断点
-clean_batch.sh ─────┘     -> 投 event_kind=clean 事件）
-                          └-> darwin-clean / clean.py（单元层：fetch done ->
+fetch_batch.sh ─────┐     （默认设 DFX_EVENT_QUEUE_DIR 并在每单元后 drain；
+                    ├──> clean_consumer.sh（lease fetch-done 事件，低延迟触发）
+                    │
+utils/clean_consumer.sh ─┤──> clean_wrapper.sh（新鲜度门 -> darwin-clean -> 写断点
+                    │     -> 投 event_kind=clean 事件）
+clean_batch.sh ─────┘     └-> darwin-clean / clean.py（单元层：fetch done ->
                               darwin-cleaner 引擎 -> data/clean 产物）
 ```
+
+`fetch_batch.sh` **默认启用** `utils/clean_consumer.sh`：每成功抓取一个单元即投
+fetch-done 事件并在本进程内 drain（`--max 1`），批次末尾再 sweep 一次兜底；
+`--no-clean` / `--dry-run` 恢复纯抓取。显式设 `DFX_EVENT_QUEUE_DIR` 可改投共享 spool。
+`clean_batch.sh` 保留为对账兜底。
 
 ### 8.1 布局
 

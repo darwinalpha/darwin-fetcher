@@ -176,8 +176,26 @@ stock_hist  → merge(stock_daily) 同 4 类
 ## 7. 结论与建议
 
 1. **baostock 源可用**：stock_hist（loop）与 stock_daily（截面）均端到端跑通，raw→clean 字段映射、派生公式、一致性校验全部正确。
-2. **修复已落地**：`stock_hist` 等 4 个类型补 `fields` 参数；建议将"`query_history_k_data_plus` 类型必须提供 `fields`"固化为配置契约测试，防止回归。
-3. **可选改进**：
-   - CLI 失败回显 error 到 stderr（当前仅落 manifest）；
-   - `stk_valuation` / `stk_turnover` 的空列若下游无需求，可在契约中裁剪以减小体积；
-   - 确认工作区那处 baostock 配置漂移的来源并处理（见第 2 节提醒）。
+2. **修复已落地**：`stock_hist` 等 4 个类型补 `fields` 参数；CLI 失败已回显到 stderr（`FAIL/SKIP/CONFIG fetch:`，与 clean 侧对称）；baostock 配置变更已对齐测试与文档。
+3. **可选改进**：将"`query_history_k_data_plus` 类型必须提供 `fields`"固化为配置契约测试，防止回归；`stk_valuation` / `stk_turnover` 的空列若下游无需求可在契约中裁剪。
+
+---
+
+## 8. 复测：默认启用 fetch→queue→clean（2026-12-03，新日期）
+
+背景：首轮实测的 clean 是显式跑 `clean_batch.sh` 完成的，并未走设计中的
+fetch-done 事件队列。根因：`fetch_batch.sh` 从未设 `DFX_EVENT_QUEUE_DIR`，消费者
+也没在跑 → `dfx::event::emit_done` 因开关未设直接 no-op。已按用户拍板把这条链路
+**默认启用**（见 HANDOFF 10.13）。
+
+复测用**未使用过的新日期**，且**不调用任何 clean 命令**：
+
+| 批次 | 范围 | 结果 |
+| --- | --- | --- |
+| `stock_daily` | 2026-12-01 ~ 12-02 | 1 done（12-02，12-01 因单测预置为 processed） |
+| `stock_hist` | 2026-12-01 ~ 12-02 × 3 symbol（600000.SH / 000001.SZ / 300750.SZ） | 3/3 done |
+
+- 队列：`data/queue/fetch-done/done/` 新增 4 个事件（1 daily + 3 hist），无 pending 残留；
+- 清洗：自动产出 `stk_ohlcv/stk_valuation/stk_turnover/stk_st`，daily 各 5225 行，
+  hist 3 symbol × 2 交易日各 6 行，字段/行数与前轮一致；
+- 结论：一条 `fetch_batch.sh` 命令即可完成抓取+逐单元清洗；`--no-clean` 可恢复纯抓取。

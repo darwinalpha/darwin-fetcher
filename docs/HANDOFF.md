@@ -617,9 +617,14 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
   原子发布为独立 spool 文件；job id = 清洗后的 task_id + UUID。
 - **投递矩阵（用户拍板）**：仅写 `done.` 后投递（正常 done 与 exit 6 补录的
   done，后者 `event_kind=backfill`）；`empty./fail./skip./processed/`130/崩溃/
-  dry-run 全不投。未设 `DFX_EVENT_QUEUE_DIR` 则完全 no-op（能力默认关闭）。
+  dry-run 全不投。未设 `DFX_EVENT_QUEUE_DIR` 则完全 no-op。
 - **容错**：队列故障只 `WARN event`，绝不影响 fetch 退出码；消费者按
-  `(task_id, data_hash)` 幂等（当前不建消费者）。
+  `(task_id, data_hash)` 幂等。
+- **2026-12-03 用户拍板：默认启用**：`fetch_batch.sh` 默认设
+  `DFX_EVENT_QUEUE_DIR=$ROOT/data/queue/fetch-done`（显式 env 优先），每成功单元
+  后调 `utils/clean_consumer.sh --max 1`，批次末尾再 sweep 兜底 → 一条命令完成
+  抓取+清洗。`--no-clean` / `--dry-run` 恢复纯抓取；`clean_batch.sh` 仍是对账兜底。
+  此前实测未触发清洗的根因即 batch 从未设置该变量、也没有消费者在跑。
 - **测试**：+10 用例（成功/backfill 投递、5 类非 done 不投、processed 不重复
   投、禁用 no-op、队列不可写不影响 fetch），darwin-fetcher 115 项离线全绿。
 

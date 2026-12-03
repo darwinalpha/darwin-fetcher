@@ -90,8 +90,13 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist \
 
 Output: daily `<root>/data/raw/<source>/<type>/<YYYYMMDD>/<YYYYMMDD>.parquet`; hist under
 `<start>-<end>/<symbol>.parquet`. Each parquet has a same-named `.meta.json` manifest. Checkpoints
-live in `<root>/data/done/fetch/<source>/<type>/<date_key>/`; the exit-event directory is set by
-`DFX_EVENT_QUEUE_DIR` (unset = complete no-op).
+live in `<root>/data/done/fetch/<source>/<type>/<date_key>/`.
+
+**Fetch cleans by default**: `fetch_batch.sh` sets
+`DFX_EVENT_QUEUE_DIR=$ROOT/data/queue/fetch-done` and invokes `utils/clean_consumer.sh`
+after each successful unit, so one command fetches and cleans. An explicit
+`DFX_EVENT_QUEUE_DIR` redirects events to a shared spool; `--no-clean` (or
+`--dry-run`) restores fetch-only behaviour with `clean_batch.sh` as the backstop.
 
 ### Sources and types (40 enabled / 10 disabled)
 
@@ -119,14 +124,15 @@ fingerprint**: a re-fetched raw file or a changed cleaning rule both trigger a
 re-clean; no mtime involved.
 
 ```bash
-# Clean one fetch done unit by hand
-scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json
-
+# Usually no manual clean is needed: fetch_batch drains the queue inline (above).
 # Batch reconciliation (default: stale/un-cleaned only; --all re-cleans everything)
 scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-tasks]
 
+# Clean one fetch done unit by hand
+scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json
+
 # Consumer: drain-once; leases the fetch-done event queue, exits when empty
-scripts/utils/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
+scripts/utils/clean_consumer.sh --queue "${DFX_EVENT_QUEUE_DIR:-data/queue/fetch-done}"
 ```
 
 Outputs: `<root>/data/clean/<clean_type>/<source>/<date_key>/<filename>.parquet`

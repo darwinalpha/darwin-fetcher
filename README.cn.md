@@ -86,8 +86,12 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist \
 
 产物：日线 `<root>/data/raw/<source>/<type>/<YYYYMMDD>/<YYYYMMDD>.parquet`，hist 按
 `<起>-<止>/<symbol>.parquet`；每份 parquet 旁有同名 `.meta.json` manifest。断点在
-`<root>/data/done/fetch/<source>/<type>/<date_key>/`，出口事件目录由 `DFX_EVENT_QUEUE_DIR` 指定
-（未设置则完全 no-op）。
+`<root>/data/done/fetch/<source>/<type>/<date_key>/`。
+
+**fetch 默认带 clean**：`fetch_batch.sh` 默认设置 `DFX_EVENT_QUEUE_DIR=$ROOT/data/queue/fetch-done`
+并在每个成功单元后调用 `utils/clean_consumer.sh`（drain-once），因此一批命令同时完成抓取与清洗，
+无需另跑 `clean_batch.sh`。显式设 `DFX_EVENT_QUEUE_DIR` 可改投到共享 spool；`--no-clean`（或
+`--dry-run`）恢复纯抓取：不投事件、不跑消费者，`clean_batch.sh` 仍作兜底对账。
 
 ### 数据源与类型（40 启用 / 10 禁用）
 
@@ -113,14 +117,15 @@ fetch 的 `done.` 产物可清洗为契约化标准表（引擎为 `darwin-clean
 **hash + 契约指纹**判定：raw 重抓或清洗规则变更都会触发重洗，无 mtime 参与。
 
 ```bash
-# 手动清洗一个 fetch done 单元
-scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json
-
+# 通常无需手动清洗：fetch_batch.sh 默认在抓取后经消费者逐单元清洗（见上）
 # 批量对账（默认只洗过期/未洗的；--all 全量重洗）
 scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-tasks]
 
-# 消费者：drain-once，lease fetch-done 事件队列，逐单元清洗，队列空即退出
-scripts/utils/clean_consumer.sh --queue "$DFX_EVENT_QUEUE_DIR"
+# 手动清洗一个 fetch done 单元
+scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json
+
+# 手动跑消费者：drain-once，lease fetch-done 事件队列，逐单元清洗，队列空即退出
+scripts/utils/clean_consumer.sh --queue "${DFX_EVENT_QUEUE_DIR:-data/queue/fetch-done}"
 ```
 
 产物：`<root>/data/clean/<clean_type>/<source>/<date_key>/<filename>.parquet`

@@ -35,11 +35,23 @@
 #   --jobs N           max sources run in parallel (default 4; units inside a
 #                      source are always serial)
 #   --root DIR         data root (default .)
+#   --clean            clean each unit via the fetch-done consumer as soon as
+#                      it is fetched (default ON; see below)
+#   --no-clean         fetch only; leave cleaning to clean_batch.sh / a later
+#                      clean_consumer.sh sweep
 #   --overwrite        clear checkpoints before each unit
-#   --dry-run          pass through to the wrapper tier
+#   --dry-run          pass through to the wrapper tier (implies --no-clean:
+#                      dry-run emits no events, so there is nothing to clean)
 #   --csv              pass through to the wrapper tier
 #   --print-tasks      print the expanded task list (task_id|source|type|args)
 #                      to stdout and exit without executing anything
+#
+# Cleaning (default): the batch exports DFX_EVENT_QUEUE_DIR=$ROOT/data/queue/
+# fetch-done so each wrapper emits a fetch-done event on a `done.` checkpoint,
+# then drains that queue inline via scripts/utils/clean_consumer.sh after every
+# fetched unit. Cleaning therefore keeps pace with fetching in the same run;
+# batch-vs-consumer races are harmless (the freshness gate skips an already
+# fresh unit). Use --no-clean when a downstream stage should own the trigger.
 #
 # Exit codes: 0 all units processed (done/empty/skip), 1 some failed.
 # Non-trading days in the range simply produce no units.
@@ -59,6 +71,8 @@ START=""; END=""; SYMBOLS_SPEC=""
 CALENDAR=""; EXPLICIT_CALENDAR=0
 JOBS="${DARWIN_FETCHER_JOBS:-4}"
 ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; PRINT_TASKS=0
+# Clean-as-you-fetch is ON by default (D25 consumer); --no-clean disables it.
+CLEAN=1
 
 usage() {
   grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -76,6 +90,8 @@ while [ $# -gt 0 ]; do
     --calendar) CALENDAR="$2"; EXPLICIT_CALENDAR=1; shift 2 ;;
     --jobs) JOBS="$2"; shift 2 ;;
     --root) ROOT="$2"; shift 2 ;;
+    --clean) CLEAN=1; shift ;;
+    --no-clean) CLEAN=0; shift ;;
     --overwrite) OVERWRITE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --csv) CSV=1; shift ;;
@@ -88,6 +104,19 @@ done
 [ -n "$START" ] && [ -n "$END" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 WRAPPER="$SCRIPT_DIR/fetch_wrapper.sh"
+CONSUMER="$SCRIPT_DIR/utils/clean_consumer.sh"
+
+# D25 default-on: the batch owns the fetch-done queue so wrappers emit events
+# (they no-op when unset) and the consumer can clean each unit as it lands.
+# --no-clean / --dry-run restore fetch-only behaviour. An explicit
+# DFX_EVENT_QUEUE_DIR still wins, so embeddings can point at a shared spool.
+if [ "$CLEAN" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
+  DFX_EVENT_QUEUE_DIR="${DFX_EVENT_QUEUE_DIR:-$ROOT/data/queue/fetch-done}"
+  export DFX_EVENT_QUEUE_DIR
+else
+  CLEAN=0
+fi
+export CLEAN
 
 # ---- 1. pure expansion (stdout: task_id|source|type|args) ----
 TASKS_FILE="$(mktemp)"
@@ -142,10 +171,24 @@ fetch_unit_handler() {  # <task_id> <task_line>
   if ! grep -a '^WRAPPER_RESULT' "$out" | tail -1 >> "$RESULTS_DIR/$src.agg"; then
     printf 'WRAPPER_RESULT\t-\t-\t%s\n' "$task_id" >> "$RESULTS_DIR/$src.agg"
   fi
+
+  # D25 default-on: a successful unit wrote a `done.` record and emitted its
+  # fetch-done event, so drain it through the consumer now. --max 1 keeps one
+  # fetch unit -> one clean unit; the final sweep picks up anything left by a
+  # concurrent group. Consumer failures are job-level (parked) and never
+  # change the fetch unit's exit code.
+  if [ "$CLEAN" -eq 1 ]; then
+    case "$rc" in
+      0|6)
+        bash "$CONSUMER" --queue "$DFX_EVENT_QUEUE_DIR" --root "$ROOT" --max 1 \
+          >"$RESULTS_DIR/$src.clean.$task_id.log" 2>&1 || true
+        ;;
+    esac
+  fi
   return "$rc"
 }
 export -f fetch_unit_handler
-export WRAPPER ROOT RESULTS_DIR OVERWRITE CSV DRY_RUN
+export WRAPPER CONSUMER ROOT RESULTS_DIR OVERWRITE CSV DRY_RUN
 
 run_group() {  # <source>
   local src="$1" group_file="$RESULTS_DIR/$src.tasks"
@@ -167,6 +210,14 @@ for src in "${SOURCES[@]}"; do
   run_group "$src" &
 done
 wait
+
+# Final consumer sweep: drains any events left pending when groups finished
+# mid-lease, and settles jobs whose per-unit drain hit a concurrent lease.
+if [ "$CLEAN" -eq 1 ]; then
+  bash "$CONSUMER" --queue "$DFX_EVENT_QUEUE_DIR" --root "$ROOT" \
+    >"$RESULTS_DIR/clean.final.log" 2>&1 || true
+  tail -1 "$RESULTS_DIR/clean.final.log" >&2 || true
+fi
 
 # ---- 3. aggregate: prefix buckets per source and overall ----
 FAILS=0; DONE=0; EMPTY=0; SKIP=0; OTHER=0

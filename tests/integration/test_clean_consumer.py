@@ -110,6 +110,52 @@ class TestConsumer:
         assert (tmp_path / "data/clean/stk_ohlcv/baostock/20261127/20261127.parquet").is_file()
         assert list(queue.glob("done/*.json")) and not list(queue.glob("pending/*.json"))
 
+    def test_batch_default_cleans_as_it_fetches(self, tmp_path, fetch_env):
+        """fetch_batch default: queue on + inline consumer, no manual sweep.
+
+        Regression for the incident where fetch_batch never set
+        DFX_EVENT_QUEUE_DIR, so no event was emitted and no clean ran.
+        """
+        from test_clean_scripts import BAOSTOCK_FRAME
+
+        root = tmp_path / "root"; root.mkdir()
+        queue = root / "data/queue/fetch-done"
+        # The fetch stub writes a manifest but no parquet; pre-create the raw
+        # frame so the real clean tier has an input.
+        raw = root / "data/raw/baostock/stock_daily/20261127/20261127.parquet"
+        raw.parent.mkdir(parents=True)
+        BAOSTOCK_FRAME.to_parquet(raw, index=False)
+
+        fetch_env.pop("DFX_EVENT_QUEUE_DIR", None)
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "baostock", "--types", "stock_daily",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(), env=fetch_env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        # Event was emitted and settled by the inline consumer.
+        assert list(queue.glob("done/*.json")), "no fetch-done event was consumed"
+        assert not list(queue.glob("pending/*.json")), "event left pending"
+        # Clean actually ran in the same batch invocation.
+        assert (root / "data/done/clean/baostock/stock_daily/20261127/done.20261127.json").is_file()
+        assert (root / "data/clean/stk_ohlcv/baostock/20261127/20261127.parquet").is_file()
+
+    def test_batch_no_clean_skips_consumer(self, tmp_path, fetch_env):
+        """--no-clean restores fetch-only behaviour: no events, no clean."""
+        root = tmp_path / "root"; root.mkdir()
+        queue = root / "data/queue/fetch-done"
+        fetch_env.pop("DFX_EVENT_QUEUE_DIR", None)
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "baostock", "--types", "stock_daily",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(), "--no-clean", env=fetch_env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert not queue.exists() or not list(queue.glob("**/*.json"))
+        assert not (root / "data/done/clean").exists()
+
     def test_second_drain_is_noop(self, tmp_path, fetch_env):
         queue = tmp_path / "queue" / "fetch-done"
         fetch_env["DFX_EVENT_QUEUE_DIR"] = queue.as_posix()
