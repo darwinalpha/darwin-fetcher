@@ -65,19 +65,23 @@ done
 [ "$REBUILD" -eq 1 ] || [ -n "$QUEUE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 
+# Business logging: leveled + persisted (DFX_LOG_FILE is inherited when a
+# batch owns the run, so watermark updates share the same log file).
+dfx::log::init --root "$ROOT" --name clean-event-consumer || true
+
 if [ "$REBUILD" -eq 1 ]; then
   if stats="$(dfx::watermark::rebuild "$ROOT" "$(dfx::now_iso)")"; then
     dfx::log "WATERMARK rebuilt: $stats"
     exit 0
   fi
-  dfx::log "WATERMARK rebuild failed"
+  dfx::log::error "WATERMARK rebuild failed"
   exit 2
 fi
 
 # darwin-shell queue module (same loader the worker tier uses).
 if ! declare -F dsh::queue::lease >/dev/null 2>&1; then
-  dfx::worker::load_dsh >/dev/null 2>&1 || { dfx::log "cannot load darwin-shell"; exit 2; }
-  dsh::use queue >/dev/null 2>&1 || { dfx::log "cannot load queue module"; exit 2; }
+  dfx::worker::load_dsh >/dev/null 2>&1 || { dfx::log::error "cannot load darwin-shell"; exit 2; }
+  dsh::use queue >/dev/null 2>&1 || { dfx::log::error "cannot load queue module"; exit 2; }
 fi
 dsh::queue::init "$QUEUE" >/dev/null 2>&1
 
@@ -113,7 +117,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
   esac
 
   if [ -z "$done_path" ]; then
-    dfx::log "WATERMARK fail $id ($task_id): payload has no done_path (legacy event)"
+    dfx::log::error "WATERMARK fail $id ($task_id): payload has no done_path (legacy event)"
     return 1
   fi
 
@@ -133,7 +137,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
       ;;
   esac
   if [ ! -f "$resolved" ]; then
-    dfx::log "WATERMARK fail $id ($task_id): clean done record not found: $done_path"
+    dfx::log::error "WATERMARK fail $id ($task_id): clean done record not found: $done_path"
     return 1
   fi
 
@@ -144,7 +148,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
     dfx::log "WATERMARK ok $id ($task_id)"
     return 0
   else
-    dfx::log "WATERMARK fail $id ($task_id): watermark update failed"
+    dfx::log::error "WATERMARK fail $id ($task_id): watermark update failed"
     return 1
   fi
 }

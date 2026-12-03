@@ -74,6 +74,14 @@ done
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 WRAPPER="$SCRIPT_DIR/clean_wrapper.sh"
 
+# Business logging: leveled + persisted under $ROOT/logs. --print-tasks stays
+# stderr-only so pure selection writes nothing to disk.
+if [ "$PRINT_TASKS" -eq 1 ]; then
+  dfx::log::init --root "$ROOT" --name clean-batch --stderr-only || true
+else
+  dfx::log::init --root "$ROOT" --name clean-batch || true
+fi
+
 # ---- 1. pure scan: unit|source|fetch_done_rel ----
 TASKS_FILE="$(mktemp)"
 RESULTS_DIR="$(mktemp -d)"
@@ -157,8 +165,8 @@ for src in "${SOURCES[@]}"; do
       done.) s_done=$((s_done + 1)) ;;
       empty.) s_empty=$((s_empty + 1)) ;;
       skip.|processed) s_skip=$((s_skip + 1)) ;;
-      fail.) s_fail=$((s_fail + 1)); FAILED_UNITS+=("$unit"); dfx::log "FAIL $unit" ;;
-      *) s_other=$((s_other + 1)); FAILED_UNITS+=("$unit"); dfx::log "NO-RESULT $unit (exit=$code)" ;;
+      fail.) s_fail=$((s_fail + 1)); FAILED_UNITS+=("$unit"); dfx::log::error "FAIL $unit" ;;
+      *) s_other=$((s_other + 1)); FAILED_UNITS+=("$unit"); dfx::log::error "NO-RESULT $unit (exit=$code)" ;;
     esac
   done < "$agg"
   dfx::log "SUMMARY source=$src total=$((s_done + s_empty + s_skip + s_fail + s_other)) done=$s_done empty=$s_empty skip=$s_skip fail=$s_fail other=$s_other"
@@ -168,7 +176,7 @@ done
 
 dfx::log "SUMMARY total=$UNITS done=$DONE empty=$EMPTY skip=$SKIP fail=$FAILS other=$OTHER"
 if [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
-  dfx::log "FAILED UNITS: ${FAILED_UNITS[*]}"
+  dfx::log::error "FAILED UNITS: ${FAILED_UNITS[*]}"
   exit 1
 fi
 exit 0

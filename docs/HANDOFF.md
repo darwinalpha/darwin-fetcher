@@ -683,6 +683,25 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
 - **测试**：新增 TestExpandConfigValidation（skip 场景 ×3 + 纯函数决策表），
   全套离线测试通过；batch-guide 中英新增 4.1 节。
 
+### 10.16 业务日志：分级 + 落盘（2026-12-04）
+
+- **定位**：darwin-\* 库刻意不依赖 logger（保持轻量），但 darwin-fetcher 是
+  **业务代码**，必须有分级、可落盘的日志。
+- **实现**：`scripts/lib/common.sh` 新增 `dfx::log::{debug,info,warn,error}`，
+  惰性加载 darwin-shell 的 `log` 模块并委派 `dsh::log::*`；darwin-shell 不可用时
+  回退到带级别标记的 `printf`（裸 checkout 仍可跑）。`dfx::log` 保留为 info 别名，
+  `dfx::die` 走 error。新增 `dfx::log::init [--root DIR] [--name N] [--level L]
+  [--stderr-only]`：幂等配置 name/level 与文件 sink。
+- **落盘**：入口脚本（batch / wrapper / consumer）在解析出 `ROOT` 后调用
+  `dfx::log::init`，默认写 `$ROOT/logs/<name>.log`（`DFX_LOG_FILE` /
+  `DARWIN_SH_LOG_FILE` / `DARWIN_SH_LOG_DIR` 优先；`logs/` 已 gitignore）。
+  文件惰性创建 → `--print-tasks` 等纯路径不落盘。batch 导出 `DFX_LOG_FILE`，
+  使每个子进程 wrapper（stderr 被 batch 捕获）仍追加到同一文件。
+- **不变量**：日志**只写 stderr + 文件**，绝不写 stdout —— `WRAPPER_RESULT`
+  等机器可读契约不受影响。
+- **测试**：`TestLogging` 5 用例（级别标记 + 组件名、落盘、无 darwin-shell 回退、
+  wrapper 落盘、`--print-tasks` 不落盘）。
+
 ## 11. clean 阶段设计与实现（2026-12-02，权威更新）
 
 用户拍板：三层结构沿用 fetch（clean_batch 调度 / clean_wrapper 断点 /

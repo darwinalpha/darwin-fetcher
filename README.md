@@ -101,6 +101,13 @@ On startup the consumer reclaims leases older than `DFX_QUEUE_LEASE_MINUTES`
 (default 15): jobs stranded by a crashed consumer return to pending, while a
 live consumer's fresh lease is never stolen.
 
+**Business logging**: entry scripts (batch / wrapper / consumer) write leveled
+logs (`[INFO]`/`[WARNING]`/`[ERROR]`) to stderr and append them to
+`$ROOT/logs/<component>.log` (override with `DFX_LOG_FILE` / `DARWIN_SH_LOG_FILE` /
+`DARWIN_SH_LOG_DIR`; `--stderr-only` disables the file). Logging only writes
+stderr and the file — stdout keeps only machine-readable contracts such as
+`WRAPPER_RESULT`, and pure paths (`--print-tasks`) write nothing to disk.
+
 ### Sources and types (40 enabled / 10 disabled)
 
 | Source | Enabled types | Notes |

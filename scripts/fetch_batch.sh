@@ -106,6 +106,14 @@ ROOT="$(cd "${ROOT:-.}" && pwd)"
 WRAPPER="$SCRIPT_DIR/fetch_wrapper.sh"
 CONSUMER="$SCRIPT_DIR/utils/clean_consumer.sh"
 
+# Business logging: leveled + persisted under $ROOT/logs. --print-tasks stays
+# stderr-only so pure expansion writes nothing to disk.
+if [ "$PRINT_TASKS" -eq 1 ]; then
+  dfx::log::init --root "$ROOT" --name fetch-batch --stderr-only || true
+else
+  dfx::log::init --root "$ROOT" --name fetch-batch || true
+fi
+
 # D25 default-on: the batch owns the fetch-done queue so wrappers emit events
 # (they no-op when unset) and the consumer can clean each unit as it lands.
 # --no-clean / --dry-run restore fetch-only behaviour. An explicit
@@ -233,8 +241,8 @@ for src in "${SOURCES[@]}"; do
       done.) s_done=$((s_done + 1)) ;;
       empty.) s_empty=$((s_empty + 1)) ;;
       skip.|processed) s_skip=$((s_skip + 1)) ;;
-      fail.) s_fail=$((s_fail + 1)); FAILED_UNITS+=("$unit"); dfx::log "FAIL $unit" ;;
-      *) s_other=$((s_other + 1)); FAILED_UNITS+=("$unit"); dfx::log "NO-RESULT $unit (exit=$code)" ;;
+      fail.) s_fail=$((s_fail + 1)); FAILED_UNITS+=("$unit"); dfx::log::error "FAIL $unit" ;;
+      *) s_other=$((s_other + 1)); FAILED_UNITS+=("$unit"); dfx::log::error "NO-RESULT $unit (exit=$code)" ;;
     esac
   done < "$agg"
   dfx::log "SUMMARY source=$src total=$((s_done + s_empty + s_skip + s_fail + s_other)) done=$s_done empty=$s_empty skip=$s_skip fail=$s_fail other=$s_other"
@@ -244,7 +252,7 @@ done
 
 dfx::log "SUMMARY total=$UNITS done=$DONE empty=$EMPTY skip=$SKIP fail=$FAILS other=$OTHER config_skip=$CONFIG_SKIPS"
 if [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
-  dfx::log "FAILED UNITS: ${FAILED_UNITS[*]}"
+  dfx::log::error "FAILED UNITS: ${FAILED_UNITS[*]}"
   exit 1
 fi
 exit 0

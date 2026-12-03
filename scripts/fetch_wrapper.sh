@@ -82,6 +82,11 @@ UNIT_TAG="${SOURCE}/${FTYPE}"
 [ -n "$DATE" ] && UNIT_TAG="${UNIT_TAG}@${DATE}"
 [ -n "$SYMBOL" ] && UNIT_TAG="${UNIT_TAG}@${SYMBOL}"
 
+# Business logging: leveled + persisted. When the batch owns the run it
+# exports DFX_LOG_FILE so every unit appends to the same file (their stderr is
+# captured per-unit by the batch, so the file is the durable record).
+dfx::log::init --root "$ROOT" --name fetch-wrapper || true
+
 # ---- 1. resolve paths through the python CLI (single source of truth) ----
 resolve_args=(--source "$SOURCE" --type "$FTYPE" --resolve-paths --root "$ROOT")
 [ -n "$DATE" ]   && resolve_args+=(--date "$DATE")
@@ -150,7 +155,7 @@ case "$EXIT_CODE" in
       CMD_JSON="[]"
       EXIT_CODE=0
     else
-      dfx::log "WARN ${UNIT_TAG}: exit 6 without a success manifest"
+      dfx::log::warn "${UNIT_TAG}: exit 6 without a success manifest"
     fi
     ;;
   5)

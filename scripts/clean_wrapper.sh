@@ -80,6 +80,10 @@ done
 [ -n "$FETCH_DONE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 
+# Business logging: leveled + persisted (DFX_LOG_FILE is inherited when the
+# batch/consumer owns the run, so all units land in one file).
+dfx::log::init --root "$ROOT" --name clean-wrapper || true
+
 # Resolve the fetch done path: absolute as-is (POSIX "/" or Windows drive
 # "C:/"); otherwise try cwd first (direct invocation), then --root-relative
 # (batch/consumer convention).
@@ -146,7 +150,7 @@ FINGERPRINT="$(printf '%s\n' "$MAPPING_INFO" | sed -n '2p')"
 # A failed python tier is NOT "no mapping": writing a terminal skip. checkpoint
 # here would hide a transient error (e.g. DARWIN_FETCHER_PYTHON unset) forever.
 if [ "$MAPPING_RC" -ne 0 ]; then
-  dfx::log "FAIL ${UNIT_TAG}: cannot resolve clean mapping (python tier error)"
+  dfx::log::error "${UNIT_TAG}: cannot resolve clean mapping (python tier error)"
   echo -e "WRAPPER_RESULT\t1\tnone\t${UNIT_TAG}"
   exit 1
 fi
@@ -208,7 +212,7 @@ case "$EXIT_CODE" in
   0)
     if [ "$RC_OUT" != "0" ]; then
       # Exit 0 without a parsable CLEAN_RESULT line: broken contract.
-      dfx::log "FAIL ${UNIT_TAG}: exit 0 without a CLEAN_RESULT line"
+      dfx::log::error "${UNIT_TAG}: exit 0 without a CLEAN_RESULT line"
       PREFIX="fail."
       OUTPUTS_JSON="-"
     else

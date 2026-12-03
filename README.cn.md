@@ -95,6 +95,11 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist \
 消费者启动时会回收超过 `DFX_QUEUE_LEASE_MINUTES`（默认 15 分钟）的陈旧 lease：
 崩溃消费者遗留的 job 退回 pending 重洗，仍在处理的租约不会被抢。
 
+**业务日志**：入口脚本（batch / wrapper / consumer）写分级日志（`[INFO]`/`[WARNING]`/`[ERROR]`）
+到 stderr，并追加到 `$ROOT/logs/<组件>.log`（可用 `DFX_LOG_FILE` / `DARWIN_SH_LOG_FILE` /
+`DARWIN_SH_LOG_DIR` 覆盖；`--stderr-only` 关闭落盘）。日志只写 stderr 与文件，stdout 仅保留
+`WRAPPER_RESULT` 等机器可读契约；`--print-tasks` 等纯路径不落盘。
+
 ### 数据源与类型（40 启用 / 10 禁用）
 
 | 源 | 启用类型 | 说明 |

@@ -64,10 +64,14 @@ done
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 WRAPPER="$SCRIPT_DIR/../clean_wrapper.sh"
 
+# Business logging: leveled + persisted (DFX_LOG_FILE is inherited when the
+# batch owns the run, so the inline drains share the batch log).
+dfx::log::init --root "$ROOT" --name clean-consumer || true
+
 # darwin-shell queue module (same loader the worker tier uses).
 if ! declare -F dsh::queue::lease >/dev/null 2>&1; then
-  dfx::worker::load_dsh >/dev/null 2>&1 || { dfx::log "cannot load darwin-shell"; exit 2; }
-  dsh::use queue >/dev/null 2>&1 || { dfx::log "cannot load queue module"; exit 2; }
+  dfx::worker::load_dsh >/dev/null 2>&1 || { dfx::log::error "cannot load darwin-shell"; exit 2; }
+  dsh::use queue >/dev/null 2>&1 || { dfx::log::error "cannot load queue module"; exit 2; }
 fi
 dsh::queue::init "$QUEUE" >/dev/null 2>&1
 
@@ -81,7 +85,7 @@ if REAPED="$(dsh::queue::reap "$QUEUE" --age-minutes "$LEASE_MINUTES")"; then
     dfx::log "CONSUMER reaped=$REAPED stale lease(s) older than ${LEASE_MINUTES}m"
   fi
 else
-  dfx::log "CONSUMER reap failed (continuing)"
+  dfx::log::warn "CONSUMER reap failed (continuing)"
 fi
 
 # ---- one job: lease -> clean -> settle ----
@@ -120,7 +124,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
   esac
 
   if [ -z "$done_path" ]; then
-    dfx::log "CONSUMER fail $id ($task_id): payload has no done_path (legacy event)"
+    dfx::log::error "CONSUMER fail $id ($task_id): payload has no done_path (legacy event)"
     return 1
   fi
 
@@ -142,7 +146,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
       ;;
   esac
   if [ ! -f "$resolved" ]; then
-    dfx::log "CONSUMER fail $id ($task_id): fetch done record not found: $done_path"
+    dfx::log::error "CONSUMER fail $id ($task_id): fetch done record not found: $done_path"
     return 1
   fi
 
@@ -162,7 +166,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
       return 0
       ;;
     *)
-      dfx::log "CONSUMER fail $id ($task_id): wrapper exit $rc"
+      dfx::log::error "CONSUMER fail $id ($task_id): wrapper exit $rc"
       return 1
       ;;
   esac

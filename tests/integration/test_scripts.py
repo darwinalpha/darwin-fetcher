@@ -485,7 +485,7 @@ class TestEvents:
         r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
         assert r.returncode == 0, r.stderr
         assert "WRAPPER_RESULT\t0\tdone." in r.stdout
-        assert "WARN event" in r.stderr
+        assert "event: cannot init queue" in r.stderr
 
 
 class TestBatch:
@@ -830,3 +830,90 @@ class TestCommonLib:
                            text=True, timeout=120)
         assert r.returncode == 0, r.stderr
         assert r.stdout.strip().replace("\\", "/") == Path(sys.executable).as_posix()
+
+
+class TestLogging:
+    """Business logging: leveled, persisted, and never on stdout.
+
+    darwin-fetcher is application code, so the shell tier keeps a leveled log
+    delegated to darwin-shell's dsh::log, with a filesystem-free fallback when
+    darwin-shell is unavailable. The machine-readable stdout contract (e.g.
+    WRAPPER_RESULT) must stay untouched.
+    """
+
+    def _run_lib(self, tmp_path: Path, snippet: str, extra_env: dict | None = None):
+        e = os.environ.copy()
+        e["DFX_PROJECT_DIR"] = tmp_path.as_posix()
+        # Point at the sibling checkout so dsh::log is loadable (production parity).
+        e["DARWIN_SH_LIB_DIR"] = (REPO.parent / "darwin-shell" / "src"
+                                  / "darwin_shell" / "share").as_posix()
+        if extra_env:
+            e.update(extra_env)
+        full = f'. "{SCRIPTS / "lib" / "common.sh"}"; {snippet}'
+        return subprocess.run(["bash", "-c", full], env=e, capture_output=True,
+                              text=True, timeout=60)
+
+    def test_leveled_output_has_level_tag_and_component(self, tmp_path):
+        r = self._run_lib(
+            tmp_path,
+            'dfx::log::init --root "$PWD" --name mycomp --stderr-only || exit 3; '
+            'dfx::log::info "hello info"; '
+            'dfx::log::warn "hello warn"; '
+            'dfx::log::error "hello boom"',
+        )
+        assert r.returncode == 0, r.stderr
+        assert "[INFO] mycomp: hello info" in r.stderr
+        assert "[WARNING] mycomp: hello warn" in r.stderr
+        assert "[ERROR] mycomp: hello boom" in r.stderr
+        assert r.stdout == ""  # logging never touches stdout
+
+    def test_init_persists_lines_to_the_log_file(self, tmp_path):
+        r = self._run_lib(
+            tmp_path,
+            'dfx::log::init --root "$DFX_TEST_ROOT" --name persist || exit 3; '
+            'dfx::log::info "first"; dfx::log::error "second"',
+            {"DFX_TEST_ROOT": tmp_path.as_posix()},
+        )
+        assert r.returncode == 0, r.stderr
+        log = tmp_path / "logs" / "persist.log"
+        assert log.is_file()
+        body = log.read_text(encoding="utf-8")
+        assert "first" in body and "second" in body
+
+    def test_fallback_when_darwin_shell_unavailable(self, tmp_path):
+        # Mask module discovery so the printf fallback is exercised. Output
+        # must still carry a level tag and must not fail the caller.
+        r = self._run_lib(
+            tmp_path,
+            'dfx::log::load_dsh() { return 1; }; '
+            'dfx::log::info "offline info"; '
+            'dfx::log::error "offline err"',
+            {"DFX_TEST_ROOT": tmp_path.as_posix()},
+        )
+        assert r.returncode == 0, r.stderr
+        assert "[INFO] offline info" in r.stderr
+        assert "[ERROR] offline err" in r.stderr
+        assert not (tmp_path / "logs").exists()
+
+    def test_wrapper_persists_unit_log(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_wrapper.sh",
+            "--source", "baostock", "--type", "stock_daily", "--date", "2026-11-27",
+            "--root", root.as_posix(), env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        log = root / "logs" / "fetch-wrapper.log"
+        assert log.is_file()
+        assert "RUN baostock/stock_daily@2026-11-27" in log.read_text(encoding="utf-8")
+
+    def test_print_tasks_stays_filesystem_free(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "baostock", "--types", "stock_daily",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--root", root.as_posix(), "--print-tasks", env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert not (root / "logs").exists()

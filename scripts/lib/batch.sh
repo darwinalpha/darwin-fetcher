@@ -140,7 +140,7 @@ PYEOF
   elif [ -n "$spec" ]; then
     printf '%s\n' "$spec" | tr ',' '\n'
   else
-    dfx::log "loop type requires --symbols auto|FILE|LIST"
+    dfx::log::error "loop type requires --symbols auto|FILE|LIST"
     return 1
   fi
 }
@@ -190,7 +190,7 @@ dfx::batch::expand() {
     if [ -n "$bad" ]; then
       DFX_CONFIG_SKIPS=$((DFX_CONFIG_SKIPS + 1))
       DFX_CONFIG_SKIPPED+=("$src/$ftype")
-      dfx::log "SKIP-TYPE $src/$ftype: --${bad//_/-} is required but batch expansion cannot supply it; run this type via fetch_wrapper.sh with explicit args"
+      dfx::log::warn "SKIP-TYPE $src/$ftype: --${bad//_/-} is required but batch expansion cannot supply it; run this type via fetch_wrapper.sh with explicit args"
       continue
     fi
     if [ -n "$loop" ]; then

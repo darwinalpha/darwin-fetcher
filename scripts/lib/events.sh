@@ -106,7 +106,7 @@ dfx::event::emit_done() {
   local payload
   if ! payload="$(dfx::event::build_json "$task_id" "$event_kind" "$record_file" \
                     "$manifest_abs" "$emitted_at")"; then
-    dfx::log "WARN event: failed to build payload for $task_id"
+    dfx::log::warn "event: failed to build payload for $task_id"
     return 0
   fi
 
@@ -114,16 +114,16 @@ dfx::event::emit_done() {
   # present; otherwise load it the same way).
   if ! declare -F dsh::queue::push >/dev/null 2>&1; then
     if declare -F dfx::worker::load_dsh >/dev/null 2>&1; then
-      dfx::worker::load_dsh >/dev/null 2>&1 || { dfx::log "WARN event: darwin-shell load failed"; return 0; }
-      dsh::use queue >/dev/null 2>&1 || { dfx::log "WARN event: queue module load failed"; return 0; }
+      dfx::worker::load_dsh >/dev/null 2>&1 || { dfx::log::warn "event: darwin-shell load failed"; return 0; }
+      dsh::use queue >/dev/null 2>&1 || { dfx::log::warn "event: queue module load failed"; return 0; }
     else
-      dfx::log "WARN event: queue module unavailable"
+      dfx::log::warn "event: queue module unavailable"
       return 0
     fi
   fi
 
   dsh::queue::init "$queue_dir" >/dev/null 2>&1 || {
-    dfx::log "WARN event: cannot init queue $queue_dir"
+    dfx::log::warn "event: cannot init queue $queue_dir"
     return 0
   }
 
@@ -136,7 +136,7 @@ dfx::event::emit_done() {
   if printf '%s\n' "$payload" | dsh::queue::push "$queue_dir" "$job_id" >/dev/null 2>&1; then
     dfx::log "EVENT $task_id: emitted $event_kind to queue"
   else
-    dfx::log "WARN event: queue push failed for $task_id"
+    dfx::log::warn "event: queue push failed for $task_id"
   fi
   return 0
 }

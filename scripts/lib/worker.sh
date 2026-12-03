@@ -42,7 +42,7 @@ dfx::worker::load_dsh() {
   fi
   local lib
   lib="$(dfx::worker::dsh_lib_dir)" || {
-    dfx::log "ERROR: darwin-shell not found; set DARWIN_SH_LIB_DIR"
+    dfx::log::error "darwin-shell not found; set DARWIN_SH_LIB_DIR"
     return 1
   }
   export DARWIN_SH_LIB_DIR="$lib"
