@@ -168,6 +168,68 @@ class TestConsumer:
             assert r.returncode == 0
         assert "consumed=0 acked=0 failed=0" in r.stderr
 
+    def test_stale_lease_is_reaped_and_cleaned(self, tmp_path, fetch_env):
+        """A consumer killed mid-job strands its event in leased/; the next
+        sweep must reclaim it and finish the clean."""
+        import time
+
+        queue = tmp_path / "queue" / "fetch-done"
+        queue.mkdir(parents=True)
+        done = write_fixture(tmp_path)
+        push_payload(fetch_env, queue, "orphan-1", {
+            "event_kind": "fetch",
+            "task_id": "baostock/stock_daily@2026-11-27",
+            "done_path": done.relative_to(tmp_path).as_posix(),
+        })
+        # Simulate a crashed consumer: claim the job and never settle it.
+        snippet = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "worker.sh"}"; '
+            f'dfx::worker::load_dsh >/dev/null 2>&1; '
+            f'dsh::use queue >/dev/null; '
+            f'dsh::queue::lease "{queue.as_posix()}" >/dev/null'
+        )
+        subprocess.run(["bash", "-c", snippet], env=fetch_env, cwd=str(REPO),
+                       check=True, capture_output=True, text=True, timeout=120)
+        leased = queue / "leased/orphan-1.json"
+        assert leased.is_file()
+        old = time.time() - 3600
+        os.utime(leased, (old, old))
+
+        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+                "--root", tmp_path.as_posix(), env=fetch_env)
+        assert r.returncode == 0, r.stderr
+        assert "reaped=1" in r.stderr
+        assert "consumed=1 acked=1 failed=0" in r.stderr
+        assert not list(queue.glob("leased/*.json"))
+        assert list(queue.glob("done/*.json"))
+        assert clean_done_path(tmp_path, prefix="done.").is_file()
+        assert (tmp_path / "data/clean/stk_ohlcv/baostock/20261127/20261127.parquet").is_file()
+
+    def test_fresh_lease_is_not_stolen(self, tmp_path, fetch_env):
+        """A live consumer's fresh lease must survive a sweep."""
+        queue = tmp_path / "queue" / "fetch-done"
+        queue.mkdir(parents=True)
+        push_payload(fetch_env, queue, "live-1", {
+            "event_kind": "fetch", "task_id": "t", "done_path": "nope.json",
+        })
+        snippet = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "worker.sh"}"; '
+            f'dfx::worker::load_dsh >/dev/null 2>&1; '
+            f'dsh::use queue >/dev/null; '
+            f'dsh::queue::lease "{queue.as_posix()}" >/dev/null'
+        )
+        subprocess.run(["bash", "-c", snippet], env=fetch_env, cwd=str(REPO),
+                       check=True, capture_output=True, text=True, timeout=120)
+        fetch_env["DFX_QUEUE_LEASE_MINUTES"] = "1"
+        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+                "--root", tmp_path.as_posix(), env=fetch_env)
+        assert r.returncode == 0, r.stderr
+        assert "reaped=" not in r.stderr
+        assert "consumed=0 acked=0 failed=0" in r.stderr
+        assert (queue / "leased/live-1.json").is_file()
+
     def test_foreign_payload_acked_untouched(self, tmp_path, fetch_env):
         queue = tmp_path / "queue" / "mixed"
         queue.mkdir(parents=True)

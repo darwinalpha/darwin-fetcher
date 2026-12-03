@@ -609,8 +609,9 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
 ### 10.13 wrapper 出口事件：生产者能力（D25，2026-12-02）
 
 - **darwin-shell 新增 `queue.sh`**（已提交到 darwin-shell 仓库）：通用文件
-  队列 `init/push/lease/ack/fail/count/prune`，四态 pending/leased/done/failed，
-  lease 用原子 `mv` 抢单，payload 原样存储不解释 schema；注册 MODULES /
+  队列 `init/push/lease/ack/fail/count/prune/reap`，四态 pending/leased/done/failed，
+  lease 用原子 `mv` 抢单并刷新 mtime，`reap --age-minutes N` 把超时租约退回
+  pending（崩溃消费者自愈）；payload 原样存储不解释 schema；注册 MODULES /
   bootstrap 白名单 / README 中英 / tests/test_queue.py（darwin-shell 全套绿）。
 - **darwin-fetcher 新增 `scripts/lib/events.sh`**：`dfx::event::emit_done` 从
   刚写的 done 记录 + manifest 构造事件 JSON（python 转义），经 dsh::queue::push
@@ -778,8 +779,9 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
   处理；consistency 规则名（high_ge_low 等）与 old-fetch 契约同名兼容；
 - CLEAN_RESULT 行：`CLEAN_RESULT\t<exit>\t<unit>\t<fingerprint>\t<outputs_json>`，
   wrapper 解析为 done 记录 outputs[]（data_hash 从 sidecar 清单回填）；
-- consumer 的 payload 解析、queue lease/ack/fail 均复用 darwin-shell；
-  消费者对崩溃遗留的 leased 作业不重投（queue 语义），batch 是对账兜底；
+- consumer 的 payload 解析、queue lease/ack/fail/reap 均复用 darwin-shell；
+  消费者启动时回收超过 `DFX_QUEUE_LEASE_MINUTES`（默认 15 分钟）的 leased
+  作业（新租约会刷新 mtime，仍在处理的作业不会被抢）；batch 仍是对账兜底；
 - 幂等性：batch 与消费者并发安全——后到者经新鲜度门 exit 6，无需锁；
 - clean 事件链路收口：`scripts/utils/clean_event_consumer.sh`（drain-once）消费
   `event_kind=clean`，维护水位索引 `data/done/clean/_watermark/{clean_type}/

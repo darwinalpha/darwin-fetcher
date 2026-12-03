@@ -16,6 +16,8 @@
 #     shared queue) are acked untouched.
 #   - legacy payloads without done_path are settled as failed (they predate
 #     the field; the batch sweep covers their units).
+#   - leases older than DFX_QUEUE_LEASE_MINUTES (default 15) are reclaimed to
+#     pending before draining, recovering jobs left by a crashed consumer.
 #
 # Usage:
 #   scripts/utils/clean_consumer.sh --queue DIR [--root DIR] [--csv] [--dry-run] [--max N]
@@ -68,6 +70,19 @@ if ! declare -F dsh::queue::lease >/dev/null 2>&1; then
   dsh::use queue >/dev/null 2>&1 || { dfx::log "cannot load queue module"; exit 2; }
 fi
 dsh::queue::init "$QUEUE" >/dev/null 2>&1
+
+# A consumer killed between lease and ack would strand its job in leased/
+# forever. Both the per-unit drain and the batch-end sweep come through here,
+# so reclaim stale leases once at startup. A still-live consumer's fresh
+# lease is left alone; job handling stays idempotent via the freshness gate.
+LEASE_MINUTES="${DFX_QUEUE_LEASE_MINUTES:-15}"
+if REAPED="$(dsh::queue::reap "$QUEUE" --age-minutes "$LEASE_MINUTES")"; then
+  if [[ "$REAPED" =~ ^[0-9]+$ ]] && [ "$REAPED" -gt 0 ]; then
+    dfx::log "CONSUMER reaped=$REAPED stale lease(s) older than ${LEASE_MINUTES}m"
+  fi
+else
+  dfx::log "CONSUMER reap failed (continuing)"
+fi
 
 # ---- one job: lease -> clean -> settle ----
 # Job payload: JSON with done_path (root-relative fetch done record),

@@ -97,6 +97,9 @@ live in `<root>/data/done/fetch/<source>/<type>/<date_key>/`.
 after each successful unit, so one command fetches and cleans. An explicit
 `DFX_EVENT_QUEUE_DIR` redirects events to a shared spool; `--no-clean` (or
 `--dry-run`) restores fetch-only behaviour with `clean_batch.sh` as the backstop.
+On startup the consumer reclaims leases older than `DFX_QUEUE_LEASE_MINUTES`
+(default 15): jobs stranded by a crashed consumer return to pending, while a
+live consumer's fresh lease is never stolen.
 
 ### Sources and types (40 enabled / 10 disabled)
 
@@ -132,6 +135,7 @@ scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-ta
 scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json
 
 # Consumer: drain-once; leases the fetch-done event queue, exits when empty
+# Optional DFX_QUEUE_LEASE_MINUTES=15 sets stale-lease recovery (minimum: 1)
 scripts/utils/clean_consumer.sh --queue "${DFX_EVENT_QUEUE_DIR:-data/queue/fetch-done}"
 ```
 

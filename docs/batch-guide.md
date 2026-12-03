@@ -166,7 +166,9 @@ clean_batch.sh ------+    +-> darwin-clean (unit tier: fetch done ->
 unit emits a fetch-done event and is drained inline (`--max 1`), with a final
 sweep at the end. `--no-clean` / `--dry-run` restore fetch-only behaviour; an
 explicit `DFX_EVENT_QUEUE_DIR` redirects to a shared spool. `clean_batch.sh`
-remains the reconciliation backstop.
+remains the reconciliation backstop. On startup the consumer reclaims leases
+older than `DFX_QUEUE_LEASE_MINUTES` (default 15), so jobs stranded by a crash
+return to pending; fresh leases are left alone.
 
 ### 8.1 Layout
 

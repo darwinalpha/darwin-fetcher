@@ -142,7 +142,9 @@ clean_batch.sh ─────┘     └-> darwin-clean / clean.py（单元层�
 `fetch_batch.sh` **默认启用** `utils/clean_consumer.sh`：每成功抓取一个单元即投
 fetch-done 事件并在本进程内 drain（`--max 1`），批次末尾再 sweep 一次兜底；
 `--no-clean` / `--dry-run` 恢复纯抓取。显式设 `DFX_EVENT_QUEUE_DIR` 可改投共享 spool。
-`clean_batch.sh` 保留为对账兜底。
+`clean_batch.sh` 保留为对账兜底。消费者启动时先回收超过
+`DFX_QUEUE_LEASE_MINUTES`（默认 15 分钟）的陈旧 lease，崩溃遗留的 job 会自动退回
+pending；新鲜租约不抢。
 
 ### 8.1 布局
 

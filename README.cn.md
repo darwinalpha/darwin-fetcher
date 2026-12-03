@@ -92,6 +92,8 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist \
 并在每个成功单元后调用 `utils/clean_consumer.sh`（drain-once），因此一批命令同时完成抓取与清洗，
 无需另跑 `clean_batch.sh`。显式设 `DFX_EVENT_QUEUE_DIR` 可改投到共享 spool；`--no-clean`（或
 `--dry-run`）恢复纯抓取：不投事件、不跑消费者，`clean_batch.sh` 仍作兜底对账。
+消费者启动时会回收超过 `DFX_QUEUE_LEASE_MINUTES`（默认 15 分钟）的陈旧 lease：
+崩溃消费者遗留的 job 退回 pending 重洗，仍在处理的租约不会被抢。
 
 ### 数据源与类型（40 启用 / 10 禁用）
 
@@ -125,6 +127,7 @@ scripts/clean_batch.sh [--source baostock] [--date 20261127] [--all] [--print-ta
 scripts/clean_wrapper.sh --fetch-done data/done/fetch/baostock/stock_daily/20261127/done.20261127.json
 
 # 手动跑消费者：drain-once，lease fetch-done 事件队列，逐单元清洗，队列空即退出
+# 可选 DFX_QUEUE_LEASE_MINUTES=15 调整陈旧租约回收阈值（最小值 1）
 scripts/utils/clean_consumer.sh --queue "${DFX_EVENT_QUEUE_DIR:-data/queue/fetch-done}"
 ```
 
