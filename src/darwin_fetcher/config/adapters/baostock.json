@@ -74,15 +74,6 @@
           "frequency": "d"
         }
       },
-      "stock_code_meta": {
-        "merge": "${this.fetch.defaults.meta}",
-        "help": "All stock instruments for one date (metadata) - superseded by darwin-symbols",
-        "enabled": false,
-        "method": "query_all_stock",
-        "kwargs": {
-          "day": "{date}"
-        }
-      },
       "etf_daily": {
         "merge": "${this.fetch.defaults.daily}",
         "help": "All ETFs' daily K line for one date",
@@ -97,26 +88,10 @@
         "help": "One stock's 5-minute history (manual, research use)",
         "method": "query_history_k_data_plus",
         "loop": "loop_symbols_from_stock_code_no_bj",
-        "enabled": false,
         "kwargs": {
           "code": "{symbol}",
           "start_date": "{start_date}",
           "end_date": "{end_date}",
-          "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag",
-          "frequency": "5",
-          "adjustflag": "3"
-        }
-      },
-      "stock_single_5m": {
-        "merge": "${this.fetch.defaults.single}",
-        "help": "One stock's 5-minute data for one date (manual, research use)",
-        "method": "query_history_k_data_plus",
-        "loop": "loop_symbols_from_stock_code_no_bj",
-        "enabled": false,
-        "kwargs": {
-          "code": "{symbol}",
-          "start_date": "{date}",
-          "end_date": "{date}",
           "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag",
           "frequency": "5",
           "adjustflag": "3"

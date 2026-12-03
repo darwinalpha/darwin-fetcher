@@ -1,0 +1,38 @@
+{
+  "help": "5 分钟 K 线清洗契约",
+  "stk_5m": {
+    "enabled": true,
+    "help": "5 分钟 K 线契约（不复权）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "trade_time",
+      "trade_duration",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume",
+      "amount"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending",
+      "trade_time": "ascending"
+    },
+    "fields": {
+      "trade_time": {
+        "type": "str",
+        "help": "交易时间（YYYYMMDDHHMMSSsss）"
+      },
+      "trade_duration": {
+        "type": "duration",
+        "help": "交易时长（秒），60/300/600/900"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

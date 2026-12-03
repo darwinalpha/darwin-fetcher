@@ -36,39 +36,9 @@
       "stock_adj_hist": { "merge": "${this.clean.types.stock_adj_daily}" },
       "stock_index_hist": { "outputs": ["stk_index_ohlcv"] },
       "stock_index_single": { "merge": "${this.clean.types.stock_index_hist}" },
-      "stock_code_meta": {
-        "mapping": {
-          "merge": "${this.clean.field.mapping}",
-          "code_name": "name",
-          "tradeStatus": "list_status"
-        },
-        "transform": {
-          "symbol": { "action": "symbol_to_standard" }
-        },
-        "value_map": {
-          "list_status": { "1": "listed", "0": "paused" }
-        },
-        "filter": {
-          "stk": {
-            "field": "code",
-            "regex": "^(sh\\.(60|68)\\d+|sz\\.(00|30)\\d+)",
-            "outputs": ["stk_code"]
-          },
-          "etf": {
-            "field": "code",
-            "regex": "^(sh\\.(51|56|58|52|50|53|55)\\d+|sz\\.(15|16|50)\\d+)",
-            "outputs": ["etf_code"]
-          },
-          "index": {
-            "field": "code",
-            "regex": "^(sh\\.000\\d+|sz\\.399\\d+)",
-            "outputs": ["stk_index_code"]
-          }
-        }
-      },
       "etf_daily": { "outputs": ["etf_ohlcv", "etf_turnover"] },
       "stock_hist_5m": {
-        "outputs": ["stk_xm"],
+        "outputs": ["stk_5m"],
         "transform": {
           "symbol": { "action": "symbol_to_standard" },
           "trade_date": { "action": "date_to_compact" },
