@@ -22,68 +22,20 @@ Contract:
   (``LOG_JSON``, ``LOG_ROTATE``, ``LOG_STDERR``, ``LOG_SERVICE``, ``LOG_ENV``)
   keep working through ``from_env``.
 
-Pinned format: darwin-logger 0.1.3 renders its *file* sink with a plain
-``logging.Formatter`` while its default text format carries the console-only
-``%(log_color)s`` / ``%(reset)s`` placeholders. The first file record therefore
-raises ``KeyError: 'log_color'`` and the file stays empty. We pass an explicit
-placeholder-free format to both sinks; the console line loses ANSI color,
-which non-TTY output never had anyway.
+No format is pinned here: darwin-logger's own default format works for both
+sinks (the file sink expands the colour placeholders to empty strings) and
+its console handler already follows the current ``sys.stderr`` at write time.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import sys
 from pathlib import Path
 from typing import Any, Optional
 
 DEFAULT_COMPONENT = "darwin-fetcher"
 DEFAULT_LEVEL = "INFO"
-
-# Shared by the console and the file sink. No color placeholders: see the
-# module docstring for the darwin-logger 0.1.3 file-sink incompatibility.
-TEXT_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-
-
-class _LiveStderr:
-    """A stream facade that always writes to the *current* ``sys.stderr``.
-
-    darwin-logger's console handler captures the stream object at handler
-    creation. When stderr is later replaced (pytest's ``capsys``, CI capture,
-    a shell redirection set up after configure), every record would go to the
-    stale -- often already closed -- stream, which surfaces as
-    ``Logging error: I/O operation on closed file`` and silently drops the
-    line. Delegating at write time removes that whole class of noise.
-
-    Deliberately not an ``io`` subclass: the handler only needs
-    ``write``/``flush``, and inheriting ``io.TextIOBase`` would drag in
-    abstract methods that other capture machinery may probe.
-    """
-
-    def write(self, text: str) -> int:
-        return sys.stderr.write(text)
-
-    def flush(self) -> None:
-        flush = getattr(sys.stderr, "flush", None)
-        if callable(flush):
-            flush()
-
-
-def _bind_console_to_live_stderr(handlers: Any) -> None:
-    """Point darwin-logger's own console handlers at the live ``sys.stderr``.
-
-    ``handlers`` is the exact set darwin-logger just installed: the caller
-    diffs ``logging.root.handlers`` around ``configure_logging``. Rebinding
-    every root handler would be wrong -- pytest's ``LogCaptureHandler`` is a
-    ``StreamHandler`` too and ``caplog`` reads ``handler.stream.getvalue()``.
-    File handlers own a real file object and are skipped explicitly.
-    """
-    for handler in handlers:
-        if isinstance(handler, logging.FileHandler):
-            continue
-        if isinstance(handler, logging.StreamHandler) and getattr(handler, "stream", None) is not None:
-            handler.stream = _LiveStderr()  # type: ignore[assignment]
 
 
 def _first_env(*names: str) -> Optional[str]:
@@ -135,10 +87,8 @@ def configure_business_logging(
         force: rebuild an existing setup (entry points) versus keep it
             (in-tier calls, which only need *some* console handler to exist).
 
-    ``force=True`` lets the console handler be rebound to the live
-    ``sys.stderr``: darwin-logger snapshots the stream when the handler is
-    created, so a later redirect (pytest's ``capsys``, CI capture) would
-    otherwise leave every record pointing at a closed stream.
+    ``force=True`` rebuilds the setup, which is what the entry points want:
+    they know the resolved root and therefore the file sink.
     """
     try:
         from darwin_logger import configure_logging
@@ -146,21 +96,14 @@ def configure_business_logging(
         return None
 
     name = component or _first_env("DFX_LOG_COMPONENT") or DEFAULT_COMPONENT
-    before = set(id(handler) for handler in logging.root.handlers)
     try:
         config = configure_logging(
             level=level or _first_env("DFX_LOG_LEVEL", "LOG_LEVEL") or DEFAULT_LEVEL,
-            fmt=TEXT_FORMAT,
             file=resolve_log_file(root, name),
             force=force,
         )
     except Exception:  # noqa: BLE001 - a log sink must not fail the pipeline
         return None
-    # Only our own freshly installed handlers are rebound: a blanket pass over
-    # logging.root.handlers would also capture pytest's LogCaptureHandler,
-    # whose stream is read with getvalue().
-    mine = [handler for handler in logging.root.handlers if id(handler) not in before]
-    _bind_console_to_live_stderr(mine)
     return config
 
 
@@ -212,7 +155,6 @@ def get_logger(name: str) -> logging.Logger:
 __all__ = [
     "DEFAULT_COMPONENT",
     "DEFAULT_LEVEL",
-    "TEXT_FORMAT",
     "configure_business_logging",
     "ensure_business_logging",
     "get_logger",

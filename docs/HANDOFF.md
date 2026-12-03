@@ -56,7 +56,7 @@ manifest/done 边界（D23）、展开/执行解耦（D24）、done 出口事件
 | `darwin-calendar/` | 交易日查询与日期工具 | 0.1.0 | 0.1.0 ✅ | clean，已发布 |
 | `darwin-symbols/` | 缓存式 A/港/美股代码表 | 0.1.0 | 0.1.0 ✅ | clean，已发布 |
 | `darwin-fetch/` | 旧参考实现，**只读** | — | — | — |
-| `darwin-cli` / `darwin-config` / `darwin-logger` / `darwin-shell` | 已发布依赖 | — | 0.3.2 / 0.3.3 / 0.1.3 / 0.1.0 | — |
+| `darwin-cli` / `darwin-config` / `darwin-logger` / `darwin-shell` | 已发布依赖 | — | 0.3.2 / 0.3.3 / 0.1.4 / 0.1.0 | — |
 
 > `darwin-common`（旧实现使用）**未发布到 PyPI**，其能力由 `darwin-config`/`darwin-cli`/`darwin-logger` + 本地薄 parquet 写入器替代。
 
@@ -718,21 +718,30 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
   `logs/fetch-batch.log` 单文件串起完整链路：
   `BATCH → wrapper RUN → fetcher rows=5224 → DONE → EVENT → clean-wrapper RUN
   → cleaner types=... rows=20896 → CLEAN-DONE → CONSUMER → SUMMARY`。
-- **两个上游坑（已在接缝内绕开，记录备查）**：
+- **两个上游坑（已在 darwin-logger 上游修复，接缝内的规避代码已撤除）**：
   1. **文件 sink 全坏**：darwin-logger 0.1.3 用普通 `logging.Formatter` 渲染
      文件，但默认文本格式串含只有 `ConsoleFormatter` 认识的 `%(log_color)s`
      / `%(reset)s` → 首条记录即 `KeyError: 'log_color'`，**文件一个字写不进**
-     （上游测试用自定义 `fmt` 恰好绕开）。接缝固定传入无占位符格式串
-     `TEXT_FORMAT`，并补测试钉死。
+     （上游测试用自定义 `fmt` 恰好绕开）。接缝一度固定传入无占位符格式串
+     `TEXT_FORMAT` 规避。
   2. **handler 绑定创建时的 `sys.stderr`**：一旦发生流重定向（pytest `capsys`、
-     CI 捕获）就写向已关闭的旧流。接缝在 configure 后把自己新装的 console
+     CI 捕获）就写向已关闭的旧流。接缝一度在 configure 后把自己新装的 console
      handler 换成 `_LiveStderr`（写时转发现任 `sys.stderr`）；**只动自己新增的
      handler**，不碰 pytest 的 `LogCaptureHandler`（否则 `caplog` 崩）。
+  - **上游修复**（darwin-logger `d1742a7`，发布 `0.1.4`）：文件 sink 改用
+    `ConsoleFormatter.for_file()`（强制 `use_color=False`，颜色占位符展开为空串，
+    文件不含 ANSI）；console handler 改走写时解析 `sys.stderr` 的代理流，且吞掉
+    写入异常（stdlib 的 `handleError` 只防 `OSError`，关闭的流抛 `ValueError`
+    会从错误处理里逃逸并崩溃调用方）。上游补了 7 条回归用例（80 全绿）。
+  - **本项目随之撤除**：`logconfig.py` 的 `TEXT_FORMAT`、`_LiveStderr`、
+    `_bind_console_to_live_stderr()` 与 handler id 差集重绑逻辑全部删除，
+    直接用 darwin-logger 默认格式；`pyproject.toml` 依赖提到 `darwin-logger>=0.1.4`。
+    输出行与此前逐字节一致（`2026-12-04 03:22:35 [INFO] darwin_fetcher.fetcher: ...`）。
 - **不变量**：日志仍只写 stderr + 文件；stdout 仅承载机器可读行
   （`WRAPPER_RESULT` / `CLEAN_RESULT` / `--resolve-paths` TSV / `--list-types`），
   已用 `cat -A` 逐字节验证。
 - **测试**：`tests/unit/test_logconfig.py` 12 用例（sink 优先级、`--stderr-only`
-  空值、环境级别、缺库降级、格式钉死、文件纯文本、context 字段）；pipeline
+  空值、环境级别、缺库降级、默认格式可落盘、文件纯文本、context 字段）；pipeline
   新增 2 用例（入口落盘到 `DFX_LOG_FILE`、`--list-types` 不污染 stdout）；
   `conftest.py` 增加 `isolated_logging` autouse fixture 复位进程级 logging。
 

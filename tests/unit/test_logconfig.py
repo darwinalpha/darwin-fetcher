@@ -139,21 +139,30 @@ def test_get_logger_falls_back_to_stdlib():
 # ------------------------------------------------------------------ formatting
 
 
-def test_pinned_format_avoids_console_only_placeholders():
-    """The file sink must not see %(log_color)s.
+def test_file_sink_survives_the_default_format(tmp_path, monkeypatch):
+    """The file sink must cope with the library's own default format.
 
-    darwin-logger 0.1.3 renders files with a plain ``logging.Formatter``; its
-    default text format carries the ConsoleFormatter-only ``%(log_color)s`` and
-    ``%(reset)s`` placeholders, so the first file record dies with
-    ``KeyError: 'log_color'`` and the file stays empty. The pinned format is
-    the guard against regressing that.
+    darwin-logger's default text format carries the console-only
+    ``%(log_color)s`` / ``%(reset)s`` placeholders. A file sink built with a
+    plain ``logging.Formatter`` raises ``KeyError: 'log_color'`` on the first
+    record and the file stays empty, so the persisted file must be checked
+    for content rather than for a pinned format string.
     """
-    assert "log_color" not in logconfig.TEXT_FORMAT
-    assert "reset" not in logconfig.TEXT_FORMAT
+    shared = tmp_path / "logs" / "fetch.log"
+    monkeypatch.setenv("DFX_LOG_FILE", str(shared))
+    monkeypatch.setenv("DFX_LOG_LEVEL", "INFO")
+    logconfig.configure_business_logging(component="fetch")
+
+    logging.getLogger("darwin_fetcher.fetcher").info("hello file")
+    line = shared.read_text(encoding="utf-8").strip()
+
+    assert "hello file" in line
+    assert "INFO" in line
+    assert "Logging error" not in line
 
 
 def test_file_record_is_plain_text(tmp_path, monkeypatch):
-    """End-to-end: the persisted line is the pinned plain format."""
+    """End-to-end: the persisted line is plain text, free of ANSI escapes."""
     shared = tmp_path / "logs" / "fetch.log"
     monkeypatch.setenv("DFX_LOG_FILE", str(shared))
     monkeypatch.setenv("DFX_LOG_LEVEL", "INFO")

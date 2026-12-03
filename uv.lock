@@ -518,7 +518,7 @@ requires-dist = [
     { name = "darwin-cli", specifier = ">=0.3.2,<0.4" },
     { name = "darwin-collector", specifier = ">=0.1.4,<0.2" },
     { name = "darwin-config", specifier = ">=0.3.3,<0.4" },
-    { name = "darwin-logger", specifier = ">=0.1.3,<0.2" },
+    { name = "darwin-logger", specifier = ">=0.1.4,<0.2" },
     { name = "darwin-symbols", editable = "../darwin-symbols" },
     { name = "finzdata", specifier = ">=0.1.19" },
     { name = "ftshare" },
@@ -536,11 +536,11 @@ provides-extras = ["test"]
 
 [[package]]
 name = "darwin-logger"
-version = "0.1.3"
+version = "0.1.4"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d6/b3/113e2b3444c205661734b3be41dd1eb6565e9a0e5e74a3b3a42f92bd1975/darwin_logger-0.1.3.tar.gz", hash = "sha256:a80f1ba0fd79214742ce47c9978b509048aeaf726d821d1c5a36e01e0c61af55", size = 10508, upload-time = "2026-11-28T09:17:15.424Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/68/b9/317fe26818b952f28a14f017b92eaa531be70fd0f0d644ae90934fa7dbde/darwin_logger-0.1.4.tar.gz", hash = "sha256:09ec4ccff645e6d3d9e383d6ad09de636f7b37c05ce461f8bda38ce2eca1ac77", size = 11691, upload-time = "2026-12-03T19:26:25.111601Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3d/a4/5b2f7f76521a1f0fbe77d52c7489be97b611bf9f4f23a51409db8ee7c586/darwin_logger-0.1.3-py3-none-any.whl", hash = "sha256:b79ecde1a00d594048e7613e5344accd864056d15ba7152936ed9fe50de2c3ae", size = 12439, upload-time = "2026-11-28T09:17:14.648Z" },
+    { url = "https://files.pythonhosted.org/packages/16/b4/8a2196aa48c850602c7e9b16f5a253e8c4add6adcd8d4f8b0b2d56bab3af/darwin_logger-0.1.4-py3-none-any.whl", hash = "sha256:83dd6f8a509e628ebf42802a52484954ab54cdb94205ef6928b55080bd122b41", size = 13640, upload-time = "2026-12-03T19:26:24.364391Z" },
 ]
 
 [[package]]
