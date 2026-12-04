@@ -439,9 +439,10 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
 - 其余旧有新无类型处置：`stock_calendar*` → darwin-calendar（不迁移）；
   `stock_code*` / `etf_code` → darwin-symbols（不迁移）；`stock_corp`、
   `stock_sw/stock_sw_member`、`fund_code/fund_corp` **待后续拍板**，未接入；
-  国际指数旧 `stock_index_hist_global` **已接入**（D28，见 §11.12，
-  新名 `ftshare.stock_index_global_hist` → `stk_index_ohlcv_global`），
-  旧 `stock_index_single_global` 不接（由 hist + select 聚合）。
+  国际指数旧 `stock_index_hist_global` / `stock_index_single_global`
+  **均已接入**（D28，见 §11.12），新名 `ftshare.stock_index_global_hist`
+  与 `ftshare.stock_index_global_single`，同用 `stk_index_ohlcv_global`：
+  hist 负责回补，single 负责每日增量。
 - 10.5 第 2 步相应调整：fetch 段断点写入随第 4 步 wrapper 实现一起交付，
   Python 侧仅保留契约文档与测试。
 
@@ -1007,8 +1008,9 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
 ### 11.12 国际主要指数接入（D28，2026-12-04）
 
 **背景**：旧实现有 `stock_index_hist_global` / `stock_index_single_global`
-（ftshare `global_index_daily_kline`），迁移时标为"待拍板"未接。本次接入 hist，
-不接 single（single 可由 hist + select 聚合，与 D27 对 tushare 的处置一致）。
+（ftshare `global_index_daily_kline`），迁移时标为"待拍板"未接。本次**两者都接**：
+hist 负责历史回补，single 负责每日增量（single 若靠 hist 聚合，就得每天重抓整段
+历史，而该端点 `limit=5000` 已接近上限，见下）。
 
 - **类型名必须改**：旧名 `stock_index_hist_global` 过不了 D18 守门——period
   必须在尾段，而它的 `rest[-1]='global'` 不在 `_FETCH_ALLOWED_PERIODS` 里，
@@ -1049,9 +1051,12 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
   连发 9 个请求即"4 个 key 全部冷却"，故 `stock_index_global_hist` 单独设
   `rate_limit.interval = 2`。
 - **`limit=5000` 的硬顶**：2008-01-01 至今每个指数约 4600–4850 行（FTSE 4784、
-  FCHI 4846），距 5000 上限只剩 1–2 年余量。超过后单次请求会**静默截断**。
+  FCHI 4846）。按每年约 250 个交易日算，FCHI 只剩 154 行 ≈ **7 个月**余量
+  （约 2027 年年中触顶），FTSE 约 2027 年年底。超过后单次请求会**静默截断**：
+  exit 0、manifest 写 success、clean 正常落盘，只有把行数与日历对照才能发现。
   已设 `mindate: "2008-01-01"` 并在 help 里写明；真正需要更长历史时应改为按
-  年度分片抓取（fetcher 目前不支持 type 级 chunk 配置，需先补）。
+  年度分片抓取（`darwin-collector` 已有 `fetch_chunked_days`，但 fetcher 尚未
+  把 type 级 `chunk_days` 透传到 `CollectRequest.options`，需先接线）。
 - **数据质量分化**（16 个指数，2008 至今实测）：`close`/`change_pct` 全部完整；
   **成交额 12/16 全空**（仅 HSI/GDAXI/KS11/TWII 有值）；**成交量 5/16 全空**
   （N225/GDAXI/FCHI/SENSEX/RTS）。清洗时 0 一律转 null（`zero_to_nan`），
@@ -1068,3 +1073,39 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
   `test_run_clean_ftshare_global_index`）、`TestBatch` 7 绿（新增
   `test_batch_expands_global_index_symbols` 断言 16 个 `100.*` 且不含 `.SH/.SZ`）、
   darwin-cleaner 42 绿（新增 `test_field_transform_to_numeric`）。
+
+### 11.13 全球指数单日增量 `stock_index_global_single`（D28 续，2026-12-04）
+
+§11.12 当时只接了 hist，理由是"single 可由 hist + select 聚合"。这个判断不成立：
+那个聚合方式要求**每天重抓整段历史**，而该端点 `limit=5000` 已只剩约 7 个月余量
+（见 §11.12），是主动往截断上撞。故补 single，形成 hist 回补 + single 增量的配对。
+
+- **类型名** `stock_index_global_single`（解析 region=cn / data=index_global /
+  period=single），与 hist 同段，过 D18 守门。
+- **契约复用**：同 `stk_index_ohlcv_global`。单日窗口不改变行形态，另立契约只会
+  制造第二个 `close_prev` 派生规则。
+- **clean 规则用 `extends` 而非复制**：`clean_field_rules` 新增 type 级
+  `extends: <other fetch type>`，先继承父类型的合并结果（含 source 默认），再叠加
+  自身覆盖，带环检测。single 只写 `outputs` + `extends: stock_index_global_hist`。
+  意义在于那份 mapping 承载了三个已踩过的坑（`turnover→amount` 误伤、
+  `factor: 100` 二次放大、SDK 把数值序列化成字符串），复制一份后只要有人修正
+  一边，另一边就静默走错。
+- **`limit: 10` 而非 1**：单日窗口正常返回 1 行，10 行是留给"端点把 limit 当
+  '最新 N 条'解释"的容错，不影响正确性。
+- **`rate_limit.interval = 2` 必须显式写**：同一端点，source 级 0.3s 会耗尽 key 池；
+  type 级只有写出来才生效（§11.12 的 most-specific-wins 修正）。
+- **必须进 `MANUAL_ONLY_TYPES`**：`cli_args = [date, symbol]`，而 batch 的 loop 单元
+  只供 `--symbol/--start/--end`（`dfx::batch::unsatisfied_arg`）。实测 batch 对该类型
+  输出 `SKIP-TYPE ... --date is required but batch expansion cannot supply it`，
+  与 baostock/tushare 的 `stock_index_single` 完全同形。
+  **日常跑法**：逐符号调 wrapper（16 个指数一条 for 循环），或显式传 `--date`。
+  若要 batch 一把展开，需正经设计 "loop × date" 双层展开（unit_tag 要带日期），
+  不宜靠"缺 date 时填默认交易日"隐式兜底——那样 `--start/--end` 与 `--date`
+  可能指向不同日子，且无法回补指定历史日。
+- **跨形态一致性验证**（2026-12-03，HSI + NDX）：single 与 hist 对同一天产出的
+  **12 个字段逐一相等**，证明两条抓取路径落到同一行；两项自洽通过
+  （`change == close - close_prev`、`change_pct/amplitude` 未被二次放大）。
+  NDX 的 `amount` 为空，与 §11.12 记录的"12/16 指数无成交额"一致。
+- **测试**：unit 110 绿（新增 `test_ftshare_global_index_single_type`、
+  `test_build_rules_ftshare_global_single_extends_hist`、
+  `test_clean_rule_extends_cycle_is_rejected`）。

@@ -58,6 +58,11 @@
           "change_pct": { "action": "to_numeric" },
           "amplitude": { "action": "to_numeric" }
         }
+      },
+      "stock_index_global_single": {
+        "outputs": ["stk_index_ohlcv_global"],
+        "extends": "stock_index_global_hist",
+        "help": "单日快照与 hist 共用同一份映射：extends 让 turnover 抵消、change_pct/amplitude 的 to_numeric 修正只有一处定义，避免两份拷贝日后只改一边而静默漂移"
       }
     }
   }

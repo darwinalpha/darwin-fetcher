@@ -221,6 +221,52 @@ def test_build_rules_ftshare_global_index():
     assert rules.transform["amount"].action == "zero_to_nan"
 
 
+def test_build_rules_ftshare_global_single_extends_hist():
+    """The one-day snapshot has the identical row shape, so its rules must be
+    the hist rules -- not a hand-copied subset. A copy would drift silently
+    the first time the turnover/percentage workarounds are corrected."""
+    single = cleaner.build_rules("ftshare", "stock_index_global_single")
+    hist = cleaner.build_rules("ftshare", "stock_index_global_hist")
+    assert dict(single.mapping) == dict(hist.mapping)
+    assert set(single.transform) == set(hist.transform)
+    for name, spec in hist.transform.items():
+        actual = single.transform[name]
+        assert (actual.kind, actual.factor, actual.action) == (
+            spec.kind,
+            spec.factor,
+            spec.action,
+        ), name
+
+
+def test_clean_rule_extends_cycle_is_rejected():
+    """A self-referential or circular ``extends`` must fail loudly instead of
+    recursing until the interpreter gives up."""
+    import pytest
+
+    from darwin_fetcher import config as cfg_module
+    from darwin_fetcher.errors import ConfigError
+
+    original = cfg_module.get_config
+
+    def fake(key):
+        table = {
+            "adapter.test.clean.field": {},
+            "adapter.test.clean.types.a": {"extends": "b"},
+            "adapter.test.clean.types.b": {"extends": "a"},
+            "adapter.test.clean.types.self": {"extends": "self"},
+        }
+        return table.get(key, original(key))
+
+    cfg_module.get_config = fake
+    try:
+        with pytest.raises(ConfigError):
+            cfg_module.clean_field_rules("test", "a")
+        with pytest.raises(ConfigError):
+            cfg_module.clean_field_rules("test", "self")
+    finally:
+        cfg_module.get_config = original
+
+
 def test_resolve_context_from_fetch_done_record():
     record = {"unit": "20261127", "source": "ftshare", "type": "stock_snapshot"}
     assert cleaner.resolve_context("ftshare", "stock_snapshot", record) == {

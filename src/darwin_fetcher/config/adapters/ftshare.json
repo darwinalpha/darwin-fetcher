@@ -63,6 +63,22 @@
           "end_date": "{end_date_c}",
           "limit": 5000
         }
+      },
+      "stock_index_global_single": {
+        "merge": "${this.fetch.defaults.single}",
+        "loop": "loop_global_index_code",
+        "help": "One global index's single-day K-line (D28; secid is the Eastmoney code, e.g. 100.NDX). Pairs with stock_index_global_hist: the daily job takes the latest trading day per index, hist covers backfill. limit=10 rather than 1 leaves room in case the endpoint reads it as 'latest N rows' instead of a range cap",
+        "method": "global_index_daily_kline",
+        "mindate": "2008-01-01",
+        "rate_limit": {
+          "interval": 2
+        },
+        "kwargs": {
+          "secid": "{symbol}",
+          "start_date": "{date_c}",
+          "end_date": "{date_c}",
+          "limit": 10
+        }
       }
     }
   }

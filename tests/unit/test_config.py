@@ -246,6 +246,33 @@ def test_ftshare_global_index_type():
     ]
 
 
+def test_ftshare_global_index_single_type():
+    """D28: the daily job takes one trading day per index. Same contract and
+    clean rules as hist (the row shape does not change with the window), but
+    a fetch shape keyed by --date, so batch expansion cannot supply it."""
+    cfg = config.type_config("ftshare", "stock_index_global_single")
+    assert cfg["category"] == "single"
+    assert cfg["path_dir"] == "{source}/{type}/{date_c}"
+    assert cfg["filename"] == "{symbol}"
+    assert cfg["cli_args"] == ["date", "symbol"]
+    assert cfg["loop"] == "loop_global_index_code"
+    assert cfg["method"] == "global_index_daily_kline"
+    assert cfg["mindate"] == "2008-01-01"
+    # Same endpoint as hist, so the same hard throttle applies.
+    assert cfg["rate_limit"] == {"interval": 2}
+    # limit=10 rather than 1: harmless for a one-day window, and tolerant if
+    # the endpoint reads limit as "latest N rows" instead of a range cap.
+    assert cfg["kwargs"] == {
+        "secid": "{symbol}",
+        "start_date": "{date_c}",
+        "end_date": "{date_c}",
+        "limit": 10,
+    }
+    assert config.clean_map_for("ftshare", "stock_index_global_single") == [
+        "stk_index_ohlcv_global"
+    ]
+
+
 def test_unknown_type_returns_empty():
     assert config.type_config("baostock", "not_a_type") == {}
 
@@ -273,6 +300,9 @@ MANUAL_ONLY_TYPES = frozenset({
     # start/end range but no --date (single-snapshot-per-symbol type).
     ("baostock", "stock_index_single"),
     ("tushare", "stock_index_single"),  # D27: single-date index snapshot, same shape
+    # D28: same shape again -- one global index over one trading day. Batch
+    # loop units carry --symbol/--start/--end but never --date.
+    ("ftshare", "stock_index_global_single"),
     # zzshare enum-parameter types: one run per enum value (plate_type /
     # finance_table / board_kind / board_code); batch expansion cannot pick
     # the value, so these are invoked manually with the explicit flag.

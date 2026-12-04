@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 from darwin_config import add_config, get_config, init_config
 
 from .constants import CONFIG_DIR
+from .errors import ConfigError
 
 # Files that declare an in-file ``mount`` and therefore must go through
 # add_config(), in dependency order.
@@ -171,7 +172,9 @@ def clean_map_for(source: str, fetch_type: str) -> List[str]:
     return []
 
 
-def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
+def clean_field_rules(
+    source: str, fetch_type: str, _seen: Optional[set[str]] = None
+) -> Dict[str, Any]:
     """Return the merged ``clean.field`` rules for one (source, fetch type).
 
     ``mapping`` renames raw columns to contract names; ``transform`` applies
@@ -184,11 +187,32 @@ def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
     which fills them at engine order=16; they are not fake transforms here.
     Per-type overrides in ``clean.types.<ft>`` (merged dicts) take precedence
     over the source defaults.
+
+    A type may declare ``extends: <other fetch type>`` to inherit that type's
+    merged rules (source defaults included) before its own overrides apply.
+    This exists so snapshot variants that differ only in fetch shape -- e.g.
+    ``stock_index_global_single`` vs ``stock_index_global_hist`` -- share one
+    copy of the mapping rather than duplicating it and silently drifting when
+    one side is corrected.
     """
     source_field = get_config(f"adapter.{source.lower()}.clean.field") or {}
     per_type = get_config(
         f"adapter.{source.lower()}.clean.types.{fetch_type}"
     ) or {}
+
+    inherited: Dict[str, Any] = {}
+    parent = per_type.get("extends") if isinstance(per_type, dict) else None
+    if parent:
+        chain = set(_seen or ())
+        chain.add(fetch_type)
+        if str(parent) in chain:
+            raise ConfigError(
+                f"clean.types.{fetch_type} extends cycle: "
+                + " -> ".join(sorted(chain)) + f" -> {parent}"
+            )
+        chain.add(str(parent))
+        inherited = clean_field_rules(source, str(parent), _seen=chain)
+
     merged: Dict[str, Any] = {}
     for key in (
         "mapping",
@@ -199,6 +223,8 @@ def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
         "context",
     ):
         base = dict(source_field.get(key) or {}) if isinstance(source_field, dict) else {}
+        if inherited:
+            base.update(inherited.get(key) or {})
         if isinstance(per_type, dict):
             override = per_type.get(key)
             if isinstance(override, dict):
