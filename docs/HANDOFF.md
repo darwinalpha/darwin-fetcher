@@ -153,9 +153,13 @@ tests/
 
 - 路径：`{raw_dir}/{source}/{path_dir}/{filename}.parquet`，`raw_dir = ${root.storage.data}/raw`。
 - `path_dir` 公共模板含 `{source}`，**不含 `{year}`**：
-  - daily/single/meta：`{source}/{type}/{date_c}`
+  - daily/single/meta（声明 `--date`）：`{source}/{type}/{date_c}`
   - hist：`{source}/{type}/{start_date_c}_{end_date_c}`
+  - 快照类（不声明 `--date`，meta/single）：`{source}/{type}/{datex_c}`
 - `filename`：daily=`{date_c}`、hist/single=`{symbol}`、meta=`{type}`。
+- **日期占位符分两组**（详见 §11.11）：`date` 系列是**交易日**（`date`/`date_c`/
+  `start_date`/`end_date`/`start_date_ms`/`end_date_ms`，UTC+8 毫秒界）；`datex`
+  系列是**运行日**（`datex`/`datex_c`/`datex_ms`/`datex_ms_end`，交易所当地时区）。
 - 每个 parquet 旁有 `<parquet>.meta.json`（manifest 扁平字段 + `schema_version="1"`），字段含 `run_id`、`status`、`exit_code`、`rows`、`columns`、`params`（仅 fetch 参数）、`data_hash`、`data_size_bytes`、`started_at`、`finished_at`、`duration_seconds`；**不存路径、不存 wrapper 参数**（D23）。
 - writer 通用修复：非默认索引先 `reset_index()`；列名写盘/manifest 前统一 `str(c)`（解决 yfinance financials 的 `Timestamp` 列名导致 JSON 序列化失败）。
 
@@ -945,3 +949,55 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
   AAPL ×1（标准前复权）。**证明该思路可得正确 adj_factor**。
 - **口径**：前复权最新=1、历史<1，与 ftshare 后复权 `ex_adj_factor` 方向相反，select 需统一。
 - **待办**：select 引擎实现 + `adj_factor` 派生（与 tickflow HK 同批）。
+
+### 11.10 meta 类型 path_dir 对齐（2026-12-04，方案已被 §11.11 取代）
+
+- **问题**：`adapters/finzdata.json`（profile/fundamentals）与 `adapters/yfinance.json`
+  （info/financials）4 个 meta 类型在 `fa47eab` 起把 `path_dir` 覆盖成
+  `{source}/{type}`，丢了日期目录，与 §4.4 公共契约
+  `{source}/{type}/{date_c}` 不一致；clean 侧 `date_key = data_path.parent.name`
+  会取到类型名而非日期。
+- **修正（2026-12-04 初版）**：删除 4 处覆盖，恢复继承 `defaults.meta`/`defaults.single`。
+  该版本让这 4 个类型共用 `{date_c}`，等于把"抓取时刻的快照"当成"某交易日的数据"，
+  **语义错配**——已在 §11.11 改为 `{datex_c}`（运行日）。
+- **保留结论**：这 4 个类型 `cli_args` 仅 `["symbol"]`，不声明 `--date`，因此不应
+  拥有默认交易日；缺 `--date` 时给默认日期的逻辑改为按 `cli_args` 门控（§11.11）。
+
+### 11.11 `date` 与 `datex` 的语义分工（2026-12-04）
+
+**两个正交的日期概念**，配置里各司其职：
+
+| 概念 | 占位符 | 语义 | 何时由谁决定 |
+|---|---|---|---|
+| `date` | `date` / `date_c` / `start_date` / `end_date` / `start_date_ms` / `end_date_ms` | **交易日**：可复现、可回测的数据切片 | 用户显式传 `--date`；类型在 `cli_args` 声明了 `date` 且用户省略时，取该交易所**最近可用交易日** |
+| `datex` | `datex` / `datex_c` / `datex_ms` / `datex_ms_end` | **运行日**：脚本执行那一刻的交易所当地日期 | 永远有值，与命令行无关；按交易所时区计算 |
+
+- **为什么需要 `datex`**：profile / info / financials 这类快照描述的是"我们去看的那
+  一刻世界长什么样"，不是"某个交易日的数据"。用 `date_c` 会把两种语义混在一起。
+  `datex` 与命令行解耦、恒有值、每天一份，天然适合做幂等的快照目录键。
+- **默认日期按 `cli_args` 门控**：`ensure_default_date_in_params(params, *,
+  cli_args=..., exchange=..., download_date=...)` 只在类型 `cli_args` 含 `date`
+  时注入 `last_trading_day(exchange=exchange)`（对齐 old-fetch 把默认日期挂在
+  `date` 参数 Action 上的设计）。hist 类型 `cli_args` 是
+  `["symbol","start_date","end_date"]`，不会被塞进一个多余的 `date`。
+- **交易所决定交易日与时区**：`adapters/{source}.json` 每个类型的 `exchange` 字段
+  （`SSE` / `HKEX` / `NYSE`）此前只是声明、无人消费；现在它有两个消费方：
+  1. `last_trading_day(exchange=...)`——同一时刻 CN 已收盘而 US 仍在交易，
+     两地"最近可用交易日"本就不同（2026-12-04 19:30 北京时间：SSE=12-04，
+     NYSE=12-03，因为美股当日 05:00 CST 才收盘+3h 就绪）。
+  2. `datex` 的时区——`datex_ms` 是交易所当地 00:00:00.000，与恒定 UTC+8 的
+     `start_date_ms`/`end_date_ms` 不同（12 月纽约与上海相差 13 小时）。
+  美股类型统一 `exchange: "NYSE"`，港股 `HKEX`，A 股沿用 `SSE`。
+- **4 个快照类型改用 `{datex_c}`**：`finzdata.stock_us_profile`、
+  `finzdata.stock_us_fundamentals`、`yfinance.stock_us_info`、
+  `yfinance.stock_us_financials`——它们不声明 `--date`，路径改为
+  `{source}/{type}/{datex_c}`，`filename` 仍为 `{symbol}`。
+- **两端一致性**：wrapper 的 `resolve-paths` 与真正的 fetch 是两个进程。TSV 扩展为
+  6 列（`data_rel  manifest_rel  date_key  filename  datex  resolved_date`），
+  wrapper 把 `datex` 通过环境变量 `DFX_DATEX` 传给 fetch 进程，并在用户省略
+  `--date` 时采用解析出的 `resolved_date` 重新传参。这样即便运行跨越当地零点，
+  文件目录、checkpoint 与 manifest 也不会错位。
+- **验证**：unit 102 绿（新增 `tests/unit/test_dates.py`）；
+  `stock_us_profile --symbol AAPL` 无 `--date` → `.../20261204/AAPL.parquet`
+  （datex=2026-12-04，NYSE 当地日）；`massive stock_us_daily` 无 `--date` →
+  `.../20261203/...`（NYSE 最近可用交易日，与 CN 的 12-04 不同）。

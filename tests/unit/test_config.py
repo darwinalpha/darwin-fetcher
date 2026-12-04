@@ -115,14 +115,22 @@ def test_finzdata_types():
     assert cfg["kwargs"]["adjust"] == "all"
     assert config.setting("adapter.finzdata.fetch.rate_limit.interval") == 0
     assert "stock_us_daily" not in config.list_types("finzdata")
-    # Static metadata types have no date dependency.
+    # Metadata types declare only --symbol, so no --date exists for them: they
+    # are snapshots of "now" and key their path by {datex_c} (run day).
     profile = config.type_config("finzdata", "stock_us_profile")
     assert profile["cli_args"] == ["symbol"]
-    assert profile["path_dir"] == "{source}/{type}"
+    assert profile["path_dir"] == "{source}/{type}/{datex_c}"
     assert profile["filename"] == "{symbol}"
+    assert profile["exchange"] == "NYSE"
     fundamentals = config.type_config("finzdata", "stock_us_fundamentals")
     assert fundamentals["cli_args"] == ["symbol"]
+    assert fundamentals["path_dir"] == "{source}/{type}/{datex_c}"
+    assert fundamentals["exchange"] == "NYSE"
     assert fundamentals["kwargs"]["ticker"] == "{symbol}"
+    # The remaining US types keep the trading-day layout but run on the NYSE
+    # calendar, so their default trading day follows the US session.
+    assert config.type_config("finzdata", "stock_us_adj_hist")["exchange"] == "NYSE"
+    assert config.type_config("finzdata", "stock_us_valuation")["exchange"] == "NYSE"
 
 
 def test_yfinance_types():
@@ -144,12 +152,17 @@ def test_yfinance_types():
     # 1-minute bars are configured but disabled.
     assert config.type_config("yfinance", "stock_us_1m")["enabled"] is False
     assert config.type_config("yfinance", "stock_us_1m")["kwargs"]["interval"] == "1m"
-    # Static metadata types have no date dependency.
+    # Metadata types declare only --symbol, so they are keyed by the run day
+    # ({datex_c}) rather than a trading day.
     info = config.type_config("yfinance", "stock_us_info")
     assert info["method"] == "info"
     assert info["cli_args"] == ["symbol"]
-    assert info["path_dir"] == "{source}/{type}"
+    assert info["path_dir"] == "{source}/{type}/{datex_c}"
     assert info["filename"] == "{symbol}"
+    assert info["exchange"] == "NYSE"
+    financials = config.type_config("yfinance", "stock_us_financials")
+    assert financials["path_dir"] == "{source}/{type}/{datex_c}"
+    assert financials["exchange"] == "NYSE"
 
 
 def test_auth_config():
@@ -168,6 +181,46 @@ def test_cli_args_contains_core_params():
     args = config.cli_args()
     for name in ("source", "type", "date", "root", "overwrite", "dry-run", "list-types"):
         assert name in args
+
+
+def test_exchange_declares_the_market_of_each_type():
+    # The exchange selects the trading calendar (default trading day) and the
+    # timezone the {datex} run day is expressed in.
+    for source, fetch_type in [
+        ("ohlcvault", "stock_us_daily"),
+        ("massive", "stock_us_daily"),
+        ("massive", "stock_us_hist"),
+        ("yfinance", "stock_us_daily"),
+        ("yfinance", "stock_us_hist"),
+        ("finzdata", "stock_us_adj_hist"),
+    ]:
+        assert config.type_config(source, fetch_type)["exchange"] == "NYSE", fetch_type
+    for source, fetch_type in [
+        ("ohlcvault", "stock_hk_daily"),
+        ("ohlcvault", "stock_hk_hist"),
+        ("tickflow", "stock_hk_hist"),
+        ("tickflow", "stock_hk_adj_hist"),
+    ]:
+        assert config.type_config(source, fetch_type)["exchange"] == "HKEX", fetch_type
+    # CN sources keep the SSE default.
+    assert config.type_config("baostock", "stock_daily")["exchange"] == "SSE"
+    assert config.type_config("tushare", "stock_daily")["exchange"] == "SSE"
+    assert config.type_config("zzshare", "stock_uplimit_daily")["exchange"] == "SSE"
+
+
+def test_snapshot_types_key_their_path_by_run_day():
+    # A type without --date is a snapshot of "now": it keys the path by
+    # {datex_c} so it never collides with a trading-day directory.
+    for source, fetch_type in [
+        ("finzdata", "stock_us_profile"),
+        ("finzdata", "stock_us_fundamentals"),
+        ("yfinance", "stock_us_info"),
+        ("yfinance", "stock_us_financials"),
+    ]:
+        cfg = config.type_config(source, fetch_type)
+        assert "date" not in (cfg.get("cli_args") or []), fetch_type
+        assert cfg["path_dir"] == "{source}/{type}/{datex_c}", fetch_type
+        assert cfg["filename"] == "{symbol}", fetch_type
 
 
 def test_unknown_type_returns_empty():

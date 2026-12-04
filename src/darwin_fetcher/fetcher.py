@@ -45,6 +45,8 @@ from .request import (
     build_request,
     canonicalize_param_keys,
     compact_dates_in_params,
+    ensure_datex_in_params,
+    ensure_default_date_in_params,
     ensure_year_month_in_params,
     expand_date_range_in_params,
     normalize_dates_in_params,
@@ -88,7 +90,10 @@ def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:
 
 
 def _params_for_paths(
-    args: Dict[str, Any], source: str, fetch_type: str
+    args: Dict[str, Any],
+    source: str,
+    fetch_type: str,
+    type_config: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Normalize CLI args into the template context used for path rendering.
 
@@ -103,10 +108,18 @@ def _params_for_paths(
     # Path templates legitimately reference {source} and {type}.
     params["source"] = source
     params["type"] = fetch_type
+    cfg = type_config if type_config is not None else config.type_config(source, fetch_type)
+    exchange = cfg.get("exchange")
+    params = ensure_default_date_in_params(
+        params,
+        cli_args=cfg.get("cli_args") or [],
+        exchange=exchange,
+    )
     params = normalize_dates_in_params(params)
     params = expand_date_range_in_params(params)
     params = ensure_year_month_in_params(params)
     params = compact_dates_in_params(params)
+    params = ensure_datex_in_params(params, exchange=exchange)
     return params
 
 
@@ -175,7 +188,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
         # before any auth/network work, so fetch_wrapper.sh can locate the
         # manifest and checkpoint coordinates without duplicating the path
         # templates in bash.
-        params_for_paths = _params_for_paths(args, source, fetch_type)
+        params_for_paths = _params_for_paths(args, source, fetch_type, type_config)
         data_path, manifest_path = resolve_paths(
             params=params_for_paths,
             type_config=type_config,
@@ -190,6 +203,10 @@ def run_fetch(args: Dict[str, Any]) -> int:
             except ValueError:
                 return p.as_posix()
 
+        # The trailing datex / date fields let the shell wrapper pin both the
+        # run day and the resolved trading day for the fetching process, so a
+        # run that straddles local midnight still resolves to a single
+        # {datex_c} directory and a single trading day.
         print(
             "\t".join(
                 [
@@ -197,6 +214,8 @@ def run_fetch(args: Dict[str, Any]) -> int:
                     _rel(manifest_path),
                     data_path.parent.name,
                     data_path.stem,
+                    str(params_for_paths.get("datex") or ""),
+                    str(params_for_paths.get("date") or ""),
                 ]
             )
         )
@@ -222,7 +241,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
 
     try:
         # Build request from normalized + rendered params.
-        params_for_paths = _params_for_paths(args, source, fetch_type)
+        params_for_paths = _params_for_paths(args, source, fetch_type, type_config)
 
         rate_limit_cfg = {}
         source_cfg = config.setting(f"adapter.{source}.fetch", {}) or {}

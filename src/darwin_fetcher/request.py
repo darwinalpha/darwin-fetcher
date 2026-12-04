@@ -3,19 +3,22 @@
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import date, timedelta
 from typing import Any, Dict
 
 from darwin_calendar import (
     DATES_LIST,
+    compact_date,
     date_to_millis_end,
     date_to_millis_start,
 )
 from darwin_collector import CollectRequest, Policies
 from darwin_collector.policies import RateLimitPolicy
 
-from .dates import normalize_date_input
+from .constants import DATEX_ENV
+from .dates import last_trading_day, normalize_date_input, run_date_params
 from .errors import ConfigError
 
 _PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
@@ -25,6 +28,64 @@ _PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
 # end_date. ``year`` and ``month`` may stay non-ISO (e.g. "2026", "2026-11"),
 # so normalization is best-effort per key.
 DATES_KEYS: tuple[str, ...] = tuple(DATES_LIST)
+
+
+def ensure_default_date_in_params(
+    params: Dict[str, Any],
+    *,
+    cli_args: Any = None,
+    exchange: str | None = None,
+    download_date: str | None = None,
+) -> Dict[str, Any]:
+    """Fill ``date`` with the last trading day when the caller omitted ``--date``.
+
+    The default only applies to types that *declare* ``date`` in their
+    ``cli_args`` -- the reference implementation (old-fetch) attaches the
+    default-date action to the ``date`` argument, so a type that never
+    declares ``--date`` must not grow one implicitly. Types without ``date``
+    are snapshot/meta types; they key their paths by ``{datex_c}`` (the run
+    day) instead.
+
+    ``exchange`` selects the trading calendar: the last *available* trading
+    day differs per market, because the CN and US sessions of the same
+    calendar day become ready at different times.
+    """
+    result = dict(params)
+    if result.get("date"):
+        return result
+    declared = list(cli_args or [])
+    if "date" not in declared:
+        return result
+    result["date"] = download_date or last_trading_day(exchange=exchange)
+    return result
+
+
+def ensure_datex_in_params(
+    params: Dict[str, Any],
+    *,
+    exchange: str | None = None,
+    run_date: str | None = None,
+) -> Dict[str, Any]:
+    """Add the run-day placeholders (``datex`` family) to the template context.
+
+    ``datex``/``datex_c``/``datex_ms``/``datex_ms_end`` describe *when the
+    script ran* in the exchange's timezone and are independent of the CLI
+    ``--date`` argument. ``run_date`` pins the day explicitly; otherwise the
+    day is taken from the ``DFX_DATEX`` environment variable (set by the shell
+    wrapper so the resolving and fetching processes agree) and finally from
+    the wall clock.
+    """
+    result = dict(params)
+    day = run_date or os.environ.get(DATEX_ENV) or None
+    if day:
+        try:
+            compact_date(day)
+        except (TypeError, ValueError):
+            # An unusable override must not break the run: fall back to the
+            # wall clock rather than failing the whole unit.
+            day = None
+    result.update(run_date_params(exchange, day=day))
+    return result
 
 
 def canonicalize_param_keys(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -179,10 +240,17 @@ def build_request(
         for key, value in canonicalize_param_keys(cli_args).items()
         if value is not None and key not in ("source", "type", "root")
     }
+    exchange = type_config.get("exchange")
+    params = ensure_default_date_in_params(
+        params,
+        cli_args=type_config.get("cli_args") or [],
+        exchange=exchange,
+    )
     params = normalize_dates_in_params(params)
     params = expand_date_range_in_params(params)
     params = ensure_year_month_in_params(params)
     params = compact_dates_in_params(params)
+    params = ensure_datex_in_params(params, exchange=exchange)
     params = ensure_exclusive_end_in_params(params)
     params = ensure_millis_in_params(params)
 
@@ -205,6 +273,8 @@ def build_request(
 
 __all__ = [
     "DATES_KEYS",
+    "ensure_default_date_in_params",
+    "ensure_datex_in_params",
     "canonicalize_param_keys",
     "normalize_dates_in_params",
     "expand_date_range_in_params",

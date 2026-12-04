@@ -15,6 +15,7 @@
         "merge": "${this.fetch.defaults.daily}",
         "help": "All HK instruments' daily K line for one date (primary HK source)",
         "method": "cross_section",
+        "exchange": "HKEX",
         "kwargs": {
           "_market": "hk",
           "_date": "{date_c}"
@@ -24,6 +25,7 @@
         "merge": "${this.fetch.defaults.hist}",
         "help": "One HK instrument's daily history (primary HK source)",
         "method": "daily",
+        "exchange": "HKEX",
         "kwargs": {
           "_code": "{symbol}",
           "start": "{start_date_c}",
@@ -34,6 +36,7 @@
         "merge": "${this.fetch.defaults.daily}",
         "help": "All US stocks' daily cross-section for one date (backup source; massive is primary)",
         "method": "cross_section",
+        "exchange": "NYSE",
         "kwargs": {
           "_market": "us",
           "_date": "{date_c}"

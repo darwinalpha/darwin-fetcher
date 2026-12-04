@@ -15,6 +15,7 @@
         "merge": "${this.fetch.defaults.daily}",
         "help": "US stocks + ETFs daily cross-section: raw OHLCV plus Adj Close (adj factor = Adj Close / Close); --symbol is a comma-separated ticker list (wide table)",
         "method": "download",
+        "exchange": "NYSE",
         "cli_args": ["date", "symbol"],
         "kwargs": {
           "tickers": "{symbol}",
@@ -29,6 +30,7 @@
         "merge": "${this.fetch.defaults.hist}",
         "help": "One US ticker's daily history (raw Close + Adj Close via auto_adjust=false)",
         "method": "history",
+        "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
         "kwargs": {
           "symbol": "{symbol}",
@@ -44,6 +46,7 @@
         "help": "One US ticker's 1-minute bars (last ~30 days only; Yahoo limit)",
         "enabled": false,
         "method": "history",
+        "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
         "kwargs": {
           "symbol": "{symbol}",
@@ -55,10 +58,11 @@
       },
       "stock_us_info": {
         "merge": "${this.fetch.defaults.single}",
-        "help": "One US ticker's company profile (189 fields: sector, industry, country, IPO, market cap, ...)",
+        "help": "One US ticker's company profile (189 fields: sector, industry, country, IPO, market cap, ...); a snapshot of now, so the path is keyed by {datex_c} (run day, NYSE timezone) rather than a trading day",
         "method": "info",
+        "exchange": "NYSE",
         "cli_args": ["symbol"],
-        "path_dir": "{source}/{type}",
+        "path_dir": "{source}/{type}/{datex_c}",
         "filename": "{symbol}",
         "loop": "loop_symbols_from_stock_code",
         "kwargs": {
@@ -69,6 +73,7 @@
         "merge": "${this.fetch.defaults.hist}",
         "help": "One US ticker's dividends and stock splits (actions)",
         "method": "actions",
+        "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
         "kwargs": {
           "symbol": "{symbol}",
@@ -78,10 +83,11 @@
       },
       "stock_us_financials": {
         "merge": "${this.fetch.defaults.single}",
-        "help": "One US ticker's annual financial statements (income, balance sheet, cash flow)",
+        "help": "One US ticker's annual financial statements (income, balance sheet, cash flow); a snapshot of now, so the path is keyed by {datex_c} (run day, NYSE timezone) rather than a trading day",
         "method": "financials",
+        "exchange": "NYSE",
         "cli_args": ["symbol"],
-        "path_dir": "{source}/{type}",
+        "path_dir": "{source}/{type}/{datex_c}",
         "filename": "{symbol}",
         "loop": "loop_symbols_from_stock_code",
         "kwargs": {

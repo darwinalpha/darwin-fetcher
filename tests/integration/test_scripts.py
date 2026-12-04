@@ -23,6 +23,8 @@ SCRIPTS = REPO / "scripts"
 STUB = r"""#!/usr/bin/env bash
 # Stub darwin-fetch: resolves paths for daily cross-section types only and
 # simulates fetch outcomes driven by STUB_EXIT / STUB_ROWS / STUB_STATUS.
+# The resolve-paths TSV mirrors the real contract: data_rel, manifest_rel,
+# date_key, filename, datex, resolved date.
 set -u
 MODE=""; DATE=""; ROOT="."
 while [ $# -gt 0 ]; do
@@ -33,22 +35,30 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-DATE_C="${DATE//-/}"
+RESOLVED_DATE="$DATE"
+if [ -z "$DATE" ]; then
+  # The real python tier defaults --date to the last trading day of the
+  # type's exchange.
+  RESOLVED_DATE="2026-12-04"
+fi
+DATE_C="${RESOLVED_DATE//-/}"
 DATA_REL="data/raw/baostock/stock_daily/${DATE_C}/${DATE_C}.parquet"
 MANIFEST_REL="${DATA_REL}.meta.json"
 if [ "$MODE" = "paths" ]; then
-  printf '%s\t%s\t%s\t%s\n' "$DATA_REL" "$MANIFEST_REL" "$DATE_C" "$DATE_C"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$DATA_REL" "$MANIFEST_REL" "$DATE_C" "$DATE_C" \
+    "${STUB_DATEX:-2026-12-04}" "$RESOLVED_DATE"
   exit 0
 fi
 # fetch mode: count invocations, then honor the protocol
 mkdir -p "$ROOT"
 echo "fetch ${DATE_C}" >> "$ROOT/.stub_calls"
+echo "${DFX_DATEX:-none}" >> "$ROOT/.stub_datex"
 if [ "${STUB_EXIT:-0}" = "130" ]; then exit 130; fi
 if [ "${STUB_EXIT:-0}" = "6" ]; then exit 6; fi  # parquet existed: manifest untouched
 if [ "${STUB_EXIT:-0}" = "2" ]; then echo "stub config error" >&2; exit 2; fi
 mkdir -p "$ROOT/$(dirname "$MANIFEST_REL")"
 printf '{"schema_version": "1", "status": "%s", "exit_code": %s, "rows": %s, "params": {"source": "baostock", "type": "stock_daily", "date": "%s"}, "data_hash": "sha256:stub", "error": ""}\n' \
-  "${STUB_STATUS:-success}" "${STUB_EXIT:-0}" "${STUB_ROWS:-5}" "$DATE" \
+  "${STUB_STATUS:-success}" "${STUB_EXIT:-0}" "${STUB_ROWS:-5}" "$RESOLVED_DATE" \
   > "$ROOT/$MANIFEST_REL"
 exit "${STUB_EXIT:-0}"
 """
@@ -401,6 +411,33 @@ class TestWrapper:
         r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27", ["--dry-run"]), env=env)
         assert r.returncode == 0
         assert not (root / "data/done").exists()
+
+    def test_wrapper_adopts_resolved_date_when_date_omitted(self, tmp_path, stub_bin, env):
+        # The python tier defaults --date to the last trading day. The wrapper
+        # must adopt that day so the unit tag, the fetch invocation and the
+        # checkpoint all refer to the same day.
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.WRAPPER,
+            "--source", "baostock", "--type", "stock_daily",
+            "--root", root.as_posix(), env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "WRAPPER_RESULT\t0\tdone.\tbaostock/stock_daily@2026-12-04" in r.stdout
+        done = root / "data/done/fetch/baostock/stock_daily/20261204/done.20261204.json"
+        assert done.is_file()
+        # The fetch invocation carried the adopted date, not an empty one.
+        assert (root / ".stub_calls").read_text(encoding="utf-8").strip() == "fetch 20261204"
+
+    def test_wrapper_pins_run_day_for_the_fetch_process(self, tmp_path, stub_bin, env):
+        # The resolve-paths process and the fetch process are separate; the
+        # wrapper hands the run day over so a run straddling local midnight
+        # still writes into a single {datex_c} directory.
+        root = tmp_path / "root"; root.mkdir()
+        env["STUB_DATEX"] = "2026-01-02"
+        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        assert r.returncode == 0, r.stderr
+        assert (root / ".stub_datex").read_text(encoding="utf-8").strip() == "2026-01-02"
 
 
 class TestEvents:

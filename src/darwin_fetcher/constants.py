@@ -23,6 +23,11 @@ EXIT_INTERRUPTED = 130  # KeyboardInterrupt
 SCHEMA_VERSION = "1"
 MANIFEST_SUFFIX = ".meta.json"
 
+#: Environment variable carrying the run day (ISO) from the path-resolving
+#: process to the fetching process, so both agree on ``{datex_c}`` even when
+#: they straddle local midnight. Internal plumbing -- not a CLI argument.
+DATEX_ENV = "DFX_DATEX"
+
 PACKAGE_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = PACKAGE_DIR / "config"
 SHARE_DIR = PACKAGE_DIR / "share"
@@ -43,6 +48,7 @@ __all__ = [
     "EXIT_INTERRUPTED",
     "SCHEMA_VERSION",
     "MANIFEST_SUFFIX",
+    "DATEX_ENV",
     "PACKAGE_DIR",
     "CONFIG_DIR",
     "SHARE_DIR",

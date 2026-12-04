@@ -10,11 +10,76 @@ from darwin_fetcher.request import (
     build_request,
     canonicalize_param_keys,
     compact_dates_in_params,
+    ensure_datex_in_params,
+    ensure_default_date_in_params,
     ensure_exclusive_end_in_params,
     ensure_year_month_in_params,
     normalize_dates_in_params,
     render_template,
 )
+
+
+def test_ensure_default_date_when_missing():
+    # Only types that declare --date get the default trading day; an injected
+    # download_date keeps the test deterministic.
+    params = ensure_default_date_in_params(
+        {"symbol": "AAPL"}, cli_args=["date"], download_date="2026-12-04"
+    )
+    assert params["date"] == "2026-12-04"
+    assert params["symbol"] == "AAPL"
+
+
+def test_ensure_default_date_skipped_when_type_has_no_date():
+    # A type that never declares --date (snapshot/meta) must not grow one:
+    # its path is keyed by {datex_c} instead.
+    params = ensure_default_date_in_params(
+        {"symbol": "AAPL"}, cli_args=["symbol"], download_date="2026-12-04"
+    )
+    assert "date" not in params
+
+
+def test_ensure_default_date_keeps_explicit_date():
+    params = ensure_default_date_in_params(
+        {"date": "2026-11-27", "symbol": "AAPL"},
+        cli_args=["date"],
+        download_date="2026-12-04",
+    )
+    assert params["date"] == "2026-11-27"
+
+
+def test_ensure_default_date_is_exchange_aware():
+    # The US session of a calendar day is not finished when the CN one is, so
+    # the two markets legitimately report different latest-available days.
+    cn = ensure_default_date_in_params({}, cli_args=["date"], exchange="SSE")
+    us = ensure_default_date_in_params({}, cli_args=["date"], exchange="NYSE")
+    assert len(cn["date"]) == len(us["date"]) == 10
+    assert cn["date"] >= us["date"]
+
+
+def test_ensure_datex_in_params_is_exchange_aware():
+    params = ensure_datex_in_params({}, exchange="SSE")
+    assert set(params) == {"datex", "datex_c", "datex_ms", "datex_ms_end"}
+    # The millisecond bounds differ even when the calendar day coincides:
+    # SSE starts the day at UTC+8, NYSE at UTC-5.
+    assert params["datex_ms_end"] - params["datex_ms"] == 86_399_999
+    nyse = ensure_datex_in_params({}, exchange="NYSE")
+    assert nyse["datex_ms"] != params["datex_ms"]
+    assert nyse["datex_ms_end"] - nyse["datex_ms"] == 86_399_999
+
+
+def test_ensure_datex_in_params_honours_env_override(monkeypatch):
+    monkeypatch.setenv("DFX_DATEX", "2026-01-02")
+    params = ensure_datex_in_params({}, exchange="NYSE")
+    assert params["datex"] == "2026-01-02"
+    assert params["datex_c"] == "20260102"
+
+
+def test_ensure_datex_in_params_ignores_unusable_env_override(monkeypatch):
+    # A malformed override must not break the unit: it falls back to the clock.
+    monkeypatch.setenv("DFX_DATEX", "not-a-date")
+    params = ensure_datex_in_params({}, exchange="NYSE")
+    assert len(params["datex"]) == 10
+    assert params["datex_c"].isdigit()
 
 
 def test_normalize_dates():

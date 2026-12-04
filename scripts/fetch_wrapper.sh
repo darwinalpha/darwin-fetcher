@@ -101,8 +101,25 @@ if ! resolved=$($DARWIN_FETCHER_BIN "${resolve_args[@]}" 2>/dev/null); then
   echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"
   exit 2
 fi
-IFS=$'\t' read -r DATA_REL MANIFEST_REL DATE_KEY FILENAME <<< "$resolved"
+IFS=$'\t' read -r DATA_REL MANIFEST_REL DATE_KEY FILENAME DATEX RESOLVED_DATE <<< "$resolved"
 [ -n "$DATE_KEY" ] || { echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"; exit 2; }
+
+# Pin the run day for the fetching process. Types whose path is keyed by
+# {datex_c} would otherwise re-derive it from the wall clock, and a run that
+# straddles local midnight would write the file under a different directory
+# than the one the checkpoint records.
+if [ -n "$DATEX" ]; then
+  export DFX_DATEX="$DATEX"
+fi
+
+# Adopt the resolved trading day -- the default the python tier applied when
+# the caller omitted --date -- so the unit tag, the fetch invocation and the
+# checkpoint all refer to the same day.
+if [ -z "$DATE" ] && [ -n "$RESOLVED_DATE" ]; then
+  DATE="$RESOLVED_DATE"
+  UNIT_TAG="${SOURCE}/${FTYPE}@${DATE}"
+  [ -n "$SYMBOL" ] && UNIT_TAG="${UNIT_TAG}@${SYMBOL}"
+fi
 
 DONE_BASE="$(dfx::done::base_path "$ROOT" "$SOURCE" "$FTYPE" "$DATE_KEY")"
 MANIFEST_ABS="$ROOT/$MANIFEST_REL"

@@ -144,6 +144,49 @@ def test_single_path_has_no_year_level(tmp_path, offline_manager):
     assert data.is_file()
 
 
+def test_snapshot_path_keys_by_run_day_without_cli_date(tmp_path, monkeypatch, capsys):
+    """A snapshot type declares only --symbol; its path is keyed by the run
+    day ({datex_c}) in the exchange's timezone, not by a trading day."""
+    monkeypatch.setenv("DFX_DATEX", "2026-12-04")
+    args = _args(
+        tmp_path,
+        source="finzdata",
+        type="stock_us_profile",
+        date=None,
+        symbol="AAPL",
+        **{"resolve-paths": True},
+    )
+    assert fetcher_module.run_fetch(args) == EXIT_OK
+    tsv = capsys.readouterr().out.rstrip("\n")
+    # data_rel  manifest_rel  date_key(=parent dir)  filename(=stem)  datex  date
+    assert tsv == (
+        "data/raw/finzdata/stock_us_profile/20261204/AAPL.parquet\t"
+        "data/raw/finzdata/stock_us_profile/20261204/AAPL.parquet.meta.json\t"
+        "20261204\tAAPL\t2026-12-04\t"
+    )
+
+
+def test_daily_path_defaults_to_exchange_trading_day(tmp_path, monkeypatch, capsys):
+    """A type that declares --date falls back to the last trading day of its
+    own market; the resolved date is reported so the wrapper can pin it."""
+    monkeypatch.setattr(
+        "darwin_fetcher.request.last_trading_day",
+        lambda exchange=None: "2026-12-04",
+    )
+    args = _args(
+        tmp_path,
+        source="baostock",
+        type="stock_daily",
+        date=None,
+        **{"resolve-paths": True},
+    )
+    assert fetcher_module.run_fetch(args) == EXIT_OK
+    tsv = capsys.readouterr().out.rstrip("\n").split("\t")
+    assert tsv[0] == "data/raw/baostock/stock_daily/20261204/20261204.parquet"
+    assert tsv[2] == "20261204"
+    assert tsv[5] == "2026-12-04"
+
+
 def test_python_tier_never_writes_done_tier(tmp_path, offline_manager):
     """Checkpoint ownership belongs to the shell wrapper, not Python.
 

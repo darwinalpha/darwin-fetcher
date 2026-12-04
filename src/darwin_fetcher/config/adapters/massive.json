@@ -16,6 +16,7 @@
         "merge": "${this.fetch.defaults.daily}",
         "help": "All US stocks' raw daily OHLCV for one date (grouped, one call)",
         "method": "grouped",
+        "exchange": "NYSE",
         "kwargs": {
           "date": "{date}",
           "adjusted": false,
@@ -26,6 +27,7 @@
         "merge": "${this.fetch.defaults.hist}",
         "help": "One US stock's raw daily history (adjusted=false)",
         "method": "aggs",
+        "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
         "kwargs": {
           "ticker": "{symbol}",
@@ -39,6 +41,7 @@
         "help": "US stock tickers metadata - superseded by darwin-symbols",
         "enabled": false,
         "method": "tickers",
+        "exchange": "NYSE",
         "kwargs": {
           "market": "stocks",
           "type": "CS",

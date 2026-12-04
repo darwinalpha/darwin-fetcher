@@ -17,6 +17,7 @@
         "merge": "${this.fetch.defaults.hist}",
         "help": "One HK instrument's daily history (unadjusted, adjust=none)",
         "method": "klines.get",
+        "exchange": "HKEX",
         "kwargs": {
           "symbol": "{symbol}",
           "period": "1d",
@@ -31,6 +32,7 @@
         "merge": "${this.fetch.defaults.hist}",
         "help": "One HK instrument's forward-adjusted daily history (adjust=forward; pairs with stock_hk_hist for select-stage adj_factor derivation)",
         "method": "klines.get",
+        "exchange": "HKEX",
         "kwargs": {
           "symbol": "{symbol}",
           "period": "1d",

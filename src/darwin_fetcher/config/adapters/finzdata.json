@@ -17,6 +17,7 @@
         "merge": "${this.fetch.defaults.hist}",
         "help": "One US stock's daily history with dividends+splits forward adjustment (adjust=all); REST per symbol, multi-key rotation. Pairs with massive stock_us_hist (raw) for select-stage adj_factor derivation",
         "method": "prices",
+        "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
         "kwargs": {
           "symbol": "{symbol}",
@@ -27,10 +28,11 @@
       },
       "stock_us_profile": {
         "merge": "${this.fetch.defaults.meta}",
-        "help": "One US stock's company profile (sector/industry/country/IPO)",
+        "help": "One US stock's company profile (sector/industry/country/IPO); a snapshot of now, so the path is keyed by {datex_c} (run day, NYSE timezone) rather than a trading day",
         "method": "profile",
+        "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
-        "path_dir": "{source}/{type}",
+        "path_dir": "{source}/{type}/{datex_c}",
         "filename": "{symbol}",
         "cli_args": ["symbol"],
         "kwargs": {
@@ -39,10 +41,11 @@
       },
       "stock_us_fundamentals": {
         "merge": "${this.fetch.defaults.meta}",
-        "help": "One US stock's SEC XBRL fundamentals as reported (concept optional)",
+        "help": "One US stock's SEC XBRL fundamentals as reported (concept optional); a snapshot of now, so the path is keyed by {datex_c} (run day, NYSE timezone) rather than a trading day",
         "method": "fundamentals",
+        "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
-        "path_dir": "{source}/{type}",
+        "path_dir": "{source}/{type}/{datex_c}",
         "filename": "{symbol}",
         "cli_args": ["symbol"],
         "kwargs": {
@@ -53,6 +56,7 @@
         "merge": "${this.fetch.defaults.hist}",
         "help": "One US stock's daily valuation metrics (market cap, PE/PB/PS, EV/EBITDA, div yield)",
         "method": "valuation",
+        "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
         "kwargs": {
           "ticker": "{symbol}",
