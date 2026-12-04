@@ -28,6 +28,15 @@
           "af": "adj_factor"
         },
         "transform": { "trade_date": { "action": "date_to_compact" } }
+      },
+      "stock_us_daily": {
+        "outputs": ["stk_ohlcv_us"],
+        "mapping": {
+          "d": "trade_date",
+          "volume": "volume",
+          "amount": "amount"
+        },
+        "transform": { "trade_date": { "action": "date_to_compact" } }
       }
     }
   }

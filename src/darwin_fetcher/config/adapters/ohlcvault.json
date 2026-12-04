@@ -29,6 +29,15 @@
           "start": "{start_date_c}",
           "end": "{end_date_c}"
         }
+      },
+      "stock_us_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All US stocks' daily cross-section for one date (backup source; massive is primary)",
+        "method": "cross_section",
+        "kwargs": {
+          "_market": "us",
+          "_date": "{date_c}"
+        }
       }
     }
   }
