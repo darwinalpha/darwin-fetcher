@@ -48,6 +48,43 @@
           "page_size": 2000
         }
       },
+      "stock_em_flow_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Eastmoney per-stock fund flow for one trading day (whole market, ~5.6k rows). Raw 'super_large_*' is the contract's 'xlarge_*', 'medium_*' is 'mid_*'",
+        "method": "eastmoney_stock_flow",
+        "kwargs": {
+          "trade_date": "{date_c}",
+          "page": 1,
+          "page_size": 200,
+          "all_pages": true,
+          "max_pages": 60
+        }
+      },
+      "stock_em_market_flow_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Eastmoney whole-market (SH+SZ) fund flow for one trading day: exactly one row, no pagination. Amounts arrive in 亿元, matching stk_market_flow; per-stock flows are in 元",
+        "method": "eastmoney_dapan_flow",
+        "kwargs": {
+          "trade_date": "{date_c}"
+        }
+      },
+      "stock_em_boards_meta": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Eastmoney concept board list (BK**** codes, ~477 rows, no parameters, current snapshot stored under the run date)",
+        "method": "eastmoney_concept_boards",
+        "kwargs": {}
+      },
+      "stock_em_board_members_meta": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Eastmoney board constituents for one board code (BK****). MANUAL_ONLY: the board code is an enum the batch tier cannot supply; iterate stk_pool codes externally",
+        "method": "eastmoney_board_constituents",
+        "cli_args": ["date", "board_code"],
+        "filename": "{board_code}",
+        "kwargs": {
+          "board_code": "{board_code}",
+          "date": "{date_c}"
+        }
+      },
       "stock_index_global_hist": {
         "merge": "${this.fetch.defaults.hist}",
         "loop": "loop_global_index_code",

@@ -85,7 +85,7 @@ def test_other_args_definitions():
 def test_sources():
     assert config.sources() == [
         "baostock", "tushare", "ohlcvault", "tickflow", "ftshare",
-        "massive", "finzdata", "yfinance", "zzshare",
+        "massive", "finzdata", "yfinance", "zzshare", "fuyao",
     ]
 
 
@@ -310,6 +310,9 @@ MANUAL_ONLY_TYPES = frozenset({
     ("zzshare", "stock_finance_pit_daily"),
     ("zzshare", "stock_ths_boards_meta"),
     ("zzshare", "stock_ths_board_members_meta"),
+    # Eastmoney board members: cli_args=[date, board_code]; the board code is
+    # an enum (BK****) batch expansion cannot pick, same shape as the THS one.
+    ("ftshare", "stock_em_board_members_meta"),
 })
 
 # What batch expansion can supply for each expansion shape.
@@ -463,3 +466,47 @@ def test_clean_d_file_stem_matches_contract_key():
         if keys != [path.stem]:
             problems.append(f"{path.name}: top-level keys {keys} != ['{path.stem}']")
     assert not problems, "clean.d file/key drift:/n" + "\n".join(problems)
+
+
+def test_fuyao_auth_uses_ths_token():
+    """The key is a long-lived .env entry (THS_TOKEN); the REST header is
+    X-api-key, so the credential field is `api_key`, not `token`."""
+    auth = config.auth_config("fuyao")
+    assert auth["env"] == "THS_TOKEN"
+    assert auth["cred_key"] == "api_key"
+    assert auth["required"] is True
+
+
+def test_fuyao_finance_types_fetch_full_history_per_symbol():
+    """Statements are per-symbol full-history pulls, not per-date slices: the
+    range in path_dir is only a storage key. limit=20 is the upstream ceiling
+    (default 4, max 20); range mode exists but caps at a 10-year window."""
+    for ftype in (
+        "stock_finance_income_hist",
+        "stock_finance_balance_hist",
+        "stock_finance_cashflow_hist",
+    ):
+        cfg = config.type_config("fuyao", ftype)
+        assert cfg["category"] == "hist"
+        assert cfg["loop"] == "loop_symbols_from_stock_code"
+        assert cfg["kwargs"]["thscode"] == "{symbol}"
+        assert cfg["kwargs"]["period"] == "annual"
+        assert cfg["kwargs"]["limit"] == 20
+
+
+def test_fuyao_adj_event_has_no_date_window():
+    """The event stream endpoint takes no start/end; passing the hist range
+    would be silently ignored upstream, so the kwargs must stay symbol-only."""
+    cfg = config.type_config("fuyao", "stock_adj_event_hist")
+    assert cfg["kwargs"] == {"thscode": "{symbol}"}
+
+
+def test_fuyao_hot_snapshot_keeps_filename_date_c():
+    """filename must stay {date_c}. The clean stage injects trade_date from
+    `unit`, which is the file stem: naming the file {type} made the middleware
+    write trade_date='stock_hot_daily' and the contract then failed."""
+    cfg = config.type_config("fuyao", "stock_hot_daily")
+    assert cfg["filename"] == "{date_c}"
+    assert cfg["cli_args"] == ["date"]
+    assert "loop" not in cfg
+    assert cfg["kwargs"] == {"period": "day", "limit": 100}

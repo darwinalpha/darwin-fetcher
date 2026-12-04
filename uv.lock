@@ -453,6 +453,23 @@ wheels = [
 ]
 
 [[package]]
+name = "darwin-cleaner"
+version = "0.4.5"
+source = { editable = "../darwin-cleaner" }
+dependencies = [
+    { name = "pandas" },
+    { name = "pyarrow" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pandas", specifier = ">=2.0" },
+    { name = "pyarrow", specifier = ">=12" },
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
+]
+provides-extras = ["test"]
+
+[[package]]
 name = "darwin-cli"
 version = "0.3.2"
 source = { registry = "https://pypi.org/simple" }
@@ -463,15 +480,18 @@ wheels = [
 
 [[package]]
 name = "darwin-collector"
-version = "0.1.4"
-source = { registry = "https://pypi.org/simple" }
+version = "0.2.0"
+source = { editable = "../darwin-collector" }
 dependencies = [
     { name = "pandas" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4b/c9/b4374c4c6154fa91e00d7b051cec1f80ac745822f989feef7b1c462302b7/darwin_collector-0.1.4.tar.gz", hash = "sha256:1258abfe65eb3ee36e4d8a16bacbc44911075a28be82961187e43883b4bc71e7", size = 36887, upload-time = "2026-11-29T05:38:56.212Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/16/04/36e926a4a451eb7db474e02b7ed50b38ca4120d13d96d6c544e09c48c60c/darwin_collector-0.1.4-py3-none-any.whl", hash = "sha256:89698107183ff472d3ffee92c1dbbb6c7f30a0ee4a5caa05dcdb034ad64ef0a5", size = 53546, upload-time = "2026-11-29T05:38:54.834Z" },
+
+[package.metadata]
+requires-dist = [
+    { name = "pandas", specifier = ">=2.0" },
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=7.0" },
 ]
+provides-extras = ["test"]
 
 [[package]]
 name = "darwin-config"
@@ -489,20 +509,24 @@ source = { editable = "." }
 dependencies = [
     { name = "baostock" },
     { name = "darwin-calendar" },
+    { name = "darwin-cleaner" },
     { name = "darwin-cli" },
     { name = "darwin-collector" },
     { name = "darwin-config" },
     { name = "darwin-logger" },
+    { name = "darwin-shell" },
     { name = "darwin-symbols" },
     { name = "finzdata" },
     { name = "ftshare" },
     { name = "ohlcvault", extra = ["pandas"] },
     { name = "pandas" },
     { name = "pyarrow" },
+    { name = "requests" },
     { name = "six" },
     { name = "tickflow" },
     { name = "tushare" },
     { name = "yfinance" },
+    { name = "zzshare" },
 ]
 
 [package.optional-dependencies]
@@ -515,10 +539,12 @@ test = [
 requires-dist = [
     { name = "baostock", specifier = ">=0.8.9,<0.10" },
     { name = "darwin-calendar", specifier = ">=0.1.0,<0.2" },
+    { name = "darwin-cleaner", editable = "../darwin-cleaner" },
     { name = "darwin-cli", specifier = ">=0.3.2,<0.4" },
-    { name = "darwin-collector", specifier = ">=0.1.4,<0.2" },
+    { name = "darwin-collector", editable = "../darwin-collector" },
     { name = "darwin-config", specifier = ">=0.3.3,<0.4" },
     { name = "darwin-logger", specifier = ">=0.1.4,<0.2" },
+    { name = "darwin-shell", editable = "../darwin-shell" },
     { name = "darwin-symbols", editable = "../darwin-symbols" },
     { name = "finzdata", specifier = ">=0.1.19" },
     { name = "ftshare" },
@@ -527,10 +553,12 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=14,<20" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
     { name = "pytest-cov", marker = "extra == 'test'", specifier = ">=5" },
+    { name = "requests", specifier = ">=2.31" },
     { name = "six", specifier = ">=1.16" },
     { name = "tickflow" },
     { name = "tushare", specifier = ">=1.2" },
     { name = "yfinance", specifier = ">=1.8.0" },
+    { name = "zzshare", specifier = ">=0.4.19" },
 ]
 provides-extras = ["test"]
 
@@ -538,10 +566,19 @@ provides-extras = ["test"]
 name = "darwin-logger"
 version = "0.1.4"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/68/b9/317fe26818b952f28a14f017b92eaa531be70fd0f0d644ae90934fa7dbde/darwin_logger-0.1.4.tar.gz", hash = "sha256:09ec4ccff645e6d3d9e383d6ad09de636f7b37c05ce461f8bda38ce2eca1ac77", size = 11691, upload-time = "2026-12-03T19:26:25.111601Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/68/b9/317fe26818b952f28a14f017b92eaa531be70fd0f0d644ae90934fa7dbde/darwin_logger-0.1.4.tar.gz", hash = "sha256:09ec4ccff645e6d3d9e383d6ad09de636f7b37c05ce461f8bda38ce2eca1ac77", size = 11691, upload-time = "2026-12-03T19:26:25.111Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/16/b4/8a2196aa48c850602c7e9b16f5a253e8c4add6adcd8d4f8b0b2d56bab3af/darwin_logger-0.1.4-py3-none-any.whl", hash = "sha256:83dd6f8a509e628ebf42802a52484954ab54cdb94205ef6928b55080bd122b41", size = 13640, upload-time = "2026-12-03T19:26:24.364391Z" },
+    { url = "https://files.pythonhosted.org/packages/16/b4/8a2196aa48c850602c7e9b16f5a253e8c4add6adcd8d4f8b0b2d56bab3af/darwin_logger-0.1.4-py3-none-any.whl", hash = "sha256:83dd6f8a509e628ebf42802a52484954ab54cdb94205ef6928b55080bd122b41", size = 13640, upload-time = "2026-12-03T19:26:24.364Z" },
 ]
+
+[[package]]
+name = "darwin-shell"
+version = "0.1.0"
+source = { editable = "../darwin-shell" }
+
+[package.metadata]
+requires-dist = [{ name = "pytest", marker = "extra == 'test'", specifier = ">=8" }]
+provides-extras = ["test"]
 
 [[package]]
 name = "darwin-symbols"
@@ -1506,4 +1543,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/c2/38/f249a2050ad1eea0bb364046153942e34abba95dd5520af199aed86fbb49/zstandard-0.25.0-cp314-cp314-win32.whl", hash = "sha256:da469dc041701583e34de852d8634703550348d5822e66a0c827d39b05365b12", size = 444513, upload-time = "2025-09-14T22:18:20.61Z" },
     { url = "https://files.pythonhosted.org/packages/3a/43/241f9615bcf8ba8903b3f0432da069e857fc4fd1783bd26183db53c4804b/zstandard-0.25.0-cp314-cp314-win_amd64.whl", hash = "sha256:c19bcdd826e95671065f8692b5a4aa95c52dc7a02a4c5a0cac46deb879a017a2", size = 516118, upload-time = "2025-09-14T22:18:17.849Z" },
     { url = "https://files.pythonhosted.org/packages/f0/ef/da163ce2450ed4febf6467d77ccb4cd52c4c30ab45624bad26ca0a27260c/zstandard-0.25.0-cp314-cp314-win_arm64.whl", hash = "sha256:d7541afd73985c630bafcd6338d2518ae96060075f9463d7dc14cfb33514383d", size = 476940, upload-time = "2025-09-14T22:18:19.088Z" },
+]
+
+[[package]]
+name = "zzshare"
+version = "0.4.19"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pandas" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0f/3a/7dab4fd4d6055ed7cb7dc2160dc6c09ee8b927fb508aba450dd126b40637/zzshare-0.4.19.tar.gz", hash = "sha256:54cb02fa2ec146ba821ebe10887c3c815dab34ca5651e024c55ae282fc6ee67e", size = 77347, upload-time = "2026-12-01T23:44:29.525Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e0/97/8d1d9c1fe9baa01daa54d827816a85f566048d75e5035f88ad1441c1805a/zzshare-0.4.19-py3-none-any.whl", hash = "sha256:cb10528193c84eb980486ef3e47669da968037189bdac400b4472b63a139f017", size = 45854, upload-time = "2026-12-01T23:44:28.346Z" },
 ]

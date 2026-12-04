@@ -9,7 +9,8 @@
     "massive",
     "finzdata",
     "yfinance",
-    "zzshare"
+    "zzshare",
+    "fuyao"
   ],
   "storage": {
     "raw_dir": "${root.storage.data}/raw",
@@ -20,7 +21,7 @@
       "source": {
         "type": "str",
         "required": true,
-        "help": "Data source: baostock, tushare, ohlcvault, tickflow, ftshare, massive, finzdata, or yfinance"
+        "help": "Data source (the configured source list is rendered at run time from fetcher.sources)"
       },
       "type": {
         "type": "str",

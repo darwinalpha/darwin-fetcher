@@ -1,0 +1,55 @@
+{
+  "help": "利润表契约（同花顺 fuyao 合并报表口径，按财年 FY）",
+  "stk_income": {
+    "enabled": true,
+    "help": "A 股合并利润表：每只股票每个财年一行。金额单位为报表币种（currency，一般为 CNY 元）。report_date 是披露日、period_end 是报告期截止日（均为毫秒戳）：对齐财报期用 period_end，判断该期数据最早何时可见用 report_date",
+    "output": [
+      "symbol",
+      "fiscal_year",
+      "fiscal_period",
+      "report_date",
+      "period_end",
+      "currency",
+      "operating_income",
+      "operating_costs",
+      "operating_expenses",
+      "sales_fee",
+      "manage_fee",
+      "rd_expense",
+      "operating_profit",
+      "interest_expenses",
+      "profit_total",
+      "income_tax_expense",
+      "net_profit",
+      "parent_holder_net_profit",
+      "basic_eps"
+    ],
+    "sort": {
+      "symbol": "ascending",
+      "report_date": "descending"
+    },
+    "fields": {
+      "symbol": { "type": "str", "help": "标的代码（thscode，如 600519.SH）" },
+      "fiscal_year": { "type": "int", "help": "财年" },
+      "fiscal_period": { "type": "str", "help": "财报期标签（FY=年报；季度口径同名字段）" },
+      "report_date": { "type": "timestamp_ms", "help": "财报披露日（毫秒戳）" },
+      "period_end": { "type": "timestamp_ms", "help": "报告期截止日（毫秒戳）" },
+      "currency": { "type": "str", "help": "报表币种" },
+      "operating_income": { "type": "float", "help": "营业总收入" },
+      "operating_costs": { "type": "float", "help": "营业成本" },
+      "operating_expenses": { "type": "float", "help": "营业总成本（含费用与税金）" },
+      "sales_fee": { "type": "float", "help": "销售费用" },
+      "manage_fee": { "type": "float", "help": "管理费用" },
+      "rd_expense": { "type": "float", "help": "研发费用" },
+      "operating_profit": { "type": "float", "help": "营业利润" },
+      "interest_expenses": { "type": "float", "help": "利息费用" },
+      "profit_total": { "type": "float", "help": "利润总额" },
+      "income_tax_expense": { "type": "float", "help": "所得税费用" },
+      "net_profit": { "type": "float", "help": "净利润（含少数股东损益）" },
+      "parent_holder_net_profit": { "type": "float", "help": "归属于母公司股东的净利润" },
+      "basic_eps": { "type": "float", "help": "基本每股收益（元）" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

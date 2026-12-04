@@ -1084,12 +1084,17 @@ hist 负责历史回补，single 负责每日增量（single 若靠 hist 聚合�
   period=single），与 hist 同段，过 D18 守门。
 - **契约复用**：同 `stk_index_ohlcv_global`。单日窗口不改变行形态，另立契约只会
   制造第二个 `close_prev` 派生规则。
-- **clean 规则用 `extends` 而非复制**：`clean_field_rules` 新增 type 级
-  `extends: <other fetch type>`，先继承父类型的合并结果（含 source 默认），再叠加
-  自身覆盖，带环检测。single 只写 `outputs` + `extends: stock_index_global_hist`。
-  意义在于那份 mapping 承载了三个已踩过的坑（`turnover→amount` 误伤、
-  `factor: 100` 二次放大、SDK 把数值序列化成字符串），复制一份后只要有人修正
-  一边，另一边就静默走错。
+- **clean 规则用配置层 `merge` 指令而非复制**：`clean.types.stock_index_global_single`
+  只写 `outputs` + `"merge": "${this.clean.types.stock_index_global_hist}"`，由
+  darwin-config 在装载期展开（同文件内 `this.` 引用），`clean_field_rules` 读到的是
+  已展开的完整声明，代码侧无需任何继承逻辑。意义在于那份 mapping 承载了三个已踩过的
+  坑（`turnover→amount` 误伤、`factor: 100` 二次放大、SDK 把数值序列化成字符串），
+  复制一份后只要有人修正一边，另一边就静默走错。
+  同一份文件里 `etf_adj_hist.mapping` 早已这样用 `${this.clean.field.mapping}`，
+  `extends` 是本项目自己发明的重复机制，已删除（配置层的事不应写在 fetcher 里）。
+  唯一无法用 `merge` 表达的是**跨文件**复用：`this.` 只在本文件内解析，而
+  `cleaner.clean_type.base` 在 `cleaner.json`、契约在 `clean.d/*.json`，故
+  `clean_type_config` 的 base 合并保留在代码里。
 - **`limit: 10` 而非 1**：单日窗口正常返回 1 行，10 行是留给"端点把 limit 当
   '最新 N 条'解释"的容错，不影响正确性。
 - **`rate_limit.interval = 2` 必须显式写**：同一端点，source 级 0.3s 会耗尽 key 池；
@@ -1107,5 +1112,276 @@ hist 负责历史回补，single 负责每日增量（single 若靠 hist 聚合�
   （`change == close - close_prev`、`change_pct/amplitude` 未被二次放大）。
   NDX 的 `amount` 为空，与 §11.12 记录的"12/16 指数无成交额"一致。
 - **测试**：unit 110 绿（新增 `test_ftshare_global_index_single_type`、
-  `test_build_rules_ftshare_global_single_extends_hist`、
-  `test_clean_rule_extends_cycle_is_rejected`）。
+  `test_build_rules_ftshare_global_single_merges_hist`、
+  `test_clean_type_merge_is_resolved_before_read`）。
+
+### 11.14 ftshare 未迁移类型清单（2026-12-04）
+
+对照 `old-fetch/src/darwin_fetch/adapters/ftshare/adapter.json`（20 个类型）与
+`config/adapters/ftshare.json`（5 个类型）求差：同名 2 个（`etf_hist` /
+`etf_adj_hist`），改名 3 个（`stock_realtime→stock_snapshot`、
+`stock_index_hist_global→stock_index_global_hist`、
+`stock_index_single_global→stock_index_global_single`），**剩余 15 个未在 ftshare 侧出现**。
+其中 4 个是 `enabled:true` 且 darwin-fetcher 无任何源等价（两个资金流 + 公司信息
++ 股票基础信息），是真正的功能缺口；其余 11 个或为 `enabled:false` 的备用形态，
+或职责已划归 darwin-symbols，或另有源覆盖（详见 §10.7 的 D20 拍板）。
+**表内 4 个东财类型已于同日迁入**（§11.15），`stock_corp` 仍待拍板。
+
+| old 类型 | 用途 | old 启用 | 产出契约 | 新侧等价能力 | 判定 |
+| --- | --- | --- | --- | --- | --- |
+| `stock_hist` | 单股历史日线（按月切片） | ✗ | stk_ohlcv / stk_turnover | baostock/tushare `stock_hist` | 无需迁移 |
+| `stock_index_hist` | A股指数日线 | ✗ | stk_index_ohlcv | baostock/tushare `stock_index_hist` | 无需迁移 |
+| `stock_index_single` | A股指数单日K | ✓ | stk_index_ohlcv | baostock/tushare `stock_index_single`（clean 输出为空） | 已有，契约未接 |
+| `stock_adj_daily` | 全市场单日复权因子 | ✓ | stk_adj | baostock/tushare `stock_adj_daily` | 无需迁移 |
+| `stock_adj_hist` | 单股复权因子历史 | ✗ | stk_adj | baostock（空）/tushare `stock_adj_hist` | 无需迁移 |
+| `stock_code` | 全市场股票基础信息（含退市） | ✓ | stk_code / stk_valuation / stk_scale / stk_st | 无（stk_code 无生产者） | 划归 darwin-symbols（D20） |
+| `stock_corp` | 公司信息（主营/产品/经营范围/概念） | ✓ | stk_corp / stk_valuation / stk_scale | 无（stk_corp 无生产者） | 待拍板 |
+| `stock_dapan_daily_eastmoney` | 东财大盘资金流 | ✓ | stk_market_flow | `stock_em_market_flow_daily` | 已迁移（§11.15） |
+| `stock_flow_daily_eastmoney` | 东财个股资金流 | ✓ | stk_flow | `stock_em_flow_daily` | 已迁移（§11.15） |
+| `stock_concept_boards_eastmoney` | 东财概念板块列表 | ✓ | stk_pool | `stock_em_boards_meta` | 已迁移（§11.15） |
+| `stock_board_constituents_eastmoney` | 东财板块成分股 | ✓ | stk_pool_member | `stock_em_board_members_meta` | 已迁移（§11.15） |
+| `stock_code_us` | 全市场美股列表 | ✗ | stk_code | massive `stock_us_code_meta`（无 clean 映射） | 半接 |
+| `stock_hist_us` | 美单股日K（3 天切片） | ✗ | stk_ohlcv_us | massive/yfinance/ohlcvault 均有 | 无需迁移 |
+| `stock_single_us` | 美单股单日K | ✗ | stk_ohlcv_us | massive/yfinance `stock_us_daily` | 无需迁移 |
+| `etf_single` | 单只 ETF 单日K | ✗ | etf_ohlcv | baostock `etf_daily`（全市场单日） | 已拍板删除（12-03） |
+
+**注意**：`stock_index_single` 虽在新侧有同名类型，但 baostock/tushare 两处
+`clean.types.*.stock_index_single` 的 `outputs` 都是空的，即"能抓不能洗"，
+与 ftshare 侧未迁移等价——要真用指数单日，先补这两条 clean 映射。
+
+### 11.15 东财四类资金流/板块迁入 + `em` 命名（2026-12-04）
+
+§11.14 盘点出的东财四类（两个资金流 + 概念板块 + 板块成分股）全部迁入 ftshare 侧，
+无需新 collector——两者都走已装的 ftshare SDK（`eastmoney_dapan_flow` /
+`eastmoney_stock_flow` / `eastmoney_concept_boards` / `eastmoney_board_constituents`）。
+
+**命名**：D18 尾段周期保留，源标识放在 data 段（同 `stock_ths_boards_meta` 的
+`ths`）。东方财富的行业简写取 **`em`**——既有数据 `stk_pool.source` 早已写
+`EM`，与 zzshare 的 `THS` 对称。
+
+| 旧名（old-fetch） | 新名（darwin-fetcher） | 契约 |
+| --- | --- | --- |
+| `stock_flow_daily_eastmoney` | `stock_em_flow_daily` | stk_flow |
+| `stock_dapan_daily_eastmoney` | `stock_em_market_flow_daily` | stk_market_flow |
+| `stock_concept_boards_eastmoney` | `stock_em_boards_meta` | stk_pool |
+| `stock_board_constituents_eastmoney` | `stock_em_board_members_meta` | stk_pool_member |
+
+- **`stock_em_flow_daily`**：`all_pages: true` + `max_pages: 60`（SDK 原生翻页，
+  比旧项目的 `options.paginate` 循环少一层）；实测 5295 行。
+- **`stock_em_market_flow_daily`**：单行、无翻页。金额单位是**亿元**（个股是元），
+  与 `stk_market_flow` 字段说明一致，不做换算。
+- **`stock_em_boards_meta`**：端点无参数、477 行概念板块；`source/pool_type/pool_level`
+  三个常量列靠 transform `value` 补。
+- **`stock_em_board_members_meta`**：`filename` 必须写 `{board_code}`，否则 477 个板块
+  互相覆盖，而断点还显示已完成。登记 MANUAL_ONLY（枚举参数批量供不了）。
+- **`change_pct` 陷阱（复现即报错）**：ftshare 源级 `transform` 给 `change_pct` 配了
+  `factor: 100`（为 snapshot 定制），东财资金流的 `change_pct` 是字符串列，
+  transform 直接抛 `can't multiply sequence by non-int of type 'float'`。
+  修法与全球指数一致：type 级写 `to_numeric` 覆盖掉 factor（action 与 factor 互斥，
+  不会二次放大）。**"投影会丢掉这一列" 不成立**——transform 在投影之前跑。
+- **`--board-code` 透传**：`fetch_wrapper.sh` 原先只认 symbol/日期区间，手工类型
+  连断点都写不了。新增 `--board-code`，同时进 `--resolve-paths` 与 fetch
+  （前者必需，否则 `filename={board_code}` 解析不出），并进 UNIT_TAG。
+- **实测（2026-12-03）**：四类全部 `done.` + 清洗通过——
+  `stk_flow` 5295 行 12 列（`000001.SZ` / `20261203` / `main_net=12,647,383` 元）、
+  `stk_market_flow` 1 行（`CN_ALL` / 沪深全市场 / `-252.1015` 亿元）、
+  `stk_pool` 477 行（`EM` / concept / level 1）、
+  `stk_pool_member` 38 行（BK0477 酿酒概念）；后者两次独立运行 data_hash 一致。
+- **环境遗留（非本次改动引入）**：`.venv` 里的 `darwin-fetch` / `darwin-clean`
+  console script 仍指向已废弃的 `darwin_fetcher.cli`，且 `dfx::py` 落到系统 python，
+  导致 `clean_wrapper.sh` 对**所有**类型（含 baostock）都报
+  `cannot resolve clean mapping`。需 `uv pip install -e .` 刷新入口后重验。
+
+### 11.16 接入同花顺金融数据（fuyao）：第 10 个源（2026-12-04）
+
+**数据源**：`https://fuyao.aicubes.cn`（同花顺官方 A 股 REST API + MCP），统一信封
+`{code, message, request_id, data}`，业务错误也走 HTTP 200，鉴权头 `X-api-key`。
+
+**关于「安装库」**：官方 Python 子项目不是可 pip 安装的 SDK——`python/` 装出来的包叫
+`marketdb`（DuckDB 本地库 + CLI），远程取数客户端 `toolkit/fuyao/scripts/fuyao_client.py`
+不在包内、只能按路径 import，而且它的 key 来自全局 credential resolver（不接受参数）。
+如果 collector 直接用它，等于绕过库级 key pool。所以：
+
+- 按用户要求装了官方库（`git clone` → `.vendor/Financial-API`，`pip install --no-deps -e python`
+  + `duckdb/typer/rich/python-dotenv`），`marketdb` CLI 可用于人工调研；
+- **采集侧不依赖它**：适配器按 REST 直调，key 从 `ensure_ready(credentials)` 注入，
+  与 `ftshare`/`zzshare` 一致地走 key pool 轮换。
+
+**凭据**：`.env` 里早有 `THS_TOKEN`（一直没有任何代码读它）。实测该值就是 fuyao 的
+API Key（`/api/meta/tickers/search` 返回 `code=0`），直接接上，未新增密钥。
+
+**适配器位置**：初版按 darwin-collector 开发指南 §3 写进了 collector 的
+`adapters/fuyao/`，随后按用户对边界的定义搬回本仓库 —— 现在在
+`src/darwin_fetcher/adapters/fuyao.py`，collector 侧完全不残留（见 §11.18）。
+
+**新增 5 个类型**（D18：`stock` + data 段 + 周期尾；全部 A 股，无 region）：
+
+| 类型 | 端点 | 契约 | 形状 |
+| --- | --- | --- | --- |
+| `stock_finance_income_hist` | `/api/a-share/financials/income-statements` | `stk_income` | 逐 symbol 全历史（annual） |
+| `stock_finance_balance_hist` | `.../balance-sheets` | `stk_balance` | 同上 |
+| `stock_finance_cashflow_hist` | `.../cash-flow-statements` | `stk_cashflow` | 同上 |
+| `stock_adj_event_hist` | `/api/a-share/corporate-actions/adjustment-factors` | `stk_adj_event` | 逐 symbol 事件流 |
+| `stock_hot_daily` | `/api/a-share/special-data/hot-stock-list` | `stk_hot` | 按抓取日的快照 |
+
+此前 `stk_income`/`stk_balance`/`stk_cashflow` 三个契约在库里根本不存在（`stk_finance_pit`
+是 zzshare 的 PIT 宽表，只有利润表口径的 25 列），所以这是补白而不是换源。
+
+**落地要点**
+
+- **财报不是「按日切片」而是「按 symbol 拉全历史」**：`limit` 默认 4、上限 20；
+  区间模式（`start`/`end` 毫秒戳）单次只能 10 年，取满 30 年要多次窗口。
+  因此 `limit=20` 是单次上限，也是它不做按年循环的原因；`path_dir` 沿用 `defaults.hist`
+  的 `{start_date_c}_{end_date_c}` 只是存储键，与 API 语义无关。
+- **`stk_adj_event` 只有分红和送股**：`llms.txt` 的概览写「分红/送股/配股」，实际响应字段
+  只有 `dividend_per_share` + `per_share_bonus`，且不含 `event_type`/股权登记日/复权因子。
+  配股请勿指望此源；已算好的因子仍走 `stk_adj`。
+- **`stock_hot_daily` 的坑（会静默写错日期）**：热榜不返回任何日期，`trade_date` 必须由
+  采集单元注入。`clean.context` 取的是 done 记录里的 `unit`，而 `unit` **等于文件名主干**，
+  不是日期——最初把 `filename` 写成 `{type}`，注入值变成 `stock_hot_daily`，契约报
+  `Required column missing: trade_date`。保持 `defaults.daily` 的 `filename={date_c}` 才对。
+- **`heat` 是字符串**（`"1941909"`），必须 `to_numeric`，否则 `positive` 校验失败。
+- **新增 `fuyao_fill_trade_date` 中间件**：ftshare 能从 `ts_millis` 推导日期，fuyao 的行里
+  没有任何时间戳（`data.timestamp` 是响应时刻），只能用 unit。按约定**追加在
+  `SOURCE_MIDDLEWARES` 末尾**——这会改变中间件指纹，使既有 clean done 记录判定为过期并重建。
+- **`.venv` 里 collector 原本是拷贝安装**，改动不生效；已改 `pip install -e ../darwin-collector`。
+
+**实测（600519.SH / 2026-12-03）**：利润表 20 财年（2025→2006，2025 年营收 1688.4 亿、
+归母净利 823.2 亿、EPS 65.66），资产负债表 20 行、现金流 20 行、复权事件 30 条，
+热榜 100 行（含 `000158.SZ` / `rank=1` / `heat=10835695`）。四类全部 done. + clean 通过。
+
+**本轮刻意不接的类型及原因**（供下一轮挑）：
+
+| 能力 | 阻塞点 |
+| --- | --- |
+| `abnormal-monitor-list` | 无日期参数，只有 `state=current/history` + 分页（size≤30），需分页支持 |
+| `auction/snapshot` | `thscodes` 必填且单次 ≤10 只，全市场需 chunked loop（当前 loop 只能一只一调） |
+| `valuations/snapshot` | 同上（`thscodes` 必填）；zzshare 已有全市场日估值 |
+| `ipo/calendar-list` | `market`+`status` 两个枚举必填，6 种组合，需新增 CLI 其他参数（同 `--board-code` 模式） |
+| 涨停/跌停/炸板池、连板天梯 | 与 zzshare `stk_uplimit` 重叠，且分页口径未核 |
+| 龙虎榜机构/营业部 | 前者按 thscode 单查，后者要 `department_id` 枚举 |
+| 同花顺指数目录/成分 | zzshare `stock_ths_boards_meta` 已覆盖同花顺板块 |
+| 交易日历 | `trd_calendar` 契约需要 `is_open`/`trade_date_prev`/交易时段毫秒界，上游只给日期数组，需派生逻辑 |
+| 期货/期权/基金 | 全新资产类别，D18 的 asset 白名单只有 `stock/etf/gold`，要先拍板 |
+| 全市场 Parquet dump | 不是 type，是另一条「批量下载」通路，值得单独设计 |
+
+### 11.17 修复失效的 console script 入口（2026-12-04）
+
+**症状**：shell 层所有类型都报 `cannot resolve clean mapping`，`darwin-fetch --help`
+直接 `ModuleNotFoundError: No module named 'darwin_fetcher.cli'`。
+
+**根因**：入口点在 `0d0487d`（cli → share 拆分）已改成
+`darwin_fetcher.share.fetch:main` / `share.clean:main`，但 venv 里的安装元数据还是
+重构前那一版——`darwin_fetcher-0.1.0.dist-info/entry_points.txt` 写着
+`darwin-fetch = darwin_fetcher.cli:main`，且根本没有 `darwin-clean`。`.exe` 只是
+按 dist-info 里的字符串去 import，所以代码改了、脚本没跟着变。
+
+**修复**：`pip install -e . --no-deps` 重新生成入口点（`uv_build` 后端，--no-deps
+避免重下重依赖）。现在 `entry_points.txt` 两条都指向 `share.*`，
+`darwin-fetch.exe` / `darwin-clean.exe` 均可用。
+
+**顺带修掉的第二处漂移**：`--source` 的 help 是写死在 `fetcher.json` 里的字符串，
+`fuyao` / `zzshare` 加进来后一直没列全（只写到 `yfinance`）。改为
+`share/fetch.py::_source_help()` 从 `fetcher.sources` 现渲染，JSON 里只留一句
+指向该行为的通用说明——加源不会再让 help 过期。
+
+**回归**：新增 `tests/unit/test_cli.py`（5 项）——锁定两条入口点等于
+`share.*:main`、目标可调用、`--help` 覆盖每个已配置源、`_cli_args()` 不改动
+已加载配置。unit 125 全绿（原 120 + 5）。
+
+**顺带修的第三个问题：行尾污染**。`test_utf8_lf_source_files` 报 7 个 CRLF：其中
+`docs/HANDOFF.md`、`scripts/fetch_wrapper.sh`、`middlewares/__init__.py`、
+`test_cleaner.py` 是本轮前几次编辑时整文件被改写成 CRLF（HEAD 是 LF），已统一回 LF；
+另外 3 个是 `data/done/fetch/ftshare/.../20261203` 下的运行时记录（writer 早已
+`newline="\n"`，属更早版本残留），一并归一。contract + unit 131 全绿。
+这类问题不会自己暴露——`git diff` 也照常显示，只有 contract 的行尾用例能抓。
+
+**端到端复验**（venv 在 PATH 上，`darwin-fetch` 走 console script）：
+
+- `fetch_wrapper.sh --source fuyao --type stock_hot_daily --overwrite` →
+  `rows=100` → `done.` → `WRAPPER_RESULT 0`
+- `clean_wrapper.sh --fetch-done .../done.20261204.json` → `CLEAN-DONE done.`
+
+**仍存在（不是本次引入）**：wrapper 的 `DFX_PYTHON` 默认是裸 `python`，
+venv 未进 PATH 时会落到系统解释器并报 import error（`dfx::py` 同样）。当前靠
+`export PATH="<repo>/.venv/Scripts:$PATH"` 或 `DARWIN_FETCHER_PYTHON` 规避；
+若要让 wrapper 开箱即用，可在 `scripts/lib/common.sh` 加「优先探测
+`<repo>/.venv/{Scripts,bin}/python`」的默认解析（尚未实现，待拍板）。
+
+### 11.18 边界修正：vendor 适配器归 darwin-fetcher（2026-12-05）
+
+**用户对边界的定义**：darwin-collector 只负责通用能力；某个适配器提出的、**别人没有但
+可以通用**的能力，才该加进 collector；而具体适配器的配置、常数、异常映射属于
+darwin-fetcher（`config/` + `adapters/`）。
+
+**因此 fuyao 适配器搬回本仓库**（初版写在 collector，属误判——见 §11.16）：
+
+| 原位置（collector） | 现位置（fetcher） |
+| --- | --- |
+| `adapters/fuyao/adapter.py` | `src/darwin_fetcher/adapters/fuyao.py` |
+| `defaults.py::DEFAULT_FUYAO_BASE_URL/_TIMEOUT` | 同文件模块常量 `DEFAULT_BASE_URL` / `DEFAULT_TIMEOUT` |
+| `pyproject` 的 `fuyao = ["requests>=2.31"]` extra + `all` 里的 requests | 删；改由本仓库直接依赖 `requests>=2.31` |
+| `tests/unit/adapters/test_fuyao.py` | `tests/unit/test_adapter_fuyao.py`（14 项，导入路径改 `darwin_fetcher.adapters.fuyao`） |
+
+collector 侧不动引擎：`BaseAdapter`、`AdapterManager.register()`、key 轮换的
+`_run_with_keys` / `_cached_client` 都是公开契约，包外子类照样能用，所以搬走不需要
+改 collector 一行代码。collector 的三个被改文件（`pyproject.toml`、`defaults.py`、
+`adapters/__init__.py`）已 `git checkout` 回退，`git status` 干净。
+
+**判断口诀**（已写进 collector `docs/development-guide{,.cn}.md` §3.1）：
+
+- 这条知识**只对一个源成立**（路由、业务错误码、信封、认证头、base_url/timeout 默认值）
+  → 消费者侧，也就是本仓库；
+- **对任意源都成立**（新翻页策略、通用重试规则、key 池、chunk 切分）→ 才进 collector。
+
+**遗留判断（已解决）**：collector 里另外 9 个内置适配器（baostock/tushare/ftshare/
+tickflow/ohlcvault/finzdata/yfinance/massive/zzshare）按同一口诀同样"越界"。这些已在
+§11.19 整体搬入本仓库，collector 升 0.2.0 后退回纯引擎。
+
+**验证**：fetcher contract+unit 145 绿（含搬过来的 14 项）；collector 全套 161 绿
+（175 − 14）；`fetch_wrapper.sh --source fuyao --type stock_hot_daily --overwrite`
+→ rows=100 → `done.`；`clean_wrapper.sh` → `CLEAN-DONE done.`。
+
+### 11.19 九个内置适配器迁入 + collector 0.2.0 退回纯引擎（2026-12-05）
+
+按用户拍板「一样搬回来，版本升级 0.2.0」，把 darwin-collector 里剩下的 9 个内置适配器
+全部搬进本仓库，collector 只留引擎与 `BaseAdapter` 契约。
+
+**fetcher 侧新增**（`src/darwin_fetcher/adapters/`，扁平模块，一个源一个文件）
+
+| 源 | 迁移要点 |
+| --- | --- |
+| tushare / tickflow / baostock / ohlcvault / yfinance / zzshare | 仅导入改写（`...exceptions`/`...types`/`..base` → `darwin_collector` 公开 API） |
+| ftshare | 另把 `DEFAULT_FTSHARE_BASE_URL` / `_TIMEOUT` 就地定义为模块常量 |
+| finzdata | 另把 `DEFAULT_FINZDATA_TIMEOUT` 就地定义 |
+| massive | 另把 `DEFAULT_MASSIVE_BASE_URL` / `_TIMEOUT` 就地定义 |
+
+`fetcher.py` 的 9 行 `from darwin_collector.adapters.* import` 换成一行
+`from .adapters import (...)`；`_register_adapters` 的 docstring 从「provided by
+darwin-collector」改成「with the darwin-collector engine」。
+
+**测试迁入**：9 个 `test_<src>.py` → `tests/unit/test_adapter_<src>.py`（导入改
+`darwin_fetcher.adapters.<src>`）；`test_key_rotation.py` 也搬来（它用 tushare/ftshare 当
+载体，属适配器耦合）；3 个 `test_*_collect.py` 集成测试同样迁入。
+
+**collector 侧（0.2.0）**
+
+- 删 `adapters/<source>/` 九个目录、`adapters/__init__.py` 只导出 `BaseAdapter`；
+- `defaults.py` 删掉 ftshare / finzdata / massive 的 vendor 常量，以及两个死常量
+  （`DEFAULT_FTSHARE_MAX_TOKENS_RETRIES`、`FTSHARE_SDK_PAGINATES`，全库无引用）；
+- `pyproject.toml` 删掉 8 个 SDK extra 与 `all`（只剩 `test`），版本 0.2.0，
+  `__init__.__version__` 同步；
+- 文档：README（中英）安装段去掉 extras、Quick start 改成「你自己的适配器」、
+  §4 从「支持的数据源」改成「接一个数据源」（判据 + 可运行的最小适配器）、删掉
+  逐源附录；开发指南（中英）§3 改成「在你的项目里写适配器」、删掉 §7/8/9 的
+  FinzData / yfinance / Massive 方法映射、§10 顺延为 §7 并加一条「不得把 vendor 知识加进本包」；
+  `代码库指南.md` 按 0.2.0 全面校对（边界表、extras 表、目录表、常量表、6.1/7.6 改为指向本仓库）。
+
+**内容没丢**：被删掉的逐源细节（凭证字段、翻页模式、方法映射、踩坑）整理进本仓库新文档
+`docs/adapters.md`，并把各 adapter docstring 里「library 不读环境变量」改成
+「adapter 不读环境变量」（现在读环境的是 fetcher 的 `_resolve_credentials`）。
+
+**依赖**：本仓库 `pyproject.toml` 增加 `zzshare>=0.4.19`（原来漏了）、`requests>=2.31`
+（fuyao 需要，§11.18 已加），`darwin-collector` 约束改为 `>=0.2.0,<0.3`。
+
+**验证**：见 §11.19 之后的测试段（fetcher unit+contract、collector 全套、wrapper 冒烟）。

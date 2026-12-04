@@ -120,7 +120,9 @@ keeps only machine-readable contracts such as `WRAPPER_RESULT`, and pure paths
 | **tushare** | stock_daily / hist / adj_daily / adj_hist, stock_fundamentals_daily / hist, stock_index_daily / basic_daily / basic_hist, stock_limit_daily / hist, stock_market_daily / hist, stock_suspend_daily / hist, gold_daily / hist | 17 types, primary CN source; index codes from `darwin-symbols` (D21) |
 | **baostock** | stock_daily / hist / adj_daily / adj_hist, stock_hist_5m, stock_index_hist / single, etf_daily | 8 types; code_meta / stock_single_5m removed |
 | **ohlcvault** | stock_hk_daily / hist | primary HK source (D12) |
-| **ftshare** | stock_snapshot, etf_hist / etf_adj_hist | CN snapshot + ETF; etf_single removed |
+| **ftshare** | stock_snapshot, etf_hist / etf_adj_hist, stock_index_global_hist / single, stock_em_flow_daily, stock_em_market_flow_daily, stock_em_boards_meta / stock_em_board_members_meta | 9 types; CN snapshot + ETF + global index + EastMoney fund flow & boards |
+| **zzshare** | stock_finance_pit_daily, stock_valuation_daily, stock_uplimit_daily / stock_uplimit_reason_daily, stock_lhb_daily, stock_plate_rank_daily, stock_sentiment_hist, stock_ths_boards_meta / stock_ths_board_members_meta | 9 types; THS boards, limit-up pools, dragon-tiger, valuation |
+| **fuyao** | stock_finance_income_hist / stock_finance_balance_hist / stock_finance_cashflow_hist, stock_adj_event_hist, stock_hot_daily | 5 types; THS statements (20 fiscal years), ex-rights events, hot list |
 | **finzdata** | stock_us_adj_daily / profile / fundamentals / valuation | US adjusted prices & profiles; adjustment prefers MCP (D14) |
 | **massive** | stock_us_daily / hist | primary US raw daily (grouped, all-market in one call) |
 | **yfinance** | stock_us_daily / hist / info / actions / financials | US supplement; 1m disabled |
@@ -186,6 +188,7 @@ Tests: `pytest -m "not live"` (offline, 163 tests) and `pytest -m live` (real do
 
 - [HANDOFF (authoritative decisions & progress)](docs/HANDOFF.md) · section 10, D12–D25
 - [Three-tier batch guide](docs/batch-guide.md) · [中文](docs/batch-guide.cn.md)
+- [Source adapters](docs/adapters.md) (ten sources: credentials, pagination modes, gotchas)
 - [Checkpoint contract](docs/done-contract.md) · [中文](docs/done-contract.cn.md)
 - [Project structure](docs/project-structure.md) · [Development plan (historical draft)](docs/development-plan.md)
 - [Reference walkthrough (historical)](docs/darwin-fetch-walkthrough.md)

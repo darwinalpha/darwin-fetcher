@@ -1,0 +1,43 @@
+{
+  "help": "资产负债表契约（同花顺 fuyao 合并报表口径，按财年 FY）",
+  "stk_balance": {
+    "enabled": true,
+    "help": "A 股合并资产负债表：每只股票每个财年一行。上游只返回总额口径的几个主干科目（总资产/流动资产/非流动资产净额/货币资金/应收账款/总负债/所有者权益），不是全科目明细；需要明细科目请另接数据源",
+    "output": [
+      "symbol",
+      "fiscal_year",
+      "fiscal_period",
+      "report_date",
+      "period_end",
+      "currency",
+      "assets_total",
+      "total_current_assets",
+      "non_current_nets_total",
+      "cash",
+      "accounts_receivable",
+      "total_debt",
+      "holder_equity_total"
+    ],
+    "sort": {
+      "symbol": "ascending",
+      "report_date": "descending"
+    },
+    "fields": {
+      "symbol": { "type": "str", "help": "标的代码（thscode，如 600519.SH）" },
+      "fiscal_year": { "type": "int", "help": "财年" },
+      "fiscal_period": { "type": "str", "help": "财报期标签（FY=年报）" },
+      "report_date": { "type": "timestamp_ms", "help": "财报披露日（毫秒戳）" },
+      "period_end": { "type": "timestamp_ms", "help": "报告期截止日（毫秒戳）" },
+      "currency": { "type": "str", "help": "报表币种" },
+      "assets_total": { "type": "float", "help": "资产总计" },
+      "total_current_assets": { "type": "float", "help": "流动资产合计" },
+      "non_current_nets_total": { "type": "float", "help": "非流动资产净额合计" },
+      "cash": { "type": "float", "help": "货币资金" },
+      "accounts_receivable": { "type": "float", "help": "应收账款" },
+      "total_debt": { "type": "float", "help": "负债合计" },
+      "holder_equity_total": { "type": "float", "help": "所有者权益合计" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

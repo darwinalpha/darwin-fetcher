@@ -14,17 +14,20 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from darwin_collector import AdapterManager, CollectResult
-from darwin_collector.adapters.baostock import BaostockAdapter
-from darwin_collector.adapters.finzdata import FinzdataAdapter
-from darwin_collector.adapters.ftshare import FtshareAdapter
-from darwin_collector.adapters.massive import MassiveAdapter
-from darwin_collector.adapters.ohlcvault import OhlcvaultAdapter
-from darwin_collector.adapters.tickflow import TickflowAdapter
-from darwin_collector.adapters.tushare import TushareAdapter
-from darwin_collector.adapters.yfinance import YfinanceAdapter
-from darwin_collector.adapters.zzshare import ZzshareAdapter
 
 from . import config
+from .adapters import (
+    BaostockAdapter,
+    FinzdataAdapter,
+    FtshareAdapter,
+    FuyaoAdapter,
+    MassiveAdapter,
+    OhlcvaultAdapter,
+    TickflowAdapter,
+    TushareAdapter,
+    YfinanceAdapter,
+    ZzshareAdapter,
+)
 from .constants import (
     EXIT_CONFIG,
     EXIT_OK,
@@ -57,7 +60,7 @@ LOG = get_logger(__name__)
 
 
 def _register_adapters(manager: AdapterManager) -> None:
-    """Register the built-in adapters provided by darwin-collector."""
+    """Register this project's adapters with the darwin-collector engine."""
     manager.register("baostock", BaostockAdapter)
     manager.register("massive", MassiveAdapter)
     manager.register("finzdata", FinzdataAdapter)
@@ -67,6 +70,7 @@ def _register_adapters(manager: AdapterManager) -> None:
     manager.register("tickflow", TickflowAdapter)
     manager.register("ftshare", FtshareAdapter)
     manager.register("zzshare", ZzshareAdapter)
+    manager.register("fuyao", FuyaoAdapter)
 
 
 def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:

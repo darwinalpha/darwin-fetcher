@@ -25,11 +25,12 @@ from typing import Any, Dict, Mapping, Tuple
 
 from darwin_cleaner import MiddlewareOverride
 
-from . import ftshare, massive, ohlcvault, yfinance
+from . import ftshare, fuyao, massive, ohlcvault, yfinance
 from ._common import unit_fill_symbol
 from .ftshare import ftshare_fill_symbol, ftshare_fill_trade_date
 from .massive import massive_fill_trade_date
 from .ohlcvault import ohlcvault_fill_symbol
+from .fuyao import fuyao_fill_trade_date
 from .yfinance import yfinance_fill_trade_date, yfinance_flatten_columns
 
 # Fixed registration order -- see module docstring. Changing this tuple
@@ -42,6 +43,7 @@ SOURCE_MIDDLEWARES = (
     massive_fill_trade_date,
     yfinance_flatten_columns,
     yfinance_fill_trade_date,
+    fuyao_fill_trade_date,
 )
 
 # Columns read directly by middleware rather than by a contract/rule. The
@@ -50,7 +52,7 @@ SOURCE_MIDDLEWARES = (
 EXTRA_READ_COLUMNS: Tuple[str, ...] = tuple(
     dict.fromkeys(
         column
-        for module in (ftshare, ohlcvault, massive, yfinance)
+        for module in (ftshare, ohlcvault, massive, yfinance, fuyao)
         for column in module.EXTRA_READ_COLUMNS
     )
 )
@@ -82,6 +84,7 @@ __all__ = [
     "EXTRA_READ_COLUMNS",
     "SOURCE_MIDDLEWARES",
     "ftshare",
+    "fuyao",
     "ohlcvault",
     "massive",
     "yfinance",

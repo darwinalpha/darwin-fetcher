@@ -46,12 +46,13 @@ usage() {
   cat >&2 <<'EOF'
 usage: fetch_wrapper.sh --source SRC --type TYPE [--date DATE |
          --symbol SY --start-date D1 --end-date D2 |
-         --date DATE --symbol SY]
+         --date DATE --symbol SY |
+         --date DATE --board-code BK]
          [--root DIR] [--overwrite] [--dry-run] [--csv]
 EOF
 }
 
-SOURCE=""; FTYPE=""; DATE=""; SYMBOL=""; START=""; END=""
+SOURCE=""; FTYPE=""; DATE=""; SYMBOL=""; START=""; END=""; BOARD=""
 ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0
 
 while [ $# -gt 0 ]; do
@@ -60,6 +61,9 @@ while [ $# -gt 0 ]; do
     --type) FTYPE="$2"; shift 2 ;;
     --date) DATE="$2"; shift 2 ;;
     --symbol) SYMBOL="$2"; shift 2 ;;
+    # Enum argument that also lands in the path (filename={board_code}), so it
+    # must reach --resolve-paths, not just the fetch call.
+    --board-code) BOARD="$2"; shift 2 ;;
     --start-date) START="$2"; shift 2 ;;
     --end-date) END="$2"; shift 2 ;;
     --root) ROOT="$2"; shift 2 ;;
@@ -84,6 +88,7 @@ ROOT="$(cd "${ROOT:-.}" && pwd)"
 UNIT_TAG="${SOURCE}/${FTYPE}"
 [ -n "$DATE" ] && UNIT_TAG="${UNIT_TAG}@${DATE}"
 [ -n "$SYMBOL" ] && UNIT_TAG="${UNIT_TAG}@${SYMBOL}"
+[ -n "$BOARD" ] && UNIT_TAG="${UNIT_TAG}@${BOARD}"
 
 # Business logging: leveled + persisted. When the batch owns the run it
 # exports DFX_LOG_FILE so every unit appends to the same file (their stderr is
@@ -94,6 +99,7 @@ dfx::log::init --root "$ROOT" --name fetch-wrapper || true
 resolve_args=(--source "$SOURCE" --type "$FTYPE" --resolve-paths --root "$ROOT")
 [ -n "$DATE" ]   && resolve_args+=(--date "$DATE")
 [ -n "$SYMBOL" ] && resolve_args+=(--symbol "$SYMBOL")
+[ -n "$BOARD" ]  && resolve_args+=(--board-code "$BOARD")
 [ -n "$START" ]  && resolve_args+=(--start-date "$START")
 [ -n "$END" ]    && resolve_args+=(--end-date "$END")
 
@@ -119,6 +125,7 @@ if [ -z "$DATE" ] && [ -n "$RESOLVED_DATE" ]; then
   DATE="$RESOLVED_DATE"
   UNIT_TAG="${SOURCE}/${FTYPE}@${DATE}"
   [ -n "$SYMBOL" ] && UNIT_TAG="${UNIT_TAG}@${SYMBOL}"
+  [ -n "$BOARD" ] && UNIT_TAG="${UNIT_TAG}@${BOARD}"
 fi
 
 DONE_BASE="$(dfx::done::base_path "$ROOT" "$SOURCE" "$FTYPE" "$DATE_KEY")"
@@ -139,6 +146,7 @@ fi
 fetch_args=(--source "$SOURCE" --type "$FTYPE" --root "$ROOT")
 [ -n "$DATE" ]   && fetch_args+=(--date "$DATE")
 [ -n "$SYMBOL" ] && fetch_args+=(--symbol "$SYMBOL")
+[ -n "$BOARD" ]  && fetch_args+=(--board-code "$BOARD")
 [ -n "$START" ]  && fetch_args+=(--start-date "$START")
 [ -n "$END" ]    && fetch_args+=(--end-date "$END")
 [ "$OVERWRITE" -eq 1 ] && fetch_args+=(--overwrite)

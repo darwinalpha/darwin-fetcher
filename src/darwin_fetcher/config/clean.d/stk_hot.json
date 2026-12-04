@@ -1,0 +1,29 @@
+{
+  "help": "热门榜单契约（同花顺热榜）",
+  "stk_hot": {
+    "enabled": true,
+    "help": "同花顺热榜：按热度排名的前 N 只 A 股。热度和排名变化由上游给出，rank_trend 是 up/down/flat 的方向标签；trade_date 是抓取日的交易日（上游不返回日期，由采集单元注入），因此重抓同一天会覆盖而不是补历史",
+    "output": [
+      "symbol",
+      "trade_date",
+      "rank",
+      "heat",
+      "rank_change",
+      "rank_trend"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "rank": "ascending"
+    },
+    "fields": {
+      "symbol": { "type": "str", "help": "标的代码（thscode，如 603822.SH）" },
+      "trade_date": { "type": "date", "help": "抓取日（采集单元的交易日）" },
+      "rank": { "type": "positive", "help": "热度排名（1 为最热）" },
+      "heat": { "type": "positive", "help": "热度值（上游以字符串返回，清洗时转数值）" },
+      "rank_change": { "type": "int", "help": "相对上一榜的排名变化（正数为名次下降）" },
+      "rank_trend": { "type": "char", "help": "排名方向：up / down / flat" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

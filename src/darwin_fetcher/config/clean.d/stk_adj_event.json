@@ -1,0 +1,25 @@
+{
+  "help": "除权除息事件流契约（原始事件，不是复权因子）",
+  "stk_adj_event": {
+    "enabled": true,
+    "help": "A 股除权除息原始事件：每次分红/送股一条，按除权除息日排列。上游只提供每股现金分红与每股送股两个量，不返回 event_type / 股权登记日 / 复权因子，也不含配股（llms.txt 的概述提到配股，实际响应字段里没有）；复权因子需调用方自行推导，或直接用 stk_adj 的现成因子",
+    "output": [
+      "symbol",
+      "ex_date",
+      "dividend_per_share",
+      "per_share_bonus"
+    ],
+    "sort": {
+      "symbol": "ascending",
+      "ex_date": "descending"
+    },
+    "fields": {
+      "symbol": { "type": "str", "help": "标的代码（thscode，如 600519.SH）" },
+      "ex_date": { "type": "timestamp_ms", "help": "除权除息日（毫秒戳，Asia/Shanghai 00:00）" },
+      "dividend_per_share": { "type": "float", "help": "每股现金分红（税前，原始货币）；非现金事件为 0" },
+      "per_share_bonus": { "type": "float", "help": "每股送股比例（0.1 表示 10 送 1）；纯现金分红事件为 0" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

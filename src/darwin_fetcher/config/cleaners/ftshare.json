@@ -61,8 +61,57 @@
       },
       "stock_index_global_single": {
         "outputs": ["stk_index_ohlcv_global"],
-        "extends": "stock_index_global_hist",
-        "help": "单日快照与 hist 共用同一份映射：extends 让 turnover 抵消、change_pct/amplitude 的 to_numeric 修正只有一处定义，避免两份拷贝日后只改一边而静默漂移"
+        "merge": "${this.clean.types.stock_index_global_hist}",
+        "help": "单日快照与 hist 共用同一份映射：darwin-config 的 merge 指令在装载期展开（同文件内），turnover 抵消与 change_pct/amplitude 的 to_numeric 修正只有一处定义，避免两份拷贝日后只改一边而静默漂移"
+      },
+      "stock_em_flow_daily": {
+        "outputs": ["stk_flow"],
+        "help": "东财个股资金流：源级 mapping/transform 面向 stock_snapshot，这里只需补重命名。raw 的 super_large_*/medium_* 对应契约 xlarge_*/mid_*。change_pct 必须显式改 action=to_numeric：源级 factor=100 会在这个字符串列上直接抛错（SDK 把数值序列化成字符串），而 stk_flow 的 output 本就不含该列",
+        "mapping": {
+          "code": "symbol",
+          "super_large_net": "xlarge_net",
+          "super_large_pct": "xlarge_pct",
+          "medium_net": "mid_net",
+          "medium_pct": "mid_pct"
+        },
+        "transform": {
+          "symbol": { "action": "symbol_suffix" },
+          "trade_date": { "action": "date_to_compact" },
+          "change_pct": { "action": "to_numeric" }
+        }
+      },
+      "stock_em_market_flow_daily": {
+        "outputs": ["stk_market_flow"],
+        "help": "东财大盘资金流：单行，raw 列名已与契约一致（xlarge_*/mid_*），只需补市场标识常量。金额单位是亿元，与契约字段说明一致",
+        "transform": {
+          "market_code": { "value": "CN_ALL" },
+          "market_name": { "value": "沪深全市场" }
+        }
+      },
+      "stock_em_boards_meta": {
+        "outputs": ["stk_pool"],
+        "help": "东财概念板块列表：端点无参数，只返回 code/name；来源与池类型靠常量补齐（与 zzshare 的 ths 板块共用 stk_pool，靠 source 区分）",
+        "mapping": {
+          "code": "pool_code",
+          "name": "pool_name"
+        },
+        "transform": {
+          "source": { "value": "EM" },
+          "pool_type": { "value": "concept" },
+          "pool_level": { "value": 1 }
+        }
+      },
+      "stock_em_board_members_meta": {
+        "outputs": ["stk_pool_member"],
+        "help": "东财板块成分股：一个板块一次（board_code 为 BK****），raw 的 board_code/stock_code 重命名为契约的 pool_code/symbol",
+        "mapping": {
+          "board_code": "pool_code",
+          "stock_code": "symbol"
+        },
+        "transform": {
+          "symbol": { "action": "symbol_suffix" },
+          "source": { "value": "EM" }
+        }
       }
     }
   }

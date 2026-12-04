@@ -18,7 +18,6 @@ from typing import Any, Dict, List, Optional
 from darwin_config import add_config, get_config, init_config
 
 from .constants import CONFIG_DIR
-from .errors import ConfigError
 
 # Files that declare an in-file ``mount`` and therefore must go through
 # add_config(), in dependency order.
@@ -34,6 +33,7 @@ _MOUNTED_FILES = (
     "adapters/yfinance.json",
     "adapters/ftshare.json",
     "adapters/zzshare.json",
+    "adapters/fuyao.json",
     # Clean stage: global cleaner config, then contracts (clean.d/*.json),
     # then per-source fetch-type -> clean-type mappings (cleaners/{source}.json).
     # Both groups are globbed so adding a contract never needs a code edit
@@ -172,9 +172,7 @@ def clean_map_for(source: str, fetch_type: str) -> List[str]:
     return []
 
 
-def clean_field_rules(
-    source: str, fetch_type: str, _seen: Optional[set[str]] = None
-) -> Dict[str, Any]:
+def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
     """Return the merged ``clean.field`` rules for one (source, fetch type).
 
     ``mapping`` renames raw columns to contract names; ``transform`` applies
@@ -186,32 +184,19 @@ def clean_field_rules(
     are passed to source-specific clean middleware (``darwin_fetcher.middlewares``),
     which fills them at engine order=16; they are not fake transforms here.
     Per-type overrides in ``clean.types.<ft>`` (merged dicts) take precedence
-    over the source defaults.
-
-    A type may declare ``extends: <other fetch type>`` to inherit that type's
-    merged rules (source defaults included) before its own overrides apply.
-    This exists so snapshot variants that differ only in fetch shape -- e.g.
-    ``stock_index_global_single`` vs ``stock_index_global_hist`` -- share one
-    copy of the mapping rather than duplicating it and silently drifting when
-    one side is corrected.
+    over the source defaults. Reusing another type's raw declaration is a
+    config-level concern, not this function's: it is expressed in the adapter
+    JSON with darwin-config's ``merge`` directive (``"merge":
+    "${this.clean.types.<other>}"``), which expands at load time, so by the
+    time we read the tree the inheritance is already materialised. Only
+    cross-file reuse (e.g. ``cleaner.clean_type.base`` in another file) cannot
+    be written that way -- ``merge`` resolves ``this.`` within one file only --
+    which is why ``clean_type_config`` still unions it in code.
     """
     source_field = get_config(f"adapter.{source.lower()}.clean.field") or {}
     per_type = get_config(
         f"adapter.{source.lower()}.clean.types.{fetch_type}"
     ) or {}
-
-    inherited: Dict[str, Any] = {}
-    parent = per_type.get("extends") if isinstance(per_type, dict) else None
-    if parent:
-        chain = set(_seen or ())
-        chain.add(fetch_type)
-        if str(parent) in chain:
-            raise ConfigError(
-                f"clean.types.{fetch_type} extends cycle: "
-                + " -> ".join(sorted(chain)) + f" -> {parent}"
-            )
-        chain.add(str(parent))
-        inherited = clean_field_rules(source, str(parent), _seen=chain)
 
     merged: Dict[str, Any] = {}
     for key in (
@@ -223,8 +208,6 @@ def clean_field_rules(
         "context",
     ):
         base = dict(source_field.get(key) or {}) if isinstance(source_field, dict) else {}
-        if inherited:
-            base.update(inherited.get(key) or {})
         if isinstance(per_type, dict):
             override = per_type.get(key)
             if isinstance(override, dict):

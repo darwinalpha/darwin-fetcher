@@ -1,0 +1,41 @@
+{
+  "help": "现金流量表契约（同花顺 fuyao 合并报表口径，按财年 FY）",
+  "stk_cashflow": {
+    "enabled": true,
+    "help": "A 股合并现金流量表：每只股票每个财年一行。上游只给三大活动净额与两个关键流出科目，不是全科目明细；增速类指标需自行按 period_end 对齐后计算",
+    "output": [
+      "symbol",
+      "fiscal_year",
+      "fiscal_period",
+      "report_date",
+      "period_end",
+      "currency",
+      "act_cash_flow_net",
+      "invest_cash_flow_net",
+      "financing_cash_flow_net",
+      "pay_fixed_assets_etc_cash",
+      "pay_dividends_profits_interest_cash",
+      "cash_equivalents_net_addition"
+    ],
+    "sort": {
+      "symbol": "ascending",
+      "report_date": "descending"
+    },
+    "fields": {
+      "symbol": { "type": "str", "help": "标的代码（thscode，如 600519.SH）" },
+      "fiscal_year": { "type": "int", "help": "财年" },
+      "fiscal_period": { "type": "str", "help": "财报期标签（FY=年报）" },
+      "report_date": { "type": "timestamp_ms", "help": "财报披露日（毫秒戳）" },
+      "period_end": { "type": "timestamp_ms", "help": "报告期截止日（毫秒戳）" },
+      "currency": { "type": "str", "help": "报表币种" },
+      "act_cash_flow_net": { "type": "float", "help": "经营活动产生的现金流量净额" },
+      "invest_cash_flow_net": { "type": "float", "help": "投资活动产生的现金流量净额" },
+      "financing_cash_flow_net": { "type": "float", "help": "筹资活动产生的现金流量净额" },
+      "pay_fixed_assets_etc_cash": { "type": "float", "help": "购建固定资产、无形资产和其他长期资产支付的现金" },
+      "pay_dividends_profits_interest_cash": { "type": "float", "help": "分配股利、利润或偿付利息支付的现金" },
+      "cash_equivalents_net_addition": { "type": "float", "help": "现金及现金等价物净增加额" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

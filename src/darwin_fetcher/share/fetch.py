@@ -21,6 +21,27 @@ from ..fetcher import run_fetch
 from ..logconfig import configure_business_logging
 
 
+def _source_help(names: List[str]) -> str:
+    """Render the ``--source`` help from the configured sources.
+
+    Derived rather than hardcoded so adding a source (fetcher.json
+    ``sources``) cannot leave the help listing stale.
+    """
+    if not names:
+        return "Data source"
+    if len(names) == 1:
+        return f"Data source: {names[0]}"
+    return f"Data source: {', '.join(names[:-1])}, or {names[-1]}"
+
+
+def _cli_args() -> dict:
+    """Return ``fetcher.cli.cli_args`` with the source help kept in sync."""
+    args = {name: dict(spec) for name, spec in config.cli_args().items()}
+    if "source" in args:
+        args["source"]["help"] = _source_help(config.sources())
+    return args
+
+
 def build_app() -> CliApp:
     """Build the CLI app from the loaded configuration."""
     registry = ActionRegistry()
@@ -29,7 +50,7 @@ def build_app() -> CliApp:
 
     return CliApp.from_config(
         config={
-            "cli_args": config.cli_args(),
+            "cli_args": _cli_args(),
             "constraints": config.cli_constraints(),
         },
         prog="darwin-fetch",

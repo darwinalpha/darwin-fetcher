@@ -221,10 +221,65 @@ def test_build_rules_ftshare_global_index():
     assert rules.transform["amount"].action == "zero_to_nan"
 
 
-def test_build_rules_ftshare_global_single_extends_hist():
+def test_build_rules_ftshare_eastmoney_flows():
+    """Eastmoney flows reuse the ftshare source-level defaults, which were
+    written for the snapshot type. Two traps: raw names differ from the
+    contract (super_large_*/medium_*), and the source-level factor=100 on
+    change_pct hits a string column, which must be neutralised with an action
+    rather than left to blow up at transform time."""
+    rules = cleaner.build_rules("ftshare", "stock_em_flow_daily")
+    assert rules.mapping["code"] == "symbol"
+    assert rules.mapping["super_large_net"] == "xlarge_net"
+    assert rules.mapping["super_large_pct"] == "xlarge_pct"
+    assert rules.mapping["medium_net"] == "mid_net"
+    assert rules.mapping["medium_pct"] == "mid_pct"
+    assert rules.transform["symbol"].action == "symbol_suffix"
+    assert rules.transform["trade_date"].action == "date_to_compact"
+    # factor would raise "can't multiply sequence by non-int" on str columns
+    assert rules.transform["change_pct"].kind == "action"
+    assert rules.transform["change_pct"].action == "to_numeric"
+
+    market = cleaner.build_rules("ftshare", "stock_em_market_flow_daily")
+    assert market.transform["market_code"].value == "CN_ALL"
+    assert market.transform["market_name"].value == "沪深全市场"
+
+
+def test_build_rules_ftshare_eastmoney_pools():
+    """Boards/members share the pool contracts with zzshare's THS feed, so the
+    only thing separating the two sources is the constant `source` column."""
+    boards = cleaner.build_rules("ftshare", "stock_em_boards_meta")
+    assert boards.mapping["code"] == "pool_code"
+    assert boards.mapping["name"] == "pool_name"
+    assert boards.transform["source"].value == "EM"
+    assert boards.transform["pool_type"].value == "concept"
+    assert boards.transform["pool_level"].value == 1
+
+    members = cleaner.build_rules("ftshare", "stock_em_board_members_meta")
+    assert members.mapping["board_code"] == "pool_code"
+    assert members.mapping["stock_code"] == "symbol"
+    assert members.transform["symbol"].action == "symbol_suffix"
+    assert members.transform["source"].value == "EM"
+
+
+def test_em_board_members_filename_is_per_board():
+    """One board per unit: a shared filename would make every board overwrite
+    the previous one (and the checkpoint would claim it was done)."""
+    cfg = config.type_config("ftshare", "stock_em_board_members_meta")
+    assert cfg["filename"] == "{board_code}"
+    assert "board_code" in cfg["cli_args"]
+    cfg = config.type_config("ftshare", "stock_em_boards_meta")
+    assert cfg["filename"] == "{type}"  # single snapshot per date
+
+
+def test_build_rules_ftshare_global_single_merges_hist():
     """The one-day snapshot has the identical row shape, so its rules must be
     the hist rules -- not a hand-copied subset. A copy would drift silently
-    the first time the turnover/percentage workarounds are corrected."""
+    the first time the turnover/percentage workarounds are corrected.
+
+    The inheritance is a config-level ``merge`` directive expanded by
+    darwin-config at load time, so what we assert here is that load-time
+    expansion really reached the rules the cleaner consumes.
+    """
     single = cleaner.build_rules("ftshare", "stock_index_global_single")
     hist = cleaner.build_rules("ftshare", "stock_index_global_hist")
     assert dict(single.mapping) == dict(hist.mapping)
@@ -238,33 +293,19 @@ def test_build_rules_ftshare_global_single_extends_hist():
         ), name
 
 
-def test_clean_rule_extends_cycle_is_rejected():
-    """A self-referential or circular ``extends`` must fail loudly instead of
-    recursing until the interpreter gives up."""
-    import pytest
+def test_clean_type_merge_is_resolved_before_read():
+    """``merge`` must not leak into the runtime tree: the directive is consumed
+    by darwin-config, leaving only business keys behind."""
+    from darwin_fetcher.config import clean_field_rules
+    from darwin_config import get_config
 
-    from darwin_fetcher import config as cfg_module
-    from darwin_fetcher.errors import ConfigError
-
-    original = cfg_module.get_config
-
-    def fake(key):
-        table = {
-            "adapter.test.clean.field": {},
-            "adapter.test.clean.types.a": {"extends": "b"},
-            "adapter.test.clean.types.b": {"extends": "a"},
-            "adapter.test.clean.types.self": {"extends": "self"},
-        }
-        return table.get(key, original(key))
-
-    cfg_module.get_config = fake
-    try:
-        with pytest.raises(ConfigError):
-            cfg_module.clean_field_rules("test", "a")
-        with pytest.raises(ConfigError):
-            cfg_module.clean_field_rules("test", "self")
-    finally:
-        cfg_module.get_config = original
+    raw = get_config("adapter.ftshare.clean.types.stock_index_global_single")
+    assert "merge" not in raw
+    assert "extends" not in raw
+    # merged content is present statically, with the child's own values winning
+    assert raw["mapping"]["turnover"] == "turnover"
+    assert raw["outputs"] == ["stk_index_ohlcv_global"]
+    assert clean_field_rules("ftshare", "stock_index_global_single")["transform"]
 
 
 def test_resolve_context_from_fetch_done_record():
@@ -574,3 +615,45 @@ def test_run_clean_clean_type_filter(tmp_path):
     # An unmapped clean type is a config error.
     rc, _ = _run(tmp_path, "--fetch-done", rel, "--clean-type", "stk_adj")
     assert rc == EXIT_CONFIG
+
+
+def test_fuyao_statement_rules_rename_only():
+    """Statements already arrive with the contract's numeric columns; the
+    rules must rename, never rescale. A factor here would silently multiply
+    every amount."""
+    rules = cleaner.build_rules("fuyao", "stock_finance_income_hist")
+    assert rules.mapping["thscode"] == "symbol"
+    assert rules.mapping["report_date_ms"] == "report_date"
+    assert rules.mapping["research_and_development_expenses"] == "rd_expense"
+    assert rules.transform == {}
+
+
+def test_fuyao_adj_event_adds_exchange_suffix():
+    """The event stream returns a bare ticker (600519); the contract wants a
+    suffixed symbol, so the transform is load-bearing."""
+    rules = cleaner.build_rules("fuyao", "stock_adj_event_hist")
+    assert rules.mapping["ticker"] == "symbol"
+    assert rules.transform["symbol"].action == "symbol_suffix"
+
+
+def test_fuyao_hot_heat_is_numeric_and_date_comes_from_unit():
+    """heat is a JSON string upstream; leaving it as text fails the `positive`
+    contract check. trade_date has no source column at all."""
+    import pandas as pd
+    from darwin_cleaner import CleanContext
+
+    rules = cleaner.build_rules("fuyao", "stock_hot_daily")
+    assert rules.transform["heat"].action == "to_numeric"
+
+    ctx = CleanContext(output_key="stk_hot", contract=None, rules=None, report=None)
+    df = pd.DataFrame({"heat": ["1941909"], "symbol": ["603822.SH"]})
+    out = middlewares.fuyao_fill_trade_date(
+        df, ctx, {"source": "fuyao", "trade_date": "20261203"}
+    )
+    assert out["trade_date"].tolist() == ["20261203"]
+
+    # another source's unit never leaks in
+    df = pd.DataFrame({"heat": ["1"]})
+    assert "trade_date" not in middlewares.fuyao_fill_trade_date(
+        df, ctx, {"source": "zzshare", "trade_date": "20261203"}
+    ).columns

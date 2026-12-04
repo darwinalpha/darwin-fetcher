@@ -1,0 +1,65 @@
+{
+  "mount": "adapter.fuyao",
+  "import": ["../adapter.json"],
+  "auth": {
+    "type": "token",
+    "required": true,
+    "env": "THS_TOKEN",
+    "cred_key": "api_key",
+    "help": "同花顺金融数据（fuyao.aicubes.cn）API Key，请求头 X-api-key；.env 里已配 THS_TOKEN。逗号分隔可喂多 key 做轮换"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 0.3
+    },
+    "types": {
+      "stock_finance_income_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's consolidated income statements, annual (Q4) periods only. Per call returns the latest limit=20 fiscal years; range mode exists (start/end in ms) but caps at a 10-year window, so the full 30-year history needs several windows -- 20 years is the single-call ceiling and the reason this is not a per-year loop",
+        "method": "income_statements",
+        "kwargs": {
+          "thscode": "{symbol}",
+          "period": "annual",
+          "limit": 20
+        }
+      },
+      "stock_finance_balance_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's consolidated balance sheets, annual (Q4) periods only. Same limit=20 ceiling as the income statement",
+        "method": "balance_sheets",
+        "kwargs": {
+          "thscode": "{symbol}",
+          "period": "annual",
+          "limit": 20
+        }
+      },
+      "stock_finance_cashflow_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's consolidated cash-flow statements, annual (Q4) periods only. Same limit=20 ceiling as the income statement",
+        "method": "cash_flow_statements",
+        "kwargs": {
+          "thscode": "{symbol}",
+          "period": "annual",
+          "limit": 20
+        }
+      },
+      "stock_adj_event_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's raw ex-rights event stream (cash dividend per share + bonus share ratio). Upstream returns no event_type / record date / adjust factor and no rights-issue rows, so this feeds event studies -- computed factors stay in stock_adj_daily/stock_adj_hist",
+        "method": "adjustment_factors",
+        "kwargs": {
+          "thscode": "{symbol}"
+        }
+      },
+      "stock_hot_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "THS hot-stock ranking (24h period, top 100) -- a run-time snapshot with no date parameter, stored under the run date; the same date re-fetched later overwrites rather than backfills. filename stays {date_c} (the daily default): the clean stage injects trade_date from the unit tag, which is the file stem",
+        "method": "hot_stock_list",
+        "kwargs": {
+          "period": "day",
+          "limit": 100
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,124 @@
+# 数据源适配器总览（darwin-fetcher）
+
+本目录文档对应 `src/darwin_fetcher/adapters/`。**适配器为什么在这里**：darwin-collector
+只提供通用能力（执行器、重试、限流、翻页、key 轮换）与 `BaseAdapter` 契约；接口路由、
+业务错误码、响应信封、认证头、base_url/timeout 默认值都是「只对一个源成立」的知识，
+所以归消费者侧，也就是本仓库。判据见 darwin-collector `docs/development-guide.cn.md` §3.1。
+
+注册方式对本仓库是统一的（`fetcher.py::_register_adapters`）：
+
+```python
+from darwin_fetcher.adapters import FtshareAdapter
+
+manager.register("ftshare", FtshareAdapter)
+```
+
+## 1. 一览
+
+| 源 | 模块 | 凭证（`credentials`） | 默认 pagination_mode |
+| --- | --- | --- | --- |
+| tushare | `adapters/tushare.py` | `{"token": ...}` | `FRAMEWORK`（`max_lines` 反向日期） |
+| ftshare | `adapters/ftshare.py` | `{"api_keys": [...]}` / `{"api_key": ...}` | `ADAPTER`（SDK 内部翻页，可选 `FRAMEWORK` 分块） |
+| tickflow | `adapters/tickflow.py` | `{"token": ...}` | `FRAMEWORK`（`chunk_ms` / `chunk_days`） |
+| baostock | `adapters/baostock.py` | 无 | `NONE` |
+| ohlcvault | `adapters/ohlcvault.py` | 可选 `{"mirrors": [...], "snapshot": ...}` | `NONE` |
+| finzdata | `adapters/finzdata.py` | `{"api_key": ...}`（也接受 `token`） | `NONE`（可显式开 `FRAMEWORK`） |
+| yfinance | `adapters/yfinance.py` | 无；可选 `{"session": ...}` | `NONE`（可显式开 `FRAMEWORK`） |
+| massive | `adapters/massive.py` | `{"api_key": ...}`（也接受 `token`）；可选 `base_url` / `timeout` | `NONE`（`next_url` 手工翻页） |
+| zzshare | `adapters/zzshare.py` | `{"token": ...}`；空 token 走 anonymous 免费层 | `NONE` |
+| fuyao | `adapters/fuyao.py` | `{"api_key": ...}`（环境变量 `THS_TOKEN`） | `NONE` |
+
+凭证由本仓库从环境变量解析后传入（`fetcher.py::_resolve_credentials`），适配器自身不读环境。
+
+## 2. 各源的坑
+
+**tushare** — token 含逗号时由基类拆成多 key 并轮换；认证是懒加载，实例可跨采集复用。
+
+**ftshare** — SDK 的「数据文件没有可用记录」与 `http 400` 是**空结果**而不是失败（`_EMPTY_DATA_KEYWORDS`），
+否则分页器会把空片当故障。默认 `ADAPTER` 模式只调一次，因为 SDK 的 `fetch_all()` /
+`get_paginated()` 自己翻页。
+
+**tickflow** — 方法名可以是点号路径（`klines.get`），`symbol` 按位置参数传；框架翻页用
+`chunk_ms`（值是天数）/`chunk_days` + `start_time`/`end_time` 毫秒参数。
+
+**baostock** — 不需要 token，但 `login()` 会开一条进程级 TCP 连接：`ensure_ready()` 里建一次，
+`close()` 释放。SDK 会往 stdout 打日志，适配器内部把它屏蔽掉。
+
+**ohlcvault** — `connect()` 在 `ensure_ready()` 里调用一次并返回状态对象；kwargs 里 `_` 前缀的键
+按插入顺序作为**位置参数**传。`Bars.to_pandas()` 的命名索引只在转换时 `reset_index()` 保留，
+字段映射属于 clean 层。
+
+**finzdata** — `403` 是「套餐不含该数据集」，按数据错误处理、不重试也**不禁用 key**（同一 key
+可能能访问别的数据集）；只有 `401` 才算认证失败。
+
+**yfinance** — 空 DataFrame 是正常结果而非异常；反向日期分页要用
+`options={"date_field": "Date"}`（yfinance 的日期列名是大写 `Date`）。
+
+**massive** — 直接用标准库 `urllib` 调 REST，无 SDK 依赖（所以无 extra）。一次
+`collect_once` = 一次 HTTP 请求，`next_url` / `count` / `request_id` 放在 `DataFrame.attrs`
+里，把 `next_url` 当参数传回去翻下一页；`next_url` 的 host 走白名单，内嵌的 `apiKey`
+查询参数会被剥掉。免费层 5 请求/分钟，翻页时建议 `RateLimitPolicy(interval_ms=12000)`。
+
+**zzshare** — 空 token 合法，SDK 落到 `anonymous` 免费层（覆盖涨停池 / 龙虎榜 / 板块 / 情绪 /
+财务等端点）。方法名是 `DataApi` 的顶层快捷方式，点号路径回退到模块命名空间。SDK 自身
+带重试，框架只施加 0.5s 请求间隔。
+
+**fuyao** — 同花顺 REST：统一信封 `{code, message, request_id, data}`，**业务失败也是 HTTP 200**，
+只有 `code` 有意义（`2001/2003` 认证、`4001` 限流、`1xxx` 参数、`5xxx` 上游）。没有 SDK，
+官方 Python 客户端是 monorepo 脚本、且从全局凭证解析器取 key，会绕过库级 key 池，所以直连
+REST。响应里没有时间戳，日期类字段只能由采集单元注入（见 `middlewares/fuyao.py`）。
+
+## 3. finzdata 方法映射
+
+需要 key，无登录往返。`ensure_ready()` 用传入的 `api_key`（或 `token`）构造 `finzdata.Client`。
+
+三类方法：
+
+- `Client` 原生方法按原名调用：`prices`、`minutes`、`cot`、`futures`、`macro`、`gex`、
+  `fundamentals`、`valuation`、`datasets`、`me` 等，白名单在 `adapters/finzdata.py`；
+- yfinance 风格别名：`history` / `ticker_history` → `Ticker(symbol).history()`，`download` → `finzdata.download()`；
+- `Ticker` 成员：`ticker.info`、`ticker.actions`、`ticker.facts`、`ticker.dividends`、`ticker.splits`。
+
+两条约定：`start_date`/`end_date` 与 `since_ts_millis`/`until_ts_millis` 会转成 SDK 的
+`start`/`end`，所以 `FRAMEWORK` 分块能直接复用分页器；`FinzError.status` 按语义分类
+（`401` 认证、`403` 套餐限制、`429` 限流、`5xx` 网络）。
+
+## 4. yfinance 方法映射
+
+无 key、无登录。`ensure_ready()` 只 import SDK 并保留可选的 `session`。
+
+- `download` → `yf.download()`；`tickers`/`symbols`/`symbol` 都可作标的参数；
+- `history` / `ticker_history` → `Ticker(symbol).history()`；
+- `Ticker` 白名单含 `info`、`fast_info`、`financials`、`income_stmt`、`balance_sheet`、
+  `cash_flow`、`earnings`、`earnings_dates`、`actions`、`dividends`、`splits`、
+  `recommendations`、`institutional_holders`、`option_chain`、`news`，
+  `ticker.<name>` / `<name>` / `get_<name>` 三种写法都接受。
+
+异常映射：`YFRateLimitError` → 限流；`YFPricesMissingError` / `YFTickerMissingError` /
+`YFInvalidPeriodError` / `YFDataException` → 数据错误；连接/超时/DNS → 网络错误。
+
+## 5. massive 方法映射
+
+Massive（Polygon.io 的新品牌）走 REST：
+
+| 方法 | 端点 | 说明 |
+| --- | --- | --- |
+| `tickers` | `/v3/reference/tickers` | 默认 `market=stocks`、`active=true`、`limit=1000`；`type=CS`/`ETF` 选品种 |
+| `grouped` | `/v2/aggs/grouped/locale/us/market/stocks/{date}` | 一次取全美市场；默认 `adjusted=false`、`include_otc=false` |
+| `aggs` | `/v2/aggs/ticker/{ticker}/range/{multiplier}/{timespan}/{from}/{to}` | `start_date`/`end_date` 与毫秒分块键映射到 `from`/`to` |
+
+字段保留原始单字母（`T,o,h,l,c,v,vw,n,t`），重命名与时间戳转换属于 clean 层。
+HTTP `403` 是套餐限制（数据错误、不重试），`401` 认证，`429` 限流，`5xx` 网络。
+
+## 6. 新加一个源
+
+在本仓库建 `src/darwin_fetcher/adapters/<source>.py`，继承 `BaseAdapter`，然后：
+
+1. `fetcher.py::_register_adapters` 里 `manager.register("<source>", XAdapter)`；
+2. `config/fetcher.json` 的 `sources` 加 `<source>`；
+3. `config/adapters/<source>.json` 写类型、路径模板、`cli_args`、`kwargs`；
+4. 依赖写进本仓库 `pyproject.toml`（vendor SDK 是消费者的依赖，不是 collector 的）；
+5. 测试放 `tests/unit/test_adapter_<source>.py`，用假 HTTP/SDK 层锁住错误映射。
+
+契约细节（`pagination_mode`、`key_fields`、异常映射、key 轮换写法）见 darwin-collector
+`docs/development-guide.cn.md` §3、§5。

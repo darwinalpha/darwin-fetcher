@@ -22,17 +22,19 @@ dependencies = [
     "darwin-config>=0.3.3,<0.4",
     "darwin-logger>=0.1.4,<0.2",
     "darwin-cleaner>=0.4.0,<0.5",
-    "darwin-collector>=0.1.4,<0.2",
+    "darwin-collector>=0.2.0,<0.3",
     "darwin-symbols>=0.1.0,<0.2",
     "darwin-shell>=0.1.0,<0.2",
     "baostock>=0.8.9,<0.10",
     "finzdata>=0.1.19",
     "ftshare",
     "ohlcvault[pandas]",
+    "requests>=2.31",
     "six>=1.16",
     "tickflow",
     "tushare>=1.2",
     "yfinance>=1.8.0",
+    "zzshare>=0.4.19",
     "pandas>=2.0,<3",
     "pyarrow>=14,<20",
 ]
@@ -64,6 +66,9 @@ module-root = "src"
 darwin-symbols = { path = "../darwin-symbols", editable = true }
 darwin-shell = { path = "../darwin-shell", editable = true }
 darwin-cleaner = { path = "../darwin-cleaner", editable = true }
+# darwin-collector 0.2.0 (adapters moved here) predates its PyPI release, so
+# resolve it from the sibling checkout like the libraries above.
+darwin-collector = { path = "../darwin-collector", editable = true }
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

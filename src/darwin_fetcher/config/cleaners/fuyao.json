@@ -1,0 +1,62 @@
+{
+  "mount": "adapter.fuyao",
+  "help": "同花顺金融数据（fuyao）fetch type -> clean type 映射。source 级不设默认 mapping：每个类型的 raw 列差异较大，且这里只有 5 个类型，把映射写在各类型下比隐藏一份共用默认更好读",
+  "clean": {
+    "field": {
+      "mapping": {},
+      "transform": {}
+    },
+    "types": {
+      "stock_finance_income_hist": {
+        "outputs": ["stk_income"],
+        "help": "thscode 已带交易所后缀（与原 ticker 纯代码相对），直接改名即可；period 列是入参回显（annual），信息已由 fiscal_period 承载，故不映射",
+        "mapping": {
+          "thscode": "symbol",
+          "report_date_ms": "report_date",
+          "period_end_ms": "period_end",
+          "research_and_development_expenses": "rd_expense"
+        }
+      },
+      "stock_finance_balance_hist": {
+        "outputs": ["stk_balance"],
+        "mapping": {
+          "thscode": "symbol",
+          "report_date_ms": "report_date",
+          "period_end_ms": "period_end"
+        }
+      },
+      "stock_finance_cashflow_hist": {
+        "outputs": ["stk_cashflow"],
+        "mapping": {
+          "thscode": "symbol",
+          "report_date_ms": "report_date",
+          "period_end_ms": "period_end"
+        }
+      },
+      "stock_adj_event_hist": {
+        "outputs": ["stk_adj_event"],
+        "help": "事件流只返回纯代码 ticker，必须补交易所后缀；ex_date_ms 已经是 Asia/Shanghai 零点毫秒，不再做时区换算",
+        "mapping": {
+          "ticker": "symbol",
+          "ex_date_ms": "ex_date"
+        },
+        "transform": {
+          "symbol": { "action": "symbol_suffix" }
+        }
+      },
+      "stock_hot_daily": {
+        "outputs": ["stk_hot"],
+        "help": "热榜不返回日期，trade_date 由采集单元注入；heat 上游是字符串（如 \"1941909\"），必须 to_numeric，否则 positive 校验直接失败",
+        "mapping": {
+          "thscode": "symbol"
+        },
+        "transform": {
+          "heat": { "action": "to_numeric" }
+        },
+        "context": {
+          "trade_date": "unit"
+        }
+      }
+    }
+  }
+}

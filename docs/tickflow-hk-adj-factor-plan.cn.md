@@ -220,7 +220,7 @@ fetch/clean 各自单文件、互不感知；只有 select 层做合并反推—
 
 - 1~3 落地后 unit+contract 92 全绿；消费者集成测试 15 绿；clean_scripts 17 绿；scripts 52/53（1 个 worker 并发 flaky，单跑通过，与本改动无关）。
 - **端到端实测**（00700.HK，2026-11-23~27，隔离根）：fetch 429 限流重试后 200 OK → rows=5 → done. → EVENT 发出 → 消费者 consumed=1 acked=1 → `data/clean/stk_ohlcv_hk_adj/tickflow/.../00700.HK.parquet` 13 列与 stk_ohlcv_hk 完全一致。raw 层同窗口 forward vs none ratio=1.0（窗口内无除权日，符合预期）。
-- 实测环境注意：`DARWIN_FETCHER_BIN` 需指向 `PYTHONPATH=<abs>/src <venv>/python.exe -m darwin_fetcher.share.fetch`（venv 里 console script 是旧版 0.1.0 入口，引用已不存在的 `darwin_fetcher.cli`）；consumer 需 `DARWIN_FETCHER_PYTHON` 同样指向 venv python，且 PYTHONPATH 必须绝对路径（clean_wrapper 内部换 cwd）。
+- 实测环境注意：`DARWIN_FETCHER_BIN` 需指向 `<venv>/Scripts/darwin-fetch`（或直接 `python -m darwin_fetcher.share.fetch`）；consumer 需 `DARWIN_FETCHER_PYTHON` 指向 venv python，且 PYTHONPATH 必须绝对路径（clean_wrapper 内部换 cwd）。**历史坑（已修，见 HANDOFF §11.17）**：当时 venv 里的 console script 还是旧版 0.1.0 入口，引用已不存在的 `darwin_fetcher.cli`，必须绕开它；重装后 `darwin-fetch` / `darwin-clean` 均可用。
 
 ## 8. 验证脚本（临时，供复现）
 

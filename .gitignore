@@ -230,6 +230,7 @@ __marimo__/
 # runtime data
 data/
 .pytest_*
+.pytest-tmp/
 .tmp_pytest/
 
 # business logs (written under the data root by dfx::log::init)

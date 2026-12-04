@@ -45,6 +45,14 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
 `DARWIN_FETCHER_DONE_DIR`（默认 `data/done/fetch`）、`DARWIN_FETCHER_JOBS`、
 `DARWIN_FETCHER_CALENDAR`（显式日历覆盖，默认按 type 区域自动推导）。
 
+> 前提：`darwin-fetch` / `darwin-clean` 必须能被解析到（`pyproject.toml` 的
+> `[project.scripts]`）。**装了代码却没重装包时，venv 里的 `.exe` 仍指向旧入口**，
+> 表现为 `ModuleNotFoundError: No module named 'darwin_fetcher.cli'` 和
+> `cannot resolve clean mapping`——改完入口点记得 `pip install -e . --no-deps`。
+> venv 未激活时回退分支会用系统 `python`，同样 import 失败；先
+> `export PATH="<repo>/.venv/Scripts:$PATH"`，或直接给
+> `DARWIN_FETCHER_BIN` / `DARWIN_FETCHER_PYTHON`。
+
 ## 3. 并行模型（对齐 old-fetch）
 
 - **匹配**：先枚举配置矩阵里全部启用的 `(source, type)`，再用
@@ -85,7 +93,16 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
 当前已知只能手工运行的类型（配置契约测试 `MANUAL_ONLY_TYPES` 登记）：
 
 - `yfinance/stock_us_daily`：`--symbol` 是逗号分隔 ticker 宽表，非逐 symbol 循环；
-- `baostock/stock_index_single`：单点快照需 `--date`，而 loop 单元只带区间。
+- `baostock/stock_index_single`、`tushare/stock_index_single`、
+  `ftshare/stock_index_global_single`：单点快照需 `--date`，而 loop 单元只带区间；
+- `zzshare/stock_plate_rank_daily`、`stock_finance_pit_daily`、
+  `stock_ths_boards_meta`、`stock_ths_board_members_meta`、
+  `ftshare/stock_em_board_members_meta`：需要枚举参数（`--plate-type` /
+  `--finance-table` / `--board-kind` / `--board-code`），批量展开无法替调用方取值。
+
+枚举类类型的日常跑法是外层 for 循环逐值调 `fetch_wrapper.sh`；注意 wrapper 只透传
+`--symbol/--start-date/--end-date/--date`，`--board-code` 这类参数要走
+`darwin-fetch` 直跑（或扩展 wrapper 的透传白名单），否则无法写断点。
 
 新增配置时若 `cli_args` 超出上述供给集，单元测试会拦截（tests/unit/test_config.py），
 需显式登记为手工类型或调整配置。
