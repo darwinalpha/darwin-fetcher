@@ -1385,3 +1385,33 @@ darwin-collector」改成「with the darwin-collector engine」。
 （fuyao 需要，§11.18 已加），`darwin-collector` 约束改为 `>=0.2.0,<0.3`。
 
 **验证**：见 §11.19 之后的测试段（fetcher unit+contract、collector 全套、wrapper 冒烟）。
+
+### 11.20 收尾：提交、发版、zzshare 实跑（2026-12-05）
+
+**collector**：`1f6cc93 refactor!: ship the engine only, move built-in adapters to the
+consumer (0.2.0)`，41 项（含 20 删）。已推 `main`，并推 annotated tag `v0.2.0`
+触发 `.github/workflows/publish.yml`（`push: tags: v*` → `uv build` → `uv publish`
+trusted publishing）。PyPI 上 0.2.0 已可见，下载 wheel 校验：
+
+- 18 个模块，`darwin_collector/adapters/` 只剩 `__init__.py` + `base.py`（无 vendor 子包）；
+- `Requires-Dist: pandas>=2.0`，仅 `test` 一个 extra。
+
+**fetcher**：`1959193 feat(adapters): own all ten vendor adapters; add fuyao and
+eastmoney types`，53 项（含 10 个 adapter、10 个 adapter 测试、3 个 collect 集成测试）。
+已推 `main`（连此前积压的 4 个 commit 一起，`be01371..1959193`）。
+
+**zzshare 从"依赖已声明但没装"到实跑**：`pip install zzshare>=0.4.19` 装到 venv
+（0.4.19），空 token 走 anonymous 免费层：
+
+- `fetch_wrapper.sh --source zzshare --type stock_valuation_daily --date 2026-12-03`
+  → `rows=5225` → `done.` → `WRAPPER_RESULT 0`
+- 同单元 `clean_wrapper.sh` → `CLEAN-DONE done.`
+
+**最终回归**：fetcher contract+unit **249 passed**（53.5s）；integration **122 passed**
+（1178s / 19m38s，`test_scripts` 占大头）；collector **54 passed**。
+
+**顺带**：`.gitignore` 增 `.pytest-tmp/`（原先只有 `.pytest_*` 下划线形式，
+`--basetemp=.pytest-tmp` 会漏进 `git add -A`）。
+
+**唯一仍未解决**：`baostock` 端到端冒烟卡在 socket 登录（连接超时，属环境网络，
+非本轮改动）；其适配器单测与集成测试均绿。
