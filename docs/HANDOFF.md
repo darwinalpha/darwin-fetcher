@@ -1442,9 +1442,10 @@ action 与 middleware 各自负责具体逻辑。
 
 实跑验证（anonymous 免费层）：`stock_ths_boards_meta` 353 行 / `stock_ths_board_members_meta`
 39 行，`data/clean/stk_pool/...` 与 `stk_pool_member/...` 两处 `source` 列均为 `THS`。
-**遗留**：`pool_type` 仍是空——它由 `--board-kind` 决定，而 done 记录里没有这个字段
-（unit 名 `20261204.industry` 只是拼接字符串）。要么 wrapper 把 `board_kind` 写进 done 记录，
-要么该契约放宽（当前可空，不阻塞）。
+**已决定（2026-12-05）**：`pool_type` 暂时留空。它的真实值是 `--board-kind`，而 done 记录里
+没有这个字段（unit 名 `20261204.industry` 只是拼接字符串，不应被解析）。契约该字段可空、不影响
+其它源，所以先不补；等 wrapper 层把 `board_kind` 写进 done 记录，再在
+`cleaners/zzshare.json` 用 `"context": {"pool_type": "board_kind"}` 接上（约 2 行）。
 
 **批 1：纯清理（不改行为）**
 
