@@ -258,3 +258,91 @@ def test_clean_mappings_reference_existing_contracts():
                 if output not in contracts:
                     problems.append(f"{source}/{ftype} -> unknown clean type {output}")
     assert not problems, "mappings reference missing contracts:/n" + "\n".join(problems)
+
+
+# ---- naming conventions (D18 fetch types / D26 clean types) ----
+
+# D18: {asset}_{region?}_{data}_{period?} — region sits right after asset;
+# ohlcv data is elided; static profile types omit the period tail;
+# 1m/5m are valid periods; cn region is elided.
+_FETCH_ALLOWED_ASSETS = {"stock", "etf", "gold"}
+_FETCH_ALLOWED_REGIONS = {"hk", "us"}
+_FETCH_ALLOWED_PERIODS = {"daily", "hist", "snapshot", "meta", "single", "1m", "5m"}
+# Data kinds that are static profiles (period tail omitted by design).
+_FETCH_PROFILE_DATA = {
+    "info", "actions", "financials", "profile", "fundamentals", "code",
+    "valuation",
+}
+# Data kinds that may appear with a period tail (time series).
+_FETCH_TIMESERIES_DATA = {
+    "ohlcv", "adj", "fundamentals", "limit", "suspend", "market", "index",
+    "index_basic", "valuation",
+}
+# clean.d contracts whose file stem deliberately differs from the clean_type
+# key (shared field bases, not data contracts).
+_CLEAN_D_STEM_EXEMPT = {"stk_base", "stk_meta"}
+
+
+def _parse_fetch_type(t: str):
+    """Return (asset, region, data, period) per D18; None on hard failure.
+
+    Region (hk/us) must be the segment right after the asset. cn is elided.
+    """
+    parts = t.split("_")
+    if len(parts) < 2 or parts[0] not in _FETCH_ALLOWED_ASSETS:
+        return None
+    rest = parts[1:]
+    region = "cn"
+    if rest and rest[0] in _FETCH_ALLOWED_REGIONS:
+        region = rest[0]
+        rest = rest[1:]
+    elif any(seg in _FETCH_ALLOWED_REGIONS for seg in rest):
+        return None  # region appears but not right after asset -> D18 violation
+    period = None
+    if rest and rest[-1] in _FETCH_ALLOWED_PERIODS:
+        period = rest[-1]
+        rest = rest[:-1]
+    data = "_".join(rest) if rest else "ohlcv"
+    if not data:
+        return None
+    return region, data, period
+
+
+def test_fetch_types_follow_d18_region_after_asset():
+    """D18 locks region right after the asset: stock_us_daily / stock_hk_hist
+    / stock_us_info are all in this order (14/14 as of D26); the inverse
+    order (stock_adj_hk_hist) must not come back."""
+    config.load_config()
+    problems = []
+    for source in config.sources():
+        for ftype in config.list_types(source):
+            parsed = _parse_fetch_type(ftype)
+            if parsed is None:
+                problems.append(f"{source}/{ftype}: not parseable as D18")
+                continue
+            region, data, period = parsed
+            if period is None and data not in _FETCH_PROFILE_DATA:
+                problems.append(
+                    f"{source}/{ftype}: no period tail and '{data}' is not a "
+                    "static profile data kind"
+                )
+    assert not problems, "fetch types violate D18:\n" + "\n".join(problems)
+
+
+def test_clean_d_file_stem_matches_contract_key():
+    """D26: clean.d/{name}.json declares contract(s) keyed by name, except
+    the shared field bases (stk_base/stk_meta, which mount 'base')."""
+    import json
+
+    import darwin_fetcher.constants as constants
+
+    contract_dir = constants.CONFIG_DIR / "clean.d"
+    problems = []
+    for path in sorted(contract_dir.glob("*.json")):
+        if path.stem in _CLEAN_D_STEM_EXEMPT:
+            continue
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        keys = [k for k in doc if k not in ("help", "mount", "import")]
+        if keys != [path.stem]:
+            problems.append(f"{path.name}: top-level keys {keys} != ['{path.stem}']")
+    assert not problems, "clean.d file/key drift:/n" + "\n".join(problems)

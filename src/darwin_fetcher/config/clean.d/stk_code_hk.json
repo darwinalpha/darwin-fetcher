@@ -1,8 +1,8 @@
 {
   "help": "港股信息契约",
-  "stk_hkcode": {
+  "stk_code_hk": {
     "enabled": true,
-    "help": "港股信息契约",
+    "help": "港股信息契约（原 stk_hkcode，D26 对齐 stk_code 命名）",
     "exchange": "HKEX",
     "output": [
       "symbol",

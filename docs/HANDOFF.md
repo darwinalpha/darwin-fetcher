@@ -366,9 +366,10 @@ tests/
 
 A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地主要指数；A股个股基本面；回测用 1m/5m 数据；`stock_index_single` 保留。
 
-### 10.4 type 命名规范（D18）
+### 10.4 type 命名规范（D18；语序 2026-12-04 按 11.6 修订）
 
-格式：`{交易类型 stock|etf|gold}_{数据类型（ohlcv 省略）}_{区域 cn省略|hk|us}_{周期 daily|hist|snapshot|meta}`
+格式（**region 紧跟 asset**，实测 14/14 存量唯一语序，守门已锁定）：
+`{交易类型 stock|etf|gold}_{区域 cn省略|hk|us}_{数据类型（ohlcv 省略）}_{周期 daily|hist|snapshot|meta}`
 
 - 周期枚举按 D17 补充：`single`（stock_index_single 保留）、`5m`/`1m`（回测数据，最终写法待确认）。
 
@@ -863,4 +864,30 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
   （5：事件→清洗端到端/外来与遗留 payload/失败驻留）、
   test_clean_event_consumer.py（5：clean 事件→水位端到端/累计/外来/
   遗留 payload/队列空）。
+
+### 11.6 type 命名规范修订与守门（D18 修订 + D26 新增，2026-12-04）
+
+- **D18 修订（fetch type 语序锁定）**：第 10.4 节格式串
+  `{asset}_{data}_{region}_{period}` 书写顺序有歧义，曾据其把 tickflow 新类型
+  误改为 `stock_adj_hk_hist`。实测盘点 46 个存量 fetch type：
+  **region 紧跟 asset 是 14/14 带 region 类型的唯一语序**
+  （`stock_us_daily` / `stock_hk_hist` / `stock_us_info`…），
+  即规范原意是 `{asset}_{region cn省略|hk|us}_{data（ohlcv 省略）}_{period}`。
+  处置：tickflow 新类型定名 **`stock_hk_adj_hist`**（撤销误改）；
+  本节格式串按实测语序修正；**守门测试**
+  `test_fetch_types_follow_d18_region_after_asset` 断言 region 必须紧跟 asset、
+  周期尾部缺失时 data 必须属静态档案类（`_FETCH_PROFILE_DATA`）。
+- **D26 新增（clean_type 命名规范）**：格式
+  `stk_{data}[_{region}][_{variant}]`，每契约只服务一个区域；
+  豁免：`gold_sge`（{标的}_{交易所}）、`trd_calendar`、`stk_base`/`stk_meta`
+  （共享字段基座）。落地：**`stk_hkcode` → `stk_code_hk`**
+  （clean.d 文件同步 `git mv`，对齐 `stk_code`）；该契约 0 cleaners 引用，
+  影响最小。**登记下轮**：`stk_valuation` 跨市场混用（tushare A 股 +
+  finzdata 美股），应拆为 `stk_valuation`（A 股）+ `stk_valuation_us`。
+- **clean.d 文件名守门**：`test_clean_d_file_stem_matches_contract_key`
+  断言文件 stem == 顶层契约 key（豁免 stk_base/stk_meta 挂 base）。
+- **测试**：unit 22 全绿（含 2 个新守门）、contract 6、integration 112
+  （live 排除）无回归。
+- **教训**：命名规范落笔前先实测存量全集——46 个类型里 14 个带 region 的
+  全部是 region-after-asset，规范文本的书写顺序不等于语序定义。
 
