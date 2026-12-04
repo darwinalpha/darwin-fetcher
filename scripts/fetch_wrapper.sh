@@ -45,7 +45,8 @@ ORIG_ARGS=("$@")
 usage() {
   cat >&2 <<'EOF'
 usage: fetch_wrapper.sh --source SRC --type TYPE [--date DATE |
-         --symbol SY --start-date D1 --end-date D2]
+         --symbol SY --start-date D1 --end-date D2 |
+         --date DATE --symbol SY]
          [--root DIR] [--overwrite] [--dry-run] [--csv]
 EOF
 }
@@ -73,8 +74,10 @@ done
 if [ -z "$SOURCE" ] || [ -z "$FTYPE" ]; then
   usage; exit 2
 fi
-if [ -n "$DATE" ] && { [ -n "$SYMBOL" ] || [ -n "$START" ] || [ -n "$END" ]; }; then
-  dfx::die "--date and --symbol/--start-date/--end-date are mutually exclusive" && exit 2
+# --date + --symbol is legal for `single` types (e.g. stock_index_single:
+# cli_args=[date, symbol]); only the date-vs-range combination is exclusive.
+if [ -n "$DATE" ] && { [ -n "$START" ] || [ -n "$END" ]; }; then
+  dfx::die "--date and --start-date/--end-date are mutually exclusive" && exit 2
 fi
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"

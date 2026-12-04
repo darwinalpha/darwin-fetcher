@@ -119,16 +119,28 @@
           "end_date": "{end_date_c}"
         }
       },
-      "stock_index_daily": {
+      "stock_index_hist": {
         "merge": "${this.fetch.defaults.hist}",
         "loop": "loop_index_code",
-        "help": "One CN index's daily bar history (D21: index codes come from darwin-symbols; backup to baostock single)",
+        "help": "One CN index's daily bar history (D21: index codes come from darwin-symbols; renamed from stock_index_daily — the merge/kwargs are hist shape, D27)",
         "method": "index_daily",
         "mindate": "2004-01-01",
         "kwargs": {
           "ts_code": "{symbol}",
           "start_date": "{start_date_c}",
           "end_date": "{end_date_c}"
+        }
+      },
+      "stock_index_single": {
+        "merge": "${this.fetch.defaults.single}",
+        "loop": "loop_index_code",
+        "help": "One CN index's daily bar for one date (D27: single-date snapshot; ~ten indexes, per-index loop)",
+        "method": "index_daily",
+        "mindate": "2004-01-01",
+        "kwargs": {
+          "ts_code": "{symbol}",
+          "start_date": "{date_c}",
+          "end_date": "{date_c}"
         }
       },
       "stock_index_basic_daily": {

@@ -902,3 +902,28 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
 - **测试**：collector unit 142、fetcher unit+contract 94、integration 112（live 排除）全绿。
 - **注意**：zzshare `stock_code` 是纯 6 位数字，下游 join 需补交易所后缀；`stock_valuation_daily` 与 finzdata 美股估值共用 `stk_valuation`（D26 拆分待办）；PIT 契约当前覆盖 income 表主要列。
 - **环境坑**：fetcher venv 的 darwin-collector 是普通安装，新 adapter 需同步复制进 venv site-packages（或用 PYTHONPATH 指向 collector/src）；zzshare SDK 装在 `$TEMP/zzshare_pkg/extracted`，实测用 PYTHONPATH 挂载。
+
+### 11.8 tushare 指数类型改名与 single 补齐（D27，2026-12-04）
+
+- **问题**：tushare `stock_index_daily` 名不副实——merge `defaults.hist`、
+  kwargs `ts_code={symbol} + start_date/end_date`（per-index loop），
+  语义实为历史区间而非单日截面（与 baostock `stock_index_hist` 一致）。
+  旧名源自阶段 2 迁移时 `stock_index_hist→stock_index_daily` 的反向改名，
+  与 D18 周期语义相悖。
+- **D27 拍板**：保留 `stock_index_hist`（hist 语义）+ 新增 `stock_index_single`
+  （single 语义：单指数单日快照，指数代码量级十几条，per-index loop 可行），
+  去掉 `stock_index_daily`。与 baostock 的两类型布局对齐。
+- **落地**：adapters/tushare.json（hist 改名 + single 新增，kwargs 用
+  `{date_c}` 对齐 tushare YYYYMMDD）；cleaners/tushare.json（hist 映射沿用，
+  single merge hist）；测试引用（test_scripts.py 展开用例改用 hist）；
+  `stock_index_single` 登记 MANUAL_ONLY_TYPES（single+loop 需 --date，
+  batch 展开无法提供，与 baostock 同形态）。
+- **验证**：`config.type_config('tushare','stock_index_single')` category=single /
+  path_dir={source}/{type}/{date_c} / filename={symbol} / loop_index_code；
+  clean_map_for→stk_index_ohlcv；unit+contract 94 绿。
+
+- **评估当场修复（log message）**：`scripts/fetch_wrapper.sh` 原硬编码
+  `--date` 与 `--symbol/--start-date/--end-date` 互斥，导致 single 类型
+  合法单跑（`--date + --symbol`）误报 ERROR（但抓取实际成功，dfx::die
+  只 return 1 未退出）。改为只禁止 `--date` vs 区间组合，usage 同步；
+  +2 集成测试锁定两种形态。详见 `docs/tushare-fetch-clean-report.cn.md`。

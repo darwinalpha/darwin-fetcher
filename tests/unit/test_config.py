@@ -196,6 +196,7 @@ MANUAL_ONLY_TYPES = frozenset({
     # cli_args=[date, symbol] with loop: loop units carry --symbol and the
     # start/end range but no --date (single-snapshot-per-symbol type).
     ("baostock", "stock_index_single"),
+    ("tushare", "stock_index_single"),  # D27: single-date index snapshot, same shape
     # zzshare enum-parameter types: one run per enum value (plate_type /
     # finance_table / board_kind / board_code); batch expansion cannot pick
     # the value, so these are invoked manually with the explicit flag.

@@ -300,6 +300,31 @@ class TestWrapper:
             "--date", date, "--root", root.as_posix(),
         ] + (extra or [])
 
+    def test_date_plus_symbol_is_legal_for_single_type(self, tmp_path, stub_bin, env):
+        # D27: single types (stock_index_single) require cli_args=[date, symbol];
+        # the wrapper must not log a false "mutually exclusive" ERROR.
+        root = tmp_path / "root"; root.mkdir()
+        env["STUB_ROWS"] = "1"
+        r = run(
+            self.WRAPPER,
+            "--source", "tushare", "--type", "stock_index_single",
+            "--date", "2026-12-02", "--symbol", "000300.SH",
+            "--root", root.as_posix(), env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "mutually exclusive" not in r.stderr
+        assert "WRAPPER_RESULT\t0\tdone." in r.stdout
+
+    def test_date_plus_start_date_is_rejected(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.WRAPPER,
+            "--source", "tushare", "--type", "stock_daily",
+            "--date", "2026-12-02", "--start-date", "2026-12-01",
+            "--root", root.as_posix(), env=env,
+        )
+        assert "--date and --start-date/--end-date are mutually exclusive" in r.stderr
+
     def test_success_writes_done(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
         env["STUB_ROWS"] = "7"
@@ -627,7 +652,7 @@ class TestExpansion:
         # Loop type: one task per symbol, args carry the whole range.
         r = run(
             SCRIPTS / "fetch_batch.sh",
-            "--source", "tushare", "--types", "stock_index_daily",
+            "--source", "tushare", "--types", "stock_index_hist",
             "--start", "2026-11-01", "--end", "2026-11-30",
             "--symbols", "000001.SH,000300.SH",
             "--root", root.as_posix(), "--print-tasks",
@@ -637,7 +662,7 @@ class TestExpansion:
         lines = r.stdout.splitlines()
         assert len(lines) == 2
         for line, sym in zip(lines, ["000001.SH", "000300.SH"]):
-            assert line.startswith(f"tushare/stock_index_daily@{sym}|tushare|stock_index_daily|")
+            assert line.startswith(f"tushare/stock_index_hist@{sym}|tushare|stock_index_hist|")
             assert f"--symbol {sym} --start-date 2026-11-01 --end-date 2026-11-30" in line
 
 
