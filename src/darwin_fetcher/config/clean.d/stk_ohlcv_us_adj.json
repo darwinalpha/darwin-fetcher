@@ -1,0 +1,12 @@
+{
+  "help": "OHLCV US 复权清洗契约（前复权，adjust=all）",
+  "stk_ohlcv_us_adj": {
+    "merge": "${this.stk_ohlcv_us}",
+    "help": "OHLCV US 复权契约（finzdata adjust=all；字段定义与 stk_ohlcv_us 完全一致，仅数据为前复权：close 即当日复权收盘价，含分红+拆股。供 select 阶段与 stk_ohlcv_us（massive adjusted=false 原始价）按 symbol+trade_date 对齐反推 adj_factor = adj_close / raw_close）",
+    "exchange": "NYSE"
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_ohlcv_us.json"
+  ]
+}

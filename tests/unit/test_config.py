@@ -105,12 +105,12 @@ def test_massive_types():
 
 def test_finzdata_types():
     assert config.list_types("finzdata") == [
-        "stock_us_adj_daily",
+        "stock_us_adj_hist",
         "stock_us_fundamentals",
         "stock_us_profile",
         "stock_us_valuation",
     ]
-    cfg = config.type_config("finzdata", "stock_us_adj_daily")
+    cfg = config.type_config("finzdata", "stock_us_adj_hist")
     assert cfg["method"] == "prices"
     assert cfg["kwargs"]["adjust"] == "all"
     assert config.setting("adapter.finzdata.fetch.rate_limit.interval") == 0
@@ -139,7 +139,7 @@ def test_yfinance_types():
     assert daily["kwargs"]["tickers"] == "{symbol}"
     # auto_adjust=false keeps both raw Close and Adj Close, so no separate adj type is needed.
     assert daily["kwargs"]["auto_adjust"] is False
-    assert "stock_us_adj_daily" not in config.list_types("yfinance")
+    assert "stock_us_adj_hist" not in config.list_types("yfinance")
     assert config.setting("adapter.yfinance.fetch.rate_limit.interval") == 2
     # 1-minute bars are configured but disabled.
     assert config.type_config("yfinance", "stock_us_1m")["enabled"] is False

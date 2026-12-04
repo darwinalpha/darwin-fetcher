@@ -11,8 +11,8 @@
       }
     },
     "types": {
-      "stock_us_adj_daily": {
-        "outputs": ["stk_ohlcv_us"],
+      "stock_us_adj_hist": {
+        "outputs": ["stk_ohlcv_us_adj"],
         "mapping": { "merge": "${this.clean.field.mapping}" }
       },
       "stock_us_valuation": {

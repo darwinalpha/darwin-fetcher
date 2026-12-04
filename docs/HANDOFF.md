@@ -927,3 +927,21 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
   合法单跑（`--date + --symbol`）误报 ERROR（但抓取实际成功，dfx::die
   只 return 1 未退出）。改为只禁止 `--date` vs 区间组合，usage 同步；
   +2 集成测试锁定两种形态。详见 `docs/tushare-fetch-clean-report.cn.md`。
+
+### 11.9 美股 adj_factor 方案落地与端到端验证（2026-12-04）
+
+- **用户确认**：采用 finzdata `adjust=all` 提供美股全复权价，不在 massive 额外下载 adj
+  （massive `adjusted=true` 实测仅拆股、缺分红，见 `docs/massive-fetch-clean-report.cn.md`）。
+- **D14 修订**：原"复权数据拟从 finzdata MCP 获取"改为"finzdata REST `adjust=all`
+  （MCP `get_bars` 不返回复权价且忽略 adjust，决策 7 已验证）"。
+- **落地**：`stock_us_adj_daily` → `stock_us_adj_hist`（merge hist，周期语义对齐 D18）；
+  新契约 `stk_ohlcv_us_adj`（merge `stk_ohlcv_us`，与 tickflow `stk_ohlcv_hk_adj` 同构）；
+  cleaner 映射改指新契约（此前误指 `stk_ohlcv_us`，与 raw 同契约无法区分）；测试断言同步；
+  unit+contract 94 绿。
+- **端到端验证**（.tmp_adj_eval，AAPL/SNDK，2026-11-10~11-24，4 单元 fetch→clean 全绿）：
+  `adj_factor = close_adj / close_raw` 反推——SNDK 拆股前 0.125（=1/8）、事件日 1.0，
+  `event_factor`=8.000000 ✓；AAPL 分红前 0.999241、事件日 1.0，`event_factor`=1.000760
+  （预期 1.000761）✓；两者单调非递减、最新=1、OHLC 缩放一致。量：SNDK 拆股前 ×8、
+  AAPL ×1（标准前复权）。**证明该思路可得正确 adj_factor**。
+- **口径**：前复权最新=1、历史<1，与 ftshare 后复权 `ex_adj_factor` 方向相反，select 需统一。
+- **待办**：select 引擎实现 + `adj_factor` 派生（与 tickflow HK 同批）。

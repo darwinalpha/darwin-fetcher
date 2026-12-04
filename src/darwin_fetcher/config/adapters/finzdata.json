@@ -13,9 +13,9 @@
       "interval": 0
     },
     "types": {
-      "stock_us_adj_daily": {
+      "stock_us_adj_hist": {
         "merge": "${this.fetch.defaults.hist}",
-        "help": "One US stock's daily prices with dividends+splits adjustment (adjust=all); REST per symbol, multi-key rotation",
+        "help": "One US stock's daily history with dividends+splits forward adjustment (adjust=all); REST per symbol, multi-key rotation. Pairs with massive stock_us_hist (raw) for select-stage adj_factor derivation",
         "method": "prices",
         "loop": "loop_symbols_from_stock_code",
         "kwargs": {

@@ -234,7 +234,7 @@ def test_us_source_mappings():
             "stock_us_code_meta": [],
         },
         "finzdata": {
-            "stock_us_adj_daily": ["stk_ohlcv_us"],
+            "stock_us_adj_hist": ["stk_ohlcv_us_adj"],
             "stock_us_valuation": ["stk_valuation"],
             "stock_us_profile": [],
             "stock_us_fundamentals": [],
