@@ -891,3 +891,14 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
 - **教训**：命名规范落笔前先实测存量全集——46 个类型里 14 个带 region 的
   全部是 region-after-asset，规范文本的书写顺序不等于语序定义。
 
+
+### 11.7 zzshare 增量源接入（2026-12-04）
+
+- **定位**：D20c 增量源（涨停复盘/龙虎榜/板块排名/市场情绪/PIT 财务），不接日线（baostock/tushare/ftshare 已供）。token 在 `.env` 的 `ZZSHARE_TOKEN`；auth.required=false，空值仍可匿名试读。
+- **collector 新增**：`adapters/zzshare/{adapter,__init__}.py`（tushare 风格 REST，`pro_api(token=...)`，key_fields=("token",)，pagination=NONE，模块级 shortcut 兜底，`{date,items,coverage}` 提取 items，错误分类）；pyproject `zzshare` extra + all；9 个 fake-SDK 单测。
+- **fetcher 新增**：注册 ZzshareAdapter；sources/config 加载清单；`rate_limit.interval=0.5`（sleep 500ms/请求）；`other_args` 加 plate-type/finance-table/board-kind/board-code；`adapters/zzshare.json` 9 类型；`cleaners/zzshare.json` 映射；6 个新契约（stk_uplimit / stk_uplimit_reason / stk_lhb / stk_plate_rank / stk_sentiment / stk_finance_pit）。
+- **D18 命名**：类型名带周期后缀（`stock_uplimit_daily` 等），4 个枚举参数类型登记 MANUAL_ONLY_TYPES（batch 展开无法提供枚举值）。
+- **端到端实测**：`stock_sentiment_hist` raw 10 行→clean `stk_sentiment` 10 行 6 列；`stock_uplimit_daily` raw 1141 行→clean `stk_uplimit` 1141 行 16 列；stock_code→symbol、date1→trade_date 映射生效。
+- **测试**：collector unit 142、fetcher unit+contract 94、integration 112（live 排除）全绿。
+- **注意**：zzshare `stock_code` 是纯 6 位数字，下游 join 需补交易所后缀；`stock_valuation_daily` 与 finzdata 美股估值共用 `stk_valuation`（D26 拆分待办）；PIT 契约当前覆盖 income 表主要列。
+- **环境坑**：fetcher venv 的 darwin-collector 是普通安装，新 adapter 需同步复制进 venv site-packages（或用 PYTHONPATH 指向 collector/src）；zzshare SDK 装在 `$TEMP/zzshare_pkg/extracted`，实测用 PYTHONPATH 挂载。

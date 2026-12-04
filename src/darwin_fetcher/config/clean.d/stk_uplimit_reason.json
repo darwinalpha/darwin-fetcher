@@ -1,0 +1,25 @@
+{
+  "help": "涨停原因清洗契约（zzshare review_uplimit_reason_open）",
+  "stk_uplimit_reason": {
+    "enabled": true,
+    "help": "个股涨停原因与逻辑分析（长文本）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "stock_name",
+      "reason"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "symbol": { "type": "str" },
+      "trade_date": { "type": "date" },
+      "stock_name": { "type": "str" },
+      "reason": { "type": "char" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

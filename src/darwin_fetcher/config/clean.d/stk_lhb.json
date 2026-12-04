@@ -1,0 +1,47 @@
+{
+  "help": "龙虎榜清洗契约（zzshare lhb_list）",
+  "stk_lhb": {
+    "enabled": true,
+    "help": "龙虎榜个股汇总（涨跌/成交/换手/振幅/概念/上榜原因）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "stock_name",
+      "quote_change",
+      "buy_in",
+      "turnover",
+      "turnover_ratio",
+      "amplitude",
+      "circ_price",
+      "capitalization",
+      "join_num",
+      "concepts",
+      "up_desc",
+      "up_reason",
+      "t_type"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "symbol": { "type": "str" },
+      "trade_date": { "type": "date" },
+      "stock_name": { "type": "str" },
+      "quote_change": { "type": "percent" },
+      "buy_in": { "type": "float" },
+      "turnover": { "type": "float" },
+      "turnover_ratio": { "type": "percent_positive" },
+      "amplitude": { "type": "percent_positive" },
+      "circ_price": { "type": "price" },
+      "capitalization": { "type": "float" },
+      "join_num": { "type": "int" },
+      "concepts": { "type": "char" },
+      "up_desc": { "type": "char" },
+      "up_reason": { "type": "char" },
+      "t_type": { "type": "str" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

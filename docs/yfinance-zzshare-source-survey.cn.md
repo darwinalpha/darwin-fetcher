@@ -466,3 +466,31 @@ class ZzshareAdapter(BaseAdapter):
 | yfinance 期权链参数 | `option_chain(expiration=...)` 的到期日列表要先拉 `options` 属性——单 fetch 类型拿不到；可先只做"指定到期日"（人工/外部给 date） |
 | zzshare daily/1m | 与现有 baostock/tushare/ftshare 重复，D20c 定位 zzshare 为**增量源**（情绪/涨停/龙虎榜），日线不接入 |
 | BIG list | review_uplimit_reason_open 单日 4403 条、uplimit_stocks 4604 条、plates_stocks 1136 条——单文件几百 KB~几 MB，parquet 无压力 |
+
+## 5. 实施记录（2026-12-04，zzshare 已落地）
+
+**与方案差异（按实测修正）**：
+
+| 项 | 方案文档 | 实际落地 | 原因 |
+|---|---|---|---|
+| fetch type 名 | `stock_uplimit` / `stock_lhb` 等无周期后缀 | `stock_uplimit_daily` / `stock_lhb_daily` / `stock_plate_rank_daily` / `stock_valuation_daily` / `stock_finance_pit_daily` / `stock_sentiment_hist` / `stock_ths_*_meta` | D18 守门测试要求 period 后缀（region-after-asset 语序） |
+| rate_limit 位置 | fetch 下（方案示例正确） | `fetch.rate_limit.interval: 0.5` | 用户指定 sleep 0.5；Executor 的 `rate_limit.before_call()` 消费 |
+| ths_boards 返回 | 假设 list | 实测 `{date, items, coverage}`，adapter `_to_dataframe` 提取 `items` | SDK 实际返回嵌套 dict |
+| stock_code | 假设带后缀 | 实测纯 6 位数字（如 000062） | 下游 join 需注意补交易所后缀 |
+| stock_sentiment_hist | merge hist default | 显式覆盖 `filename: {start_date_c}_{end_date_c}` | hist default 的 `{symbol}` 占位符在无 symbol 区间类型下无法解析 |
+| 枚举参数类型 | 方案建议 cli_args | `stock_plate_rank_daily` / `stock_finance_pit_daily` / `stock_ths_*_meta` 登记 MANUAL_ONLY_TYPES | batch 展开无法提供枚举值（plate_type/finance_table/board_kind/board_code） |
+| 认证 | 建议匿名降级 | `.env` 已有 ZZSHARE_TOKEN，auth.required=false（空值仍可匿名） | 用户已注册 key |
+
+**代码与配置**：
+- collector：`adapters/zzshare/{adapter,__init__}.py` + pyproject extra + 9 个 fake-SDK 单测（其中 1 个 token/匿名缓存 lane 用例）
+- fetcher：注册 ZzshareAdapter + fetcher.sources 加 zzshare + config._MOUNTED_FILES 加 adapters/zzshare.json + other_args 加 4 个枚举参数 + fetch/clean 配置 + 6 个新契约（stk_uplimit / stk_uplimit_reason / stk_lhb / stk_plate_rank / stk_sentiment / stk_finance_pit）
+- rate_limit.interval=0.5（每次请求 500ms）
+
+**端到端实测（隔离 root，真实 token）**：
+- `stock_sentiment_hist` 2026-11-20~12-03：raw 10 行 7 列 → clean `stk_sentiment` 10 行 6 列（p_open/p_close/p_high/p_low/p_close_pre1d → sent_*）
+- `stock_uplimit_daily` 2026-12-03：raw 1141 行 → clean `stk_uplimit` 1141 行 16 列（stock_code→symbol、date1→trade_date 映射生效）
+- 期间遇到 SDK 临时失败自重试 1 次，最终成功
+
+**测试**：collector unit 142 绿；fetcher unit+contract 94 绿；fetcher integration 112 绿（live 排除）。
+
+**未做（下轮）**：yfinance 4 新类型纯配置；`stock_valuation_daily` 与 finzdata `stock_us_valuation` 共用 `stk_valuation` 契约（D26 登记的跨市场拆分）；THS 池类 `stk_pool`/`stk_pool_member` 实际数据落地；PIT 四表完整字段（当前契约仅覆盖 income 表主要列 + 公共列）。

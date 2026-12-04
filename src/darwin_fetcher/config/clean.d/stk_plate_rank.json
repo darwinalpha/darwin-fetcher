@@ -1,0 +1,41 @@
+{
+  "help": "热门板块排名清洗契约（zzshare plates_rank）",
+  "stk_plate_rank": {
+    "enabled": true,
+    "help": "单日热门板块排名（一次一个 plate_type，如 17=题材）",
+    "output": [
+      "trade_date",
+      "plate_type",
+      "plate_code",
+      "plate_name",
+      "score",
+      "rate",
+      "speed",
+      "trade_money",
+      "money_leader_buy",
+      "money_leader_sell",
+      "volume_ration",
+      "market_cap_cir"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "score": "descending"
+    },
+    "fields": {
+      "trade_date": { "type": "date" },
+      "plate_type": { "type": "int" },
+      "plate_code": { "type": "str" },
+      "plate_name": { "type": "str" },
+      "score": { "type": "float" },
+      "rate": { "type": "percent" },
+      "speed": { "type": "float" },
+      "trade_money": { "type": "float" },
+      "money_leader_buy": { "type": "float" },
+      "money_leader_sell": { "type": "float" },
+      "volume_ration": { "type": "float" },
+      "market_cap_cir": { "type": "float" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

@@ -75,14 +75,17 @@ def test_stock_calendar_not_migrated():
 
 def test_other_args_definitions():
     args = config.other_args()
-    assert set(args) == {"symbol", "start-date", "end-date"}
+    assert set(args) == {
+        "symbol", "start-date", "end-date",
+        "plate-type", "finance-table", "board-kind", "board-code",
+    }
     assert all(arg["type"] == "str" for arg in args.values())
 
 
 def test_sources():
     assert config.sources() == [
         "baostock", "tushare", "ohlcvault", "tickflow", "ftshare",
-        "massive", "finzdata", "yfinance",
+        "massive", "finzdata", "yfinance", "zzshare",
     ]
 
 
@@ -193,6 +196,13 @@ MANUAL_ONLY_TYPES = frozenset({
     # cli_args=[date, symbol] with loop: loop units carry --symbol and the
     # start/end range but no --date (single-snapshot-per-symbol type).
     ("baostock", "stock_index_single"),
+    # zzshare enum-parameter types: one run per enum value (plate_type /
+    # finance_table / board_kind / board_code); batch expansion cannot pick
+    # the value, so these are invoked manually with the explicit flag.
+    ("zzshare", "stock_plate_rank_daily"),
+    ("zzshare", "stock_finance_pit_daily"),
+    ("zzshare", "stock_ths_boards_meta"),
+    ("zzshare", "stock_ths_board_members_meta"),
 })
 
 # What batch expansion can supply for each expansion shape.

@@ -1,0 +1,28 @@
+{
+  "help": "市场情绪清洗契约（zzshare market_sentiment）",
+  "stk_sentiment": {
+    "enabled": true,
+    "help": "市场情绪指数日线（开/收/高/低，含前收）",
+    "output": [
+      "trade_date",
+      "sent_open",
+      "sent_close",
+      "sent_high",
+      "sent_low",
+      "sent_close_prev"
+    ],
+    "sort": {
+      "trade_date": "ascending"
+    },
+    "fields": {
+      "trade_date": { "type": "date" },
+      "sent_open": { "type": "float" },
+      "sent_close": { "type": "float" },
+      "sent_high": { "type": "float" },
+      "sent_low": { "type": "float" },
+      "sent_close_prev": { "type": "float" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

@@ -1,0 +1,49 @@
+{
+  "help": "涨停复盘清洗契约（zzshare uplimit_stocks）",
+  "stk_uplimit": {
+    "enabled": true,
+    "help": "全市场涨停记录（含 T+1 回填的次日表现字段；同日重跑会覆盖）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "stock_name",
+      "up_limit_type",
+      "up_limit_keep_times",
+      "fd_close",
+      "amount",
+      "next_open_pct",
+      "next_close_pct",
+      "next_gt9_pct",
+      "next_gt9_offer_v",
+      "next_gt9_turnover",
+      "auction_money",
+      "auction_turnover",
+      "auction_pre1max_ratio",
+      "market_c"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "symbol": { "type": "str" },
+      "trade_date": { "type": "date" },
+      "stock_name": { "type": "str" },
+      "up_limit_type": { "type": "str" },
+      "up_limit_keep_times": { "type": "int" },
+      "fd_close": { "type": "price" },
+      "amount": { "type": "float" },
+      "next_open_pct": { "type": "percent" },
+      "next_close_pct": { "type": "percent" },
+      "next_gt9_pct": { "type": "percent" },
+      "next_gt9_offer_v": { "type": "float" },
+      "next_gt9_turnover": { "type": "float" },
+      "auction_money": { "type": "float" },
+      "auction_turnover": { "type": "float" },
+      "auction_pre1max_ratio": { "type": "ratio" },
+      "market_c": { "type": "str" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

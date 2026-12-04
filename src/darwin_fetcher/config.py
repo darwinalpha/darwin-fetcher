@@ -32,6 +32,7 @@ _MOUNTED_FILES = (
     "adapters/finzdata.json",
     "adapters/yfinance.json",
     "adapters/ftshare.json",
+    "adapters/zzshare.json",
     # Clean stage: global cleaner config, then contracts (clean.d/*.json),
     # then per-source fetch-type -> clean-type mappings (cleaners/{source}.json).
     # Both groups are globbed so adding a contract never needs a code edit

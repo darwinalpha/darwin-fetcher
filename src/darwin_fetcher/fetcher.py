@@ -22,6 +22,7 @@ from darwin_collector.adapters.ohlcvault import OhlcvaultAdapter
 from darwin_collector.adapters.tickflow import TickflowAdapter
 from darwin_collector.adapters.tushare import TushareAdapter
 from darwin_collector.adapters.yfinance import YfinanceAdapter
+from darwin_collector.adapters.zzshare import ZzshareAdapter
 
 from . import config
 from .constants import (
@@ -63,6 +64,7 @@ def _register_adapters(manager: AdapterManager) -> None:
     manager.register("ohlcvault", OhlcvaultAdapter)
     manager.register("tickflow", TickflowAdapter)
     manager.register("ftshare", FtshareAdapter)
+    manager.register("zzshare", ZzshareAdapter)
 
 
 def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:

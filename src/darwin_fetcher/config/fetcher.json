@@ -8,7 +8,8 @@
     "ftshare",
     "massive",
     "finzdata",
-    "yfinance"
+    "yfinance",
+    "zzshare"
   ],
   "storage": {
     "raw_dir": "${root.storage.data}/raw",
@@ -78,6 +79,22 @@
       "end-date": {
         "type": "str",
         "help": "Range end date in YYYY-MM-DD"
+      },
+      "plate-type": {
+        "type": "str",
+        "help": "zzshare plate ranking type, e.g. 17=题材 (stock_plate_rank_daily)"
+      },
+      "finance-table": {
+        "type": "str",
+        "help": "zzshare PIT financial table: income|balance|cash_flow|indicator (stock_finance_pit_daily)"
+      },
+      "board-kind": {
+        "type": "str",
+        "help": "zzshare THS board kind: industry|concept (stock_ths_boards_meta / stock_ths_board_members_meta)"
+      },
+      "board-code": {
+        "type": "str",
+        "help": "zzshare THS board code for member lookup (stock_ths_board_members_meta)"
       }
     },
     "constraints": [

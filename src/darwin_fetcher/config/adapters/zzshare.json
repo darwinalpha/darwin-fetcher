@@ -1,0 +1,104 @@
+{
+  "mount": "adapter.zzshare",
+  "import": ["../adapter.json"],
+  "auth": {
+    "type": "token",
+    "required": false,
+    "env": "ZZSHARE_TOKEN",
+    "cred_key": "token",
+    "help": "Zzshare token (sdk-key header). .env carries ZZSHARE_TOKEN; empty value falls back to the SDK's 'anonymous' free tier (verified for uplimit/lhb/plates/sentiment/finance endpoints)"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 0.5
+    },
+    "types": {
+      "stock_uplimit_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "All A-share up-limit records for one date (incl. T+1 backfilled next_* fields; rerun overwrites)",
+        "method": "uplimit_stocks",
+        "kwargs": {
+          "date1": "{date}"
+        }
+      },
+      "stock_uplimit_reason_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Full-market up-limit reasons and logic analysis for one date",
+        "method": "review_uplimit_reason_open",
+        "kwargs": {
+          "date1": "{date}"
+        }
+      },
+      "stock_lhb_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Dragon-tiger list overview for one date",
+        "method": "lhb_list",
+        "kwargs": {
+          "date1": "{date}"
+        }
+      },
+      "stock_plate_rank_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Hot-plate ranking for one date (one plate_type per run; cli --plate-type, e.g. 17=题材)",
+        "method": "plates_rank",
+        "cli_args": ["date", "plate_type"],
+        "kwargs": {
+          "plate_type": "{plate_type}",
+          "date1": "{date}",
+          "limit": 100
+        }
+      },
+      "stock_sentiment_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "Market sentiment index OHLC over a date range",
+        "method": "market_sentiment",
+        "filename": "{start_date_c}_{end_date_c}",
+        "cli_args": ["start_date", "end_date"],
+        "kwargs": {
+          "date1": "{start_date}",
+          "date2": "{end_date}"
+        }
+      },
+      "stock_valuation_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Whole-market daily valuation cross-section (PE/PB/PS/market caps/turnover); maps to stk_valuation contract",
+        "method": "finance_valuation",
+        "kwargs": {
+          "date_value": "{date}"
+        }
+      },
+      "stock_finance_pit_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Point-in-time financials for one trading date (cli --finance-table income|balance|cash_flow|indicator)",
+        "method": "finance_pit",
+        "cli_args": ["date", "finance_table"],
+        "kwargs": {
+          "table": "{finance_table}",
+          "trade_date": "{date}"
+        }
+      },
+      "stock_ths_boards_meta": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "THS industry/concept boards snapshot (cli --board-kind industry|concept)",
+        "method": "ths_boards",
+        "cli_args": ["date", "board_kind"],
+        "kwargs": {
+          "kind": "{board_kind}",
+          "date": "{date}"
+        }
+      },
+      "stock_ths_board_members_meta": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "THS board members with in/out history (PIT membership; cli --board-kind / --board-code)",
+        "method": "ths_board_members",
+        "cli_args": ["date", "board_kind", "board_code"],
+        "kwargs": {
+          "kind": "{board_kind}",
+          "code": "{board_code}",
+          "date": "{date}",
+          "history": true
+        }
+      }
+    }
+  }
+}

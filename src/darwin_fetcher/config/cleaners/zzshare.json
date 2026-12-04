@@ -1,0 +1,101 @@
+{
+  "mount": "adapter.zzshare",
+  "help": "Zzshare fetch type -> clean type mapping. Top-level shortcuts return snake_case columns; list-returning endpoints are normalized to DataFrames by the adapter. First-tier types only (D20c incremental sources).",
+  "clean": {
+    "field": {
+      "mapping": {
+        "stock_code": "symbol",
+        "code": "symbol",
+        "date1": "trade_date",
+        "date": "trade_date"
+      },
+      "transform": {
+        "trade_date": { "action": "date_to_compact" }
+      }
+    },
+    "types": {
+      "stock_uplimit_daily": {
+        "outputs": ["stk_uplimit"],
+        "mapping": { "merge": "${this.clean.field.mapping}" },
+        "transform": { "merge": "${this.clean.field.transform}" }
+      },
+      "stock_uplimit_reason_daily": {
+        "outputs": ["stk_uplimit_reason"],
+        "mapping": { "merge": "${this.clean.field.mapping}" },
+        "transform": { "merge": "${this.clean.field.transform}" }
+      },
+      "stock_lhb_daily": {
+        "outputs": ["stk_lhb"],
+        "mapping": { "merge": "${this.clean.field.mapping}" },
+        "transform": { "merge": "${this.clean.field.transform}" }
+      },
+      "stock_plate_rank_daily": {
+        "outputs": ["stk_plate_rank"],
+        "mapping": { "merge": "${this.clean.field.mapping}" },
+        "transform": { "merge": "${this.clean.field.transform}" }
+      },
+      "stock_sentiment_hist": {
+        "outputs": ["stk_sentiment"],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "p_open": "sent_open",
+          "p_close": "sent_close",
+          "p_high": "sent_high",
+          "p_low": "sent_low",
+          "p_close_pre1d": "sent_close_prev"
+        },
+        "transform": { "merge": "${this.clean.field.transform}" }
+      },
+      "stock_valuation_daily": {
+        "outputs": ["stk_valuation"],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "date_value": "trade_date",
+          "pe_ratio": "pe",
+          "pe_ratio_lyr": "pe_lyr",
+          "pb_ratio": "pb",
+          "ps_ratio": "ps",
+          "pcf_ratio": "pcf",
+          "market_cap": "total_mv",
+          "circulating_market_cap": "circ_mv",
+          "turnover_ratio": "turnover_rate",
+          "capitalization": "total_share",
+          "circulating_cap": "float_share"
+        },
+        "transform": { "merge": "${this.clean.field.transform}" }
+      },
+      "stock_finance_pit_daily": {
+        "outputs": ["stk_finance_pit"],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "pubDate": "pub_date",
+          "statDate": "stat_date"
+        },
+        "transform": { "merge": "${this.clean.field.transform}" }
+      },
+      "stock_ths_boards_meta": {
+        "outputs": ["stk_pool"],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "plate_code": "pool_code",
+          "plate_name": "pool_name",
+          "industry_level": "pool_level",
+          "parent_plate_code": "parent_code",
+          "date_in": "pool_date_in",
+          "date_out": "pool_date_out"
+        },
+        "context": { "source": "value:THS" }
+      },
+      "stock_ths_board_members_meta": {
+        "outputs": ["stk_pool_member"],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "plate_code": "pool_code",
+          "time_in": "date_in",
+          "time_out": "date_out"
+        },
+        "context": { "source": "value:THS" }
+      }
+    }
+  }
+}
