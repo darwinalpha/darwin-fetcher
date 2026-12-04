@@ -1,0 +1,11 @@
+{
+  "help": "1 分钟 K 线清洗契约",
+  "stk_1m": {
+    "merge": "${this.stk_5m}",
+    "help": "1 分钟 K 线契约（不复权）"
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_5m.json"
+  ]
+}

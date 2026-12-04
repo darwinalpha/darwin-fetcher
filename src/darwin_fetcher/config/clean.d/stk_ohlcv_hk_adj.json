@@ -1,0 +1,12 @@
+{
+  "help": "OHLCV HK 复权清洗契约（前复权，adjust=forward）",
+  "stk_ohlcv_hk_adj": {
+    "merge": "${this.stk_ohlcv}",
+    "help": "OHLCV HK 复权契约（tickflow adjust=forward；字段定义与 stk_ohlcv 完全一致，仅数据为前复权：close 即当日复权收盘价。供 select 阶段与 stk_ohlcv_hk（adjust=none）按 symbol+trade_date 对齐反推 adj_factor）",
+    "exchange": "HKEX"
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_ohlcv.json"
+  ]
+}

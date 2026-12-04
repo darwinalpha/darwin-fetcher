@@ -13,25 +13,9 @@
       "interval": 0.2
     },
     "types": {
-      "stock_hk_single": {
-        "merge": "${this.fetch.defaults.single}",
-        "help": "One HK instrument's daily bar for one date (backup source, disabled per D14)",
-        "enabled": false,
-        "method": "klines.get",
-        "kwargs": {
-          "symbol": "{symbol}",
-          "period": "1d",
-          "start_time": "{start_date_ms}",
-          "end_time": "{end_date_ms}",
-          "count": 5000,
-          "as_dataframe": true,
-          "adjust": "none"
-        }
-      },
       "stock_hk_hist": {
         "merge": "${this.fetch.defaults.hist}",
-        "help": "One HK instrument's daily history (backup source, disabled per D14)",
-        "enabled": false,
+        "help": "One HK instrument's daily history (unadjusted, adjust=none)",
         "method": "klines.get",
         "kwargs": {
           "symbol": "{symbol}",
@@ -43,24 +27,23 @@
           "adjust": "none"
         }
       },
-      "stock_hist_1m": {
+      "stock_hk_adj_hist": {
         "merge": "${this.fetch.defaults.hist}",
-        "help": "One stock's 1-minute history for backtesting (manual, research use)",
-        "enabled": false,
+        "help": "One HK instrument's forward-adjusted daily history (adjust=forward; pairs with stock_hk_hist for select-stage adj_factor derivation)",
         "method": "klines.get",
         "kwargs": {
           "symbol": "{symbol}",
-          "period": "1m",
+          "period": "1d",
           "start_time": "{start_date_ms}",
           "end_time": "{end_date_ms}",
-          "count": 5000,
+          "count": 10000,
           "as_dataframe": true,
-          "adjust": "none"
+          "adjust": "forward"
         }
       },
-      "stock_single_1m": {
-        "merge": "${this.fetch.defaults.single}",
-        "help": "One stock's 1-minute data for one date (manual, research use)",
+      "stock_hist_1m": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One stock's 1-minute history for backtesting (manual, research use)",
         "enabled": false,
         "method": "klines.get",
         "kwargs": {
