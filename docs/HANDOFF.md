@@ -116,18 +116,25 @@ src/darwin_fetcher/
 ├── fetcher.py            run_fetch()：单任务编排（核心）
 ├── writer.py             parquet + manifest 原子写
 ├── actions/
-│   ├── load_type_params.py   校验 source/type，动态注入参数
-│   └── print_types.py
+│   └── load_type_params.py   校验 source/type，动态注入参数
+│                              （--list-types 在 run_fetch 内联处理，见 §7）
+├── adapters/             十个 vendor 适配器 + _util.py（跨源小工具）
 ├── middlewares/          source 专属 clean middleware（按 {source}.py 分文件）
+│   ├── _common.py            unit_fill_symbol（从采集单元填 symbol）
+│   └── __init__.py           SOURCE_MIDDLEWARES 固定顺序 + read_options_for()
 ├── share/                三层第三层：可直接运行的 Python 入口
 │   ├── __init__.py
+│   ├── _entry.py             两个入口共用的 run_cli()（配置/日志/退出码顺序）
 │   ├── fetch.py              CliApp 构建、main()（darwin-fetch）
 │   └── clean.py              clean 阶段 main()（darwin-clean）
 └── config/
     ├── app.json                  mount="" 全局设置
     ├── fetcher.json              mount="fetcher"：sources/storage/cli
     ├── adapter.json              mount="adapter"：公共 defaults + auth
-    └── adapters/{baostock,massive,finzdata,yfinance}.json
+    ├── adapters/*.json           十个源（glob 加载，加源不用改代码）
+    ├── cleaner.json              mount="cleaner"：clean 输出布局 + cli_args
+    ├── clean.d/*.json            clean 契约（glob）
+    └── cleaners/*.json           fetch type -> clean type 映射（glob）
 tests/
 ├── conftest.py, fakes/fake_adapter.py
 ├── unit/{test_config,test_credentials,test_errors,test_request,test_writer}.py
@@ -139,7 +146,7 @@ tests/
 
 - 加载顺序**必须**是两步：`init_config(files=[str(app.json)])` → 再对每个带 `mount` 的文件 `add_config(str(path))`。用 `init_config(files=[...])` 加载全部会静默忽略 in-file `mount`。
 - `init_config(files=...)` 只接受 `str`，不接受 `pathlib.Path`（会报错）。
-- `_MOUNTED_FILES` 顺序：`fetcher.json`、`adapter.json`、`adapters/baostock.json`、`adapters/massive.json`、`adapters/finzdata.json`、`adapters/yfinance.json`。
+- 加载顺序：`fetcher.json`、`adapter.json`、`cleaner.json`（三者固定），随后 `adapters/*.json`、`clean.d/*.json`、`cleaners/*.json` 三组按文件名排序 glob。每个 `adapters/<source>.json` 自己 `import ../adapter.json` 并 `mount` 自己的子树，所以组内顺序无关；加源/加契约都不用改 `config.py`。
 - DSL 支持 `mount`、`import`、`merge: ${this...}`、`${root...}`；用户配置文件最后加载以覆盖默认值。
 - 访问器：`config.type_config()` / `list_types()` / `sources()` / `setting()` / `auth_config()` / `cli_args()` / `other_args()` / `cli_constraints()`。
 
@@ -1415,3 +1422,72 @@ eastmoney types`，53 项（含 10 个 adapter、10 个 adapter 测试、3 个 c
 
 **唯一仍未解决**：`baostock` 端到端冒烟卡在 socket 登录（连接超时，属环境网络，
 非本轮改动）；其适配器单测与集成测试均绿。
+
+### 11.21 按审查结论瘦身：删死码、收敛重复、跨库补公开能力（2026-12-05）
+
+上一轮「是否有重复造轮子/过度设计」的审查结论按顺序落地。**原则**不变：darwin-* 只装通用能力，
+fetcher 装业务；三层分工不变（编排=参数/分组，wrapper=断点/队列，python 层=单任务），
+action 与 middleware 各自负责具体逻辑。
+
+**第 0 步：zzshare `clean.context` 是错的（真 bug，实跑修复）**
+
+`cleaners/zzshare.json` 里 `stock_ths_boards_meta` / `stock_ths_board_members_meta` 写了
+`"context": {"source": "value:THS"}`。`resolve_context()` 只做 `record.get(field)`，于是：
+`source` 变成 `None`（既丢契约列，又让所有按 `params["source"]` 判断的 middleware 失效），
+而 `"value:THS"` 这个写法本身是**把常量当成了采集单元字段**。改成 `transform` 常量：
+
+```json
+"transform": { "merge": "${this.clean.field.transform}", "source": { "value": "THS" } }
+```
+
+实跑验证（anonymous 免费层）：`stock_ths_boards_meta` 353 行 / `stock_ths_board_members_meta`
+39 行，`data/clean/stk_pool/...` 与 `stk_pool_member/...` 两处 `source` 列均为 `THS`。
+**遗留**：`pool_type` 仍是空——它由 `--board-kind` 决定，而 done 记录里没有这个字段
+（unit 名 `20261204.industry` 只是拼接字符串）。要么 wrapper 把 `board_kind` 写进 done 记录，
+要么该契约放宽（当前可空，不阻塞）。
+
+**批 1：纯清理（不改行为）**
+
+- `errors.py` 删 `UnsupportedError` / `AuthError` / `RetryableError`：退出码 7/4/3 由
+  `exit_code_for_exception()` 按 collector 异常**类名**映射，这三个类从来没人抛；测试同步。
+- `constants.py` 删 `DEFAULT_SOURCE` / `DEFAULT_TYPE` / `DEFAULT_ROOT`（无引用）；`EXIT_INTERRUPTED`
+  反过来**启用**——`fetcher.py` / `cleaner.py` 里两处裸 `130` 换成它。
+- `config.py`：`adapters/*.json` 改为 glob（原来硬编码 10 个文件名）。每个源文件自己
+  `import ../adapter.json`，组内顺序无关，加源不再需要改代码。
+- 删 `actions/print_types.py`（`list-types` 参数没有 `action` 字段，永远不触发；`run_fetch`
+  早已内联处理）。
+- `adapters/_util.py`：`clean_kwargs`（3 份拷贝）、`millis_to_iso`（2 份）、`date_window_kwargs`
+  （finzdata/yfinance 各一份）合到一处。
+
+**批 2：收敛（唯一会动指纹的改动）**
+
+- `share/_entry.py::run_cli()`：`fetch.py` / `clean.py` 的 `main()` 从「加载配置 → 解析 →
+  配日志 → 跑 → 退出码」四步重复，改为共用一处（参数是 `build_app` / `run_unit` / `component`）。
+- middlewares：删 `ftshare_fill_symbol` 与 `ohlcvault_fill_symbol`——它们与 `unit_fill_symbol`
+  逐字相同，只多一个 `source` 守卫，而一次运行只有一个 source，`params["symbol"]` 也只在该类型
+  声明了 `context.symbol` 时才存在。`middlewares/ohlcvault.py` 因此整个删除（该源没有自己的
+  middleware）。`SOURCE_MIDDLEWARES` 由 8 项变 6 项，`for_fingerprint` 改名 `declaration`（原来
+  参数没用上，行为差异其实由调用方传 `declared` 还是 `resolved` 决定）。
+- **注意**：middleware 集合进指纹，既有 clean done 记录会被判为过期并重建（设计如此，
+  不是数据丢失）。
+
+**批 3：跨库（darwin-cleaner 0.5.0）**
+
+- `ReadOptions` 新增 `extra_columns`（只有 middleware 读的列）与 `derive_columns`（`False` =
+  不裁剪）；`_derive_columns` 并入 `extra_columns`。fetcher 因此删掉 `cleaner.py` 里那份
+  复制引擎的列推导（它漏了 `rules.filters` 的字段，也漏了 middleware 私有列）以及
+  `if source == "yfinance": import pyarrow` 的源特例——现在由 `middlewares.read_options_for(source)`
+  返回 `ReadOptions`，yfinance 用 `READ_ALL_SOURCES` 声明「列名要等 flatten 之后才成立」。
+- 新增公开 `CleaningEngine.fingerprint(request)`，与写入 `meta.rule_signature` 的是同一个值；
+  fetcher 的 `fingerprint_for()` 不再连调 `_contract_signature` / `_rules_signature` /
+  `_registry.signature` 三个私有成员。
+- 版本：pyproject / `__version__` / `ENGINE_VERSION` 三处**统一到 0.5.0**（此前 0.4.5/0.4.4/0.4.3
+  三处不一致，见 `代码库指南.md` §9）。fetcher 依赖改 `darwin-cleaner>=0.5.0,<0.6`，`uv lock` 已重算。
+
+**明确不做**：不把 8 个 `_to_adapter_error` 抽成公共分类器。它们结构像，但关键词表、SDK 异常
+类名、判定顺序（状态码优先 / 异常类型优先 / 数据错误优先）都是**只对一个源成立**的知识；
+硬抽要引入「规则表 + 求值器」的小框架，且合并关键词表会改变分类结果（例如 yfinance 的数据
+错误会被判成认证错误，退出码 1→4）。理由写进 `docs/adapters.md` §7。
+同样不动 `logconfig.py` 的三级优先级：`DFX_LOG_FILE` 为空串表示「只打 stderr」是 **shell 层
+契约**，不是 darwin-logger 的能力，`from_env=True` 已经负责 `LOG_*` 兜底。
+

@@ -22,9 +22,11 @@ def unit_fill_symbol(
 ) -> pd.DataFrame:
     """Fill ``symbol`` from the fetch unit for any source that declares it.
 
-    Source-specific fillers (ftshare/ohlcvault) stay in their own modules for
-    their own semantics; this generic one covers massive/yfinance/finzdata
-    hist & meta types where the ticker lives only in the unit name.
+    The unit name is the only place a per-instrument type carries its ticker
+    (ftshare/ohlcvault/yfinance/massive/finzdata hist & meta types), so the
+    adapter declares ``clean.context.symbol`` and this filler writes it.  No
+    source guard is needed: one run serves one source, and ``params`` only
+    carries ``symbol`` for the types that declare it.
     """
     if "symbol" in df.columns:
         return df

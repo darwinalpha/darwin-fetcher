@@ -20,20 +20,12 @@ from darwin_config import add_config, get_config, init_config
 from .constants import CONFIG_DIR
 
 # Files that declare an in-file ``mount`` and therefore must go through
-# add_config(), in dependency order.
+# add_config(), in dependency order. Per-source files are globbed (below): each
+# one mounts its own subtree and imports ../adapter.json itself, so their
+# relative order does not matter and adding a source never needs a code edit.
 _MOUNTED_FILES = (
     "fetcher.json",
     "adapter.json",
-    "adapters/baostock.json",
-    "adapters/tushare.json",
-    "adapters/ohlcvault.json",
-    "adapters/tickflow.json",
-    "adapters/massive.json",
-    "adapters/finzdata.json",
-    "adapters/yfinance.json",
-    "adapters/ftshare.json",
-    "adapters/zzshare.json",
-    "adapters/fuyao.json",
     # Clean stage: global cleaner config, then contracts (clean.d/*.json),
     # then per-source fetch-type -> clean-type mappings (cleaners/{source}.json).
     # Both groups are globbed so adding a contract never needs a code edit
@@ -62,6 +54,8 @@ def load_config(
     for relative in _MOUNTED_FILES:
         add_config(str(base / relative))
 
+    for path in sorted((base / "adapters").glob("*.json")):
+        add_config(str(path))
     for path in sorted((base / "clean.d").glob("*.json")):
         add_config(str(path))
     for path in sorted((base / "cleaners").glob("*.json")):
@@ -183,6 +177,10 @@ def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
     carry identifiers in the unit path rather than in data columns. The values
     are passed to source-specific clean middleware (``darwin_fetcher.middlewares``),
     which fills them at engine order=16; they are not fake transforms here.
+    ``context`` is only for values that *come from the fetch unit*: a constant
+    column belongs in ``transform`` (``{"<column>": {"value": ...}}``), and
+    ``source`` is reserved by the middleware tier (it carries the source name),
+    so it can never be used as a context column.
     Per-type overrides in ``clean.types.<ft>`` (merged dicts) take precedence
     over the source defaults. Reusing another type's raw declaration is a
     config-level concern, not this function's: it is expressed in the adapter

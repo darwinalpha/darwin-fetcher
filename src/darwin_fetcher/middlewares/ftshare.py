@@ -37,17 +37,4 @@ def ftshare_fill_trade_date(
     return df
 
 
-@middleware(order=16, version="1")
-def ftshare_fill_symbol(
-    df: pd.DataFrame, ctx: CleanContext, params: Mapping[str, Any]
-) -> pd.DataFrame:
-    """Fill ``symbol`` from the fetch unit (filename == symbol)."""
-    if params.get("source") != "ftshare" or "symbol" in df.columns:
-        return df
-    value = params.get("symbol")
-    if value is not None:
-        df["symbol"] = value
-    return df
-
-
-__all__ = ["EXTRA_READ_COLUMNS", "ftshare_fill_trade_date", "ftshare_fill_symbol"]
+__all__ = ["EXTRA_READ_COLUMNS", "ftshare_fill_trade_date"]

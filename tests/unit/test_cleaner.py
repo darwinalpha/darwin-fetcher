@@ -337,7 +337,7 @@ def test_middleware_overrides_are_serializable():
     # embed its memory address and break the wrapper's freshness gate. Values
     # are plain strings from the done record, so JSON stays address-free.
     ov = cleaner.middleware_overrides(
-        "ftshare", {"trade_date": "20261127"}, for_fingerprint=True
+        "ftshare", {"trade_date": "20261127"}, declaration=True
     )
     payload = {name: o.params for name, o in ov.items()}
     blob = json.dumps(payload, sort_keys=True)
@@ -364,14 +364,14 @@ def test_source_middleware_fill_columns():
     )["trade_date"].tolist() == ["20250101"]
 
     df = pd.DataFrame({"close": [1.0]})
-    assert middlewares.ohlcvault_fill_symbol(
+    assert middlewares.unit_fill_symbol(
         df, ctx, {"source": "ohlcvault", "symbol": "00700.HK"}
     )["symbol"].tolist() == ["00700.HK"]
 
-    # wrong source is a no-op
+    # no unit value declared for this type: the filler is a no-op
     df = pd.DataFrame({"close": [1.0]})
-    assert "symbol" not in middlewares.ftshare_fill_symbol(
-        df, ctx, {"source": "ohlcvault", "symbol": "X"}
+    assert "symbol" not in middlewares.unit_fill_symbol(
+        df, ctx, {"source": "ftshare"}
     ).columns
 
 
@@ -428,6 +428,25 @@ def test_us_source_middleware():
     out = middlewares.yfinance_flatten_columns(df, ctx, {"source": "yfinance"})
     assert list(out.columns) == ["Date", "Close", "symbol"]
     assert out["symbol"].tolist() == ["AAPL"]
+
+    # several tickers cannot stay wide (both would own "Close"), so the frame is
+    # unpivoted to one row per (ticker, date) -- the shape stk_ohlcv_us expects
+    df = pd.DataFrame(
+        {
+            ("('Date', '')"): ["2026-11-20"],
+            ("('Close', 'AAPL')"): [1.0],
+            ("('Close', 'MSFT')"): [2.0],
+            ("('Volume', 'AAPL')"): [10],
+            ("('Volume', 'MSFT')"): [20],
+        }
+    )
+    out = middlewares.yfinance_flatten_columns(df, ctx, {"source": "yfinance"})
+    assert len(out) == 2
+    assert set(out.columns) == {"Date", "Close", "Volume", "symbol"}
+    assert out.sort_values("symbol")[["symbol", "Close", "Volume"]].values.tolist() == [
+        ["AAPL", 1.0, 10],
+        ["MSFT", 2.0, 20],
+    ]
 
 
 def test_clean_map_for():

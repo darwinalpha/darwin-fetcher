@@ -115,10 +115,32 @@ HTTP `403` 是套餐限制（数据错误、不重试），`401` 认证，`429` 
 在本仓库建 `src/darwin_fetcher/adapters/<source>.py`，继承 `BaseAdapter`，然后：
 
 1. `fetcher.py::_register_adapters` 里 `manager.register("<source>", XAdapter)`；
-2. `config/fetcher.json` 的 `sources` 加 `<source>`；
+2. `config/fetcher.json` 的 `sources` 加 `<source>`（配置加载对 `config/adapters/*.json` 是 glob，不用改代码）；
 3. `config/adapters/<source>.json` 写类型、路径模板、`cli_args`、`kwargs`；
 4. 依赖写进本仓库 `pyproject.toml`（vendor SDK 是消费者的依赖，不是 collector 的）；
 5. 测试放 `tests/unit/test_adapter_<source>.py`，用假 HTTP/SDK 层锁住错误映射。
 
+若新源的原始行缺少契约要的标识列（`symbol` / `trade_date`），在 `config/cleaners/<source>.json`
+里用 `clean.context` 声明 `列 -> 采集单元的 done 记录字段`（如 `{"symbol": "unit"}`），
+通用的 `unit_fill_symbol` 会在 order=16 填好；只有该源自己的时间戳单位/时区（`ts_millis`、
+Polygon `t`、`Date`）才需要写 `middlewares/<source>.py`。常量列（如池的 `source`）用
+`transform: {"<列>": {"value": ...}}`，不要写 `context`——`context` 只表达「值来自采集单元」，
+且 `source` 是 middleware 参数里的保留名。
+
 契约细节（`pagination_mode`、`key_fields`、异常映射、key 轮换写法）见 darwin-collector
 `docs/development-guide.cn.md` §3、§5。
+
+## 7. 复用边界：抽什么、不抽什么
+
+`adapters/_util.py` 只放**对多源成立、且语义一致**的小工具：
+
+| 函数 | 为什么可共享 | 反例（留在各源模块） |
+| --- | --- | --- |
+| `clean_kwargs` | 所有 SDK 都不喜欢 `None` / `""` / `[]` 占位 | — |
+| `millis_to_iso` | 毫秒时间戳 → UTC 日期，与厂商无关 | 时区换算（ftshare 要 UTC+8） |
+| `date_window_kwargs` | 框架分块参数 → SDK 的 `start` / `end` | 端点自己的参数名（massive 的 `from`/`to`） |
+
+**故意不抽**：每个适配器的 `_to_adapter_error`。它们的结构相似，但关键词表、SDK 异常类名和
+判定顺序（有的先看 HTTP 状态码、有的先看异常类型、ohlcvault 还先判数据错误）都是**只对一个源成立**
+的知识。硬抽成一个「规则表 + 求值器」会得到一个比现状更难读的小框架，而且合并关键词表会改变分类
+结果（例如把 yfinance 的数据错误翻成认证错误，退出码从 1 变 4）。因此保持每源一份、就近维护。

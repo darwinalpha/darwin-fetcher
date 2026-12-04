@@ -11,7 +11,6 @@ options; ``start_date`` / ``end_date`` and millisecond chunk keys are mapped to
 the SDK's ``start`` / ``end`` parameters.
 """
 
-from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import pandas as pd
@@ -24,6 +23,8 @@ from darwin_collector import (
     PaginationMode,
 )
 from darwin_collector.adapters import BaseAdapter
+
+from ._util import clean_kwargs, date_window_kwargs
 
 __all__ = ["FinzdataAdapter"]
 
@@ -83,48 +84,6 @@ _METHOD_ALIASES = {
     "tickerhistory": "ticker.history",
     "ticker_download": "download",
 }
-
-
-def _clean_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Drop empty markers while preserving valid false-y values (0, False)."""
-    return {
-        key: value
-        for key, value in kwargs.items()
-        if value is not None and value != "" and value != []
-    }
-
-
-def _millis_to_iso(value: Any) -> Optional[str]:
-    try:
-        moment = datetime.fromtimestamp(int(value) / 1000.0, tz=timezone.utc)
-    except (TypeError, ValueError, OSError, OverflowError):
-        return None
-    return moment.date().isoformat()
-
-
-def _normalize_sdk_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Map framework chunk parameters onto the SDK's ``start`` / ``end``."""
-    out = dict(kwargs)
-
-    if "start_date" in out:
-        value = out.pop("start_date")
-        out.setdefault("start", value)
-    if "end_date" in out:
-        value = out.pop("end_date")
-        out.setdefault("end", value)
-
-    if "since_ts_millis" in out:
-        value = out.pop("since_ts_millis")
-        converted = _millis_to_iso(value)
-        if converted is not None:
-            out.setdefault("start", converted)
-    if "until_ts_millis" in out:
-        value = out.pop("until_ts_millis")
-        converted = _millis_to_iso(value)
-        if converted is not None:
-            out.setdefault("end", converted)
-
-    return out
 
 
 class FinzdataAdapter(BaseAdapter):
@@ -203,7 +162,7 @@ class FinzdataAdapter(BaseAdapter):
                 "FinzData 未初始化", source="finzdata", method=method
             )
 
-        cleaned = _clean_kwargs(kwargs)
+        cleaned = clean_kwargs(kwargs)
 
         def invoke(key: Optional[str]) -> pd.DataFrame:
             self._client = self._cached_client(key, self._build_client)
@@ -253,7 +212,7 @@ class FinzdataAdapter(BaseAdapter):
                 )
             ticker = sdk.Ticker(symbol, client=self._client)
             if attr == "history":
-                result = ticker.history(**_normalize_sdk_kwargs(kwargs))
+                result = ticker.history(**date_window_kwargs(kwargs))
             elif attr == "facts":
                 result = ticker.facts(**kwargs)
             else:
@@ -268,7 +227,7 @@ class FinzdataAdapter(BaseAdapter):
                 method=method,
             )
 
-        call_kwargs = _normalize_sdk_kwargs(kwargs)
+        call_kwargs = date_window_kwargs(kwargs)
         result = getattr(self._client, client_method)(**call_kwargs)
         return self._to_dataframe(result)
 

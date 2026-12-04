@@ -55,7 +55,7 @@ darwin-fetcher/
 │   │       └── baostock.json          # 已配置 10 种类型（stock_calendar 暂缓）
 │   ├── actions/
 │   │   ├── load_type_params.py        # source → type 动态参数（ParamInfo）
-│   │   └── print_types.py             # --list-types
+│   │   └── --list-types 由 run_fetch 内联处理，不占 Action
 │   └── share/                         # 随 wheel 分发的 shell 脚本
 │       ├── fetch_wrapper.sh           # 幂等/锁/断点（第 5 步）
 │       ├── fetch_batch.sh             # 批量调度（第 5 步）

@@ -58,7 +58,7 @@ darwin-fetcher/
 │   │       └── baostock.json          # 10 types (stock_calendar deferred)
 │   ├── actions/
 │   │   ├── load_type_params.py        # source -> type dynamic params (ParamInfo)
-│   │   └── print_types.py             # --list-types
+│   │   └── (--list-types is handled inline in run_fetch, not via an Action)
 │   └── share/                         # shell scripts shipped in the wheel
 │       ├── fetch_wrapper.sh           # idempotence / lock / checkpoint (step 5)
 │       ├── fetch_batch.sh             # batch scheduling (step 5)

@@ -14,7 +14,6 @@ from .constants import (
     EXIT_EXISTS,
     EXIT_RETRYABLE,
     EXIT_SKIP,
-    EXIT_UNSUPPORTED,
 )
 
 
@@ -30,12 +29,6 @@ class ConfigError(FetchError):
     exit_code = EXIT_CONFIG
 
 
-class UnsupportedError(FetchError):
-    """Unsupported source or type."""
-
-    exit_code = EXIT_UNSUPPORTED
-
-
 class SkipError(FetchError):
     """Date below mindate or a permanent skip."""
 
@@ -46,18 +39,6 @@ class ExistsError(FetchError):
     """Target file exists and --overwrite was not requested."""
 
     exit_code = EXIT_EXISTS
-
-
-class AuthError(FetchError):
-    """Credential failure (baostock needs no token; kept for completeness)."""
-
-    exit_code = EXIT_AUTH
-
-
-class RetryableError(FetchError):
-    """Network or rate-limit failure; safe for the shell tier to retry."""
-
-    exit_code = EXIT_RETRYABLE
 
 
 def exit_code_for_exception(exc: BaseException) -> int:
@@ -83,10 +64,7 @@ def exit_code_for_exception(exc: BaseException) -> int:
 __all__ = [
     "FetchError",
     "ConfigError",
-    "UnsupportedError",
     "SkipError",
     "ExistsError",
-    "AuthError",
-    "RetryableError",
     "exit_code_for_exception",
 ]

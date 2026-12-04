@@ -11,7 +11,6 @@ is ``NONE``. Callers can opt into framework chunking with
 ``start`` / ``end`` parameters.
 """
 
-from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import pandas as pd
@@ -24,6 +23,8 @@ from darwin_collector import (
     PaginationMode,
 )
 from darwin_collector.adapters import BaseAdapter
+
+from ._util import clean_kwargs, date_window_kwargs
 
 __all__ = ["YfinanceAdapter"]
 
@@ -87,44 +88,6 @@ _TICKER_METHODS = frozenset(
 )
 
 
-def _clean_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Drop empty markers while preserving valid false-y values (0, False)."""
-    return {
-        key: value
-        for key, value in kwargs.items()
-        if value is not None and value != "" and value != []
-    }
-
-
-def _millis_to_iso(value: Any) -> Optional[str]:
-    try:
-        moment = datetime.fromtimestamp(int(value) / 1000.0, tz=timezone.utc)
-    except (TypeError, ValueError, OSError, OverflowError):
-        return None
-    return moment.date().isoformat()
-
-
-def _normalize_sdk_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Map framework chunk parameters onto yfinance's ``start`` / ``end``."""
-    out = dict(kwargs)
-
-    if "start_date" in out:
-        out.setdefault("start", out.pop("start_date"))
-    if "end_date" in out:
-        out.setdefault("end", out.pop("end_date"))
-
-    if "since_ts_millis" in out:
-        converted = _millis_to_iso(out.pop("since_ts_millis"))
-        if converted is not None:
-            out.setdefault("start", converted)
-    if "until_ts_millis" in out:
-        converted = _millis_to_iso(out.pop("until_ts_millis"))
-        if converted is not None:
-            out.setdefault("end", converted)
-
-    return out
-
-
 class YfinanceAdapter(BaseAdapter):
     """Adapter for the community ``yfinance`` SDK (Yahoo Finance data)."""
 
@@ -186,7 +149,7 @@ class YfinanceAdapter(BaseAdapter):
                 "yfinance 未初始化", source="yfinance", method=method
             )
 
-        cleaned = _clean_kwargs(kwargs)
+        cleaned = clean_kwargs(kwargs)
         try:
             return self._dispatch(method, cleaned)
         except (
@@ -207,7 +170,7 @@ class YfinanceAdapter(BaseAdapter):
             key = key[len("get_") :]
 
         session = kwargs.pop("session", self._session)
-        sdk_kwargs = _normalize_sdk_kwargs(kwargs)
+        sdk_kwargs = date_window_kwargs(kwargs)
 
         if key == "download":
             tickers = (

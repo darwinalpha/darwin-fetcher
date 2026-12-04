@@ -33,7 +33,6 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import pandas as pd
@@ -47,6 +46,8 @@ from darwin_collector import (
     PaginationMode,
 )
 from darwin_collector.adapters import BaseAdapter
+
+from ._util import clean_kwargs, millis_to_iso
 
 __all__ = ["MassiveAdapter"]
 
@@ -85,15 +86,6 @@ class _MassiveNetworkError(Exception):
     pass
 
 
-def _clean_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Drop empty markers while keeping valid false-y values (0, False)."""
-    return {
-        key: value
-        for key, value in kwargs.items()
-        if value is not None and value != "" and value != []
-    }
-
-
 def _first_present(kwargs: Dict[str, Any], *names: str) -> Any:
     for name in names:
         if name in kwargs:
@@ -106,14 +98,6 @@ def _iso_date(value: Any) -> str:
     if len(text) == 8 and text.isdigit():
         return f"{text[:4]}-{text[4:6]}-{text[6:8]}"
     return text
-
-
-def _millis_to_date(value: Any) -> Optional[str]:
-    try:
-        moment = datetime.fromtimestamp(int(value) / 1000.0, tz=timezone.utc)
-    except (TypeError, ValueError, OSError, OverflowError):
-        return None
-    return moment.date().isoformat()
 
 
 def _bool_text(value: Any) -> Any:
@@ -188,7 +172,7 @@ class MassiveAdapter(BaseAdapter):
             )
 
         try:
-            url = self._build_url(canonical, _clean_kwargs(kwargs))
+            url = self._build_url(canonical, clean_kwargs(kwargs))
         except AdapterError:
             raise
         except Exception as exc:
@@ -267,9 +251,9 @@ class MassiveAdapter(BaseAdapter):
             start = params[start_name]
             end = params[end_name]
             if start_name.endswith("_millis"):
-                start = _millis_to_date(start) or start
+                start = millis_to_iso(start) or start
             if end_name.endswith("_millis"):
-                end = _millis_to_date(end) or end
+                end = millis_to_iso(end) or end
             multiplier = params.pop("multiplier", 1)
             timespan = params.pop("timespan", "day")
             quoted = urllib.parse.quote(str(ticker), safe="")

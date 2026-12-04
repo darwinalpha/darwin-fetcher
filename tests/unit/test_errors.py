@@ -12,10 +12,8 @@ from darwin_fetcher.constants import (
     EXIT_SKIP,
 )
 from darwin_fetcher.errors import (
-    AuthError,
     ConfigError,
     ExistsError,
-    RetryableError,
     SkipError,
     exit_code_for_exception,
 )
@@ -45,8 +43,6 @@ def test_fetch_error_exit_codes():
     assert exit_code_for_exception(ConfigError()) == EXIT_CONFIG
     assert exit_code_for_exception(SkipError()) == EXIT_SKIP
     assert exit_code_for_exception(ExistsError()) == EXIT_EXISTS
-    assert exit_code_for_exception(AuthError()) == EXIT_AUTH
-    assert exit_code_for_exception(RetryableError()) == EXIT_RETRYABLE
 
 
 def test_collector_exceptions_by_name():

@@ -23,7 +23,7 @@ Two date concepts live side by side here:
 from __future__ import annotations
 
 from datetime import datetime, timezone, tzinfo
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from darwin_calendar import (
     CST,

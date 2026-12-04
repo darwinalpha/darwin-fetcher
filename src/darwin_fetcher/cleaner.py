@@ -36,24 +36,21 @@ from darwin_cleaner import (
     FillSpec,
     JsonExtractSpec,
     MiddlewareRegistryImpl,
-    ReadOptions,
     RowForkSpec,
     Rules,
     SortSpec,
     TransformSpec,
     TypeSpec,
 )
-from darwin_cleaner.engine import _signature  # stable combined fingerprint helper
-
 from . import config
 from .middlewares import (
-    EXTRA_READ_COLUMNS,
     SOURCE_MIDDLEWARES,
     middleware_overrides,
+    read_options_for,
 )
 from .constants import (
     EXIT_CONFIG,
-    EXIT_ERROR,
+    EXIT_INTERRUPTED,
     EXIT_OK,
     EXIT_SKIP,
     MANIFEST_SUFFIX,
@@ -250,16 +247,12 @@ def fingerprint_for(source: str, fetch_type: str, clean_types: List[str]) -> str
         rules=rules,
         options=CleanOptions(
             middleware_overrides=middleware_overrides(
-                source, declared, for_fingerprint=True
+                source, declared, declaration=True
             )
         ),
     )
     engine = _engine()
-    return _signature(
-        engine._contract_signature(request),
-        engine._rules_signature(request),
-        engine._registry.signature(request.options.middleware_overrides),
-    )
+    return engine.fingerprint(request)
 
 
 # -------------------------------------------------------------------- task
@@ -369,14 +362,7 @@ def run_clean(args: Dict[str, Any]) -> int:
         context = resolve_context(source, fetch_type, record)
         rules = build_rules(source, fetch_type)
         overrides = middleware_overrides(source, context)
-        # yfinance daily writes MultiIndex columns as "('Field','TICKER')"
-        # strings; the middleware flattens them, so read the full schema.
-        if source == "yfinance":
-            import pyarrow.parquet as pq
-
-            read_columns: Optional[tuple] = tuple(pq.read_schema(data_path).names)
-        else:
-            read_columns = None
+        read_options = read_options_for(source)
         outputs: List[Dict[str, Any]] = []
         rows_total = 0
 
@@ -393,26 +379,28 @@ def run_clean(args: Dict[str, Any]) -> int:
                     rules=rules,
                     options=CleanOptions(
                         middleware_overrides=overrides,
-                        read=ReadOptions(
-                            columns=read_columns
-                            if read_columns is not None
-                            else tuple(
-                                dict.fromkeys(
-                                    list(contract.output)
-                                    + list(contract.keys)
-                                    + [s.field for s in contract.sort]
-                                    + list(rules.mapping)
-                                    + list(rules.transform)
-                                    + list(EXTRA_READ_COLUMNS)
-                                )
-                            )
-                        ),
+                        read=read_options,
                     ),
                 )
             )
             if not result.success:
-                errors = "; ".join(result.errors) or "engine reported failure"
-                raise FetchError(f"clean engine failed for {clean_type}: {errors}")
+                # A per-output failure lands in that output's report, not in
+                # result.errors (which only collects request-level faults), so
+                # both have to be read to produce a usable message.
+                details = list(result.errors) or [
+                    f"{out.output_key}: "
+                    + (
+                        "; ".join(out.report.errors)
+                        if out.report is not None and out.report.errors
+                        else out.status
+                    )
+                    for out in result.outputs
+                    if out.status != "success"
+                ]
+                raise FetchError(
+                    f"clean engine failed for {clean_type}: "
+                    f"{'; '.join(details) or result.status}"
+                )
 
             out = result.outputs[0]
             frame = out.data
@@ -521,7 +509,7 @@ def run_clean(args: Dict[str, Any]) -> int:
         return EXIT_CONFIG
     except KeyboardInterrupt:
         LOG.warning("INTERRUPT clean: KeyboardInterrupt")
-        return 130
+        return EXIT_INTERRUPTED
     except Exception as exc:  # noqa: BLE001 - mapped to the clean-stage exit-code protocol
         code = exit_code_for_exception(exc)
         LOG.error("FAIL clean: %s: %s", type(exc).__name__, exc)

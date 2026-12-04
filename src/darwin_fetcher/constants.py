@@ -1,8 +1,7 @@
 #src/darwin_fetcher/constants.py
 """Constants shared across the fetch pipeline.
 
-Shared constants across the fetch pipeline. All byte/line encodings are UTF-8
-and all generated files use LF endings.
+All byte/line encodings are UTF-8 and all generated files use LF endings.
 """
 
 from __future__ import annotations
@@ -32,10 +31,6 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = PACKAGE_DIR / "config"
 SHARE_DIR = PACKAGE_DIR / "share"
 
-DEFAULT_SOURCE = "baostock"
-DEFAULT_TYPE = "stock_daily"
-DEFAULT_ROOT = Path.cwd()
-
 __all__ = [
     "EXIT_OK",
     "EXIT_ERROR",
@@ -52,7 +47,4 @@ __all__ = [
     "PACKAGE_DIR",
     "CONFIG_DIR",
     "SHARE_DIR",
-    "DEFAULT_SOURCE",
-    "DEFAULT_TYPE",
-    "DEFAULT_ROOT",
 ]

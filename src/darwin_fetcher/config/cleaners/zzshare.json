@@ -84,7 +84,10 @@
           "date_in": "pool_date_in",
           "date_out": "pool_date_out"
         },
-        "context": { "source": "value:THS" }
+        "transform": {
+          "merge": "${this.clean.field.transform}",
+          "source": { "value": "THS" }
+        }
       },
       "stock_ths_board_members_meta": {
         "outputs": ["stk_pool_member"],
@@ -94,7 +97,10 @@
           "time_in": "date_in",
           "time_out": "date_out"
         },
-        "context": { "source": "value:THS" }
+        "transform": {
+          "merge": "${this.clean.field.transform}",
+          "source": { "value": "THS" }
+        }
       }
     }
   }

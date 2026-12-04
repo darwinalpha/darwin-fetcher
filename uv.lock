@@ -454,7 +454,7 @@ wheels = [
 
 [[package]]
 name = "darwin-cleaner"
-version = "0.4.5"
+version = "0.5.0"
 source = { editable = "../darwin-cleaner" }
 dependencies = [
     { name = "pandas" },

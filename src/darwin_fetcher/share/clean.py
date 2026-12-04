@@ -10,15 +10,13 @@ script or ``python -m darwin_fetcher.share.clean``.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import List, Optional
 
 from darwin_cli import ActionRegistry, CliApp
 
 from .. import config
-from ..constants import EXIT_CONFIG, EXIT_OK
 from ..cleaner import run_clean
-from ..logconfig import configure_business_logging
+from ._entry import run_cli
 
 
 def build_app() -> CliApp:
@@ -33,27 +31,9 @@ def build_app() -> CliApp:
     )
 
 
-def _resolve_root(data: dict) -> Path:
-    """Return the run's data root, defaulting to the current directory."""
-    return Path(data.get("root") or Path.cwd()).resolve()
-
-
 def main(argv: Optional[List[str]] = None) -> int:
     """Console-script entry point. Returns a clean-stage exit code."""
-    config.load_config()
-    result = build_app().run(argv if argv is not None else sys.argv[1:])
-
-    if result.outcome == "help":
-        return EXIT_OK
-
-    # Business logging: leveled + persisted, sharing the shell tier's file
-    # (DFX_LOG_FILE) so one batch log carries the wrapper and its Python child.
-    configure_business_logging(root=_resolve_root(result.data or {}), component="clean")
-
-    if not result.success:
-        return EXIT_CONFIG
-
-    return run_clean(result.data or {})
+    return run_cli(build_app, run_clean, "clean", argv)
 
 
 if __name__ == "__main__":  # pragma: no cover

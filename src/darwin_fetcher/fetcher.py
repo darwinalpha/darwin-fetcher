@@ -30,6 +30,7 @@ from .adapters import (
 )
 from .constants import (
     EXIT_CONFIG,
+    EXIT_INTERRUPTED,
     EXIT_OK,
     EXIT_SKIP,
     EXIT_UNSUPPORTED,
@@ -39,7 +40,6 @@ from .errors import (
     ExistsError,
     FetchError,
     SkipError,
-    UnsupportedError,
     exit_code_for_exception,
 )
 from .logconfig import ensure_business_logging, get_logger
@@ -318,12 +318,12 @@ def run_fetch(args: Dict[str, Any]) -> int:
             writer.write_manifest_only(
                 manifest_path=manifest_path,
                 status="interrupted",
-                exit_code=130,
+                exit_code=EXIT_INTERRUPTED,
                 started_at=started,
                 params=fetch_params,
                 error="KeyboardInterrupt",
             )
-        return 130
+        return EXIT_INTERRUPTED
     except FetchError as exc:
         if manifest_path is not None and not dry_run:
             # Exit 6 (parquet predates this run): an existing manifest already
