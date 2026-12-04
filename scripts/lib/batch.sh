@@ -37,8 +37,11 @@ dfx::batch::comma_rejects() {  # <comma-list> <item> -> 0 if list empty or does 
   ! printf '%s\n' "$list" | tr ',' '\n' | grep -qFx "$item"
 }
 
-dfx::batch::region_for_type() {  # <type> -> cn|hk|us
+dfx::batch::region_for_type() {  # <type> -> cn|hk|us|global
   case "$1" in
+    # Global index types span 13 markets, so no single region fits; the
+    # ``global`` pseudo-region routes load_symbols to the compiled-in table.
+    *_global_*) printf 'global' ;;
     stock_us_*|etf_us_*) printf 'us' ;;
     stock_hk_*|etf_hk_*) printf 'hk' ;;
     *) printf 'cn' ;;
@@ -124,14 +127,21 @@ import sys
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 
-from darwin_symbols import get_symbols
+from darwin_symbols import get_static_codes, get_symbols
 
 region, stype = sys.argv[1], sys.argv[2]
 # The underlying clients announce themselves on stdout on a cold cache; that
 # noise must never reach the symbol list the batch loop consumes.
 sink = io.StringIO()
 with contextlib.redirect_stdout(sink):
-    rows = get_symbols(region=region, type=stype)
+    if region == "global":
+        # Global indexes span 13 markets, so the region filter cannot express
+        # them. They live in the compiled-in constants as secid ``100.*``;
+        # get_static_codes touches neither network nor cache.
+        rows = get_static_codes(type=stype)
+        rows = rows[rows["symbol"].astype(str).str.startswith("100.")]
+    else:
+        rows = get_symbols(region=region, type=stype)
 for symbol in rows["symbol"]:
     print(symbol)
 PYEOF

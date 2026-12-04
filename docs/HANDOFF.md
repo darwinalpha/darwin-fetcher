@@ -438,8 +438,10 @@ A股/ETF/港股/美股的 daily + hist OHLCV；A股重要指数；世界各地�
   替代 ftshare、龙虎榜/涨停复盘/情绪/板块/资金流/PIT 财务六类新增）。
 - 其余旧有新无类型处置：`stock_calendar*` → darwin-calendar（不迁移）；
   `stock_code*` / `etf_code` → darwin-symbols（不迁移）；`stock_corp`、
-  `stock_sw/stock_sw_member`、`fund_code/fund_corp`、国际指数
-  （旧 `stock_index_hist_global/single_global`）**待后续拍板**，未接入。
+  `stock_sw/stock_sw_member`、`fund_code/fund_corp` **待后续拍板**，未接入；
+  国际指数旧 `stock_index_hist_global` **已接入**（D28，见 §11.12，
+  新名 `ftshare.stock_index_global_hist` → `stk_index_ohlcv_global`），
+  旧 `stock_index_single_global` 不接（由 hist + select 聚合）。
 - 10.5 第 2 步相应调整：fetch 段断点写入随第 4 步 wrapper 实现一起交付，
   Python 侧仅保留契约文档与测试。
 
@@ -1001,3 +1003,68 @@ batch + 事件消费者双入口；clean 完成后对称投递 `event_kind=clean
   `stock_us_profile --symbol AAPL` 无 `--date` → `.../20261204/AAPL.parquet`
   （datex=2026-12-04，NYSE 当地日）；`massive stock_us_daily` 无 `--date` →
   `.../20261203/...`（NYSE 最近可用交易日，与 CN 的 12-04 不同）。
+
+### 11.12 国际主要指数接入（D28，2026-12-04）
+
+**背景**：旧实现有 `stock_index_hist_global` / `stock_index_single_global`
+（ftshare `global_index_daily_kline`），迁移时标为"待拍板"未接。本次接入 hist，
+不接 single（single 可由 hist + select 聚合，与 D27 对 tushare 的处置一致）。
+
+- **类型名必须改**：旧名 `stock_index_hist_global` 过不了 D18 守门——period
+  必须在尾段，而它的 `rest[-1]='global'` 不在 `_FETCH_ALLOWED_PERIODS` 里，
+  同时 `data='index_hist_global'` 不在 `_FETCH_PROFILE_DATA` 里，直接判违规。
+  定名 **`stock_index_global_hist`**（解析为 region=cn/data=index_global/period=hist）。
+  `global` 不是合法 region（D18 只认 hk/us），故落在 data 段。
+- **契约必须独立**：D26 是"每契约只服务一个区域"，`stk_index_ohlcv` 是 A 股
+  （baostock/tushare）。全球指数横跨 13 个市场，混进去会让下游按 A 股语义误读。
+  新建 **`stk_index_ohlcv_global`**（`_global` 落在 D26 的 variant 槽位），
+  output 与 CN 版一致但独立演进。
+- **符号来源**：`darwin-symbols` 早已内置 16 个全球指数
+  （`GLOBAL_INDEX_ROWS`，secid 即 ftshare 的 `100.DJIA` 格式）。但 batch 的
+  `region_for_type` 原本只认 `stock_us_*`/`stock_hk_*`，global 类型会 fallback 到
+  `cn`，`load_symbols` 于是取到 12 个 A 股指数。修法：新增 `*_global_*` →
+  `global` 伪区域，`load_symbols` 对 `global` 走 `get_static_codes(type="index")`
+  再按 `100.` 前缀筛（零网络、零缓存）。**这是个静默错误源**——换成 CN 指数后
+  数据能跑通、能清洗，只是内容全错。
+- **`close_prev` 需派生**：ftshare 给的是 `change_amount`（涨跌额），不给前收盘。
+  契约里 `close_prev` 用 `formula: "close - change"`；`change` 由
+  `change_amount` 映射而来，有源值，`formula_compute` 只填空列，不冲突。
+  实测 `close_prev` 与前一交易日 `close` 逐行完全相等（16/16 指数）。
+- **`clean.field` 是 source 级默认，会误伤新类型**：它是
+  `dict.update` 叠加、**没有删除语法**，且按 `stock_snapshot` 定制：
+  - `turnover → amount`（把换手率当成交额）
+  - `change_pct` / `amplitude` 各 `factor: 100`（fshare 已是百分数，再乘就是 3400%）
+  处置：type 级用同值覆盖抵消 —— `"turnover": "turnover"`（同名列 rename 等于不变）、
+  `change_pct`/`amplitude` 覆盖成 `{"action": "to_numeric"}`。
+- **ftshare 把数值序列化成字符串**：`global_index_daily_kline` 返回的
+  OHLC/amount/amplitude/change_pct/change_amount 全是 `object`（只有 volume 是
+  int64；`etf_hist` 同样如此）。这会让 `factor` 变换直接抛
+  `can't multiply sequence by non-int of type 'float'`。
+  给 `darwin-cleaner` 新增通用 action **`to_numeric`**（`pd.to_numeric(errors="coerce")`），
+  一箭双雕：既撤销 `factor: 100`，又完成字符串→数值归一。
+- **单个类型可覆盖 source 级限流**：`request.build_request` 原写
+  `rate_limit = rate_limit or type_config.get("rate_limit")`，fetcher 总会传入
+  source 级配置，`or` 短路使 type 级**永远不生效**。改为 type 级优先
+  （most-specific-wins）。实测该端点远比 ftshare 其余端点苛刻：source 级 0.3s
+  连发 9 个请求即"4 个 key 全部冷却"，故 `stock_index_global_hist` 单独设
+  `rate_limit.interval = 2`。
+- **`limit=5000` 的硬顶**：2008-01-01 至今每个指数约 4600–4850 行（FTSE 4784、
+  FCHI 4846），距 5000 上限只剩 1–2 年余量。超过后单次请求会**静默截断**。
+  已设 `mindate: "2008-01-01"` 并在 help 里写明；真正需要更长历史时应改为按
+  年度分片抓取（fetcher 目前不支持 type 级 chunk 配置，需先补）。
+- **数据质量分化**（16 个指数，2008 至今实测）：`close`/`change_pct` 全部完整；
+  **成交额 12/16 全空**（仅 HSI/GDAXI/KS11/TWII 有值）；**成交量 5/16 全空**
+  （N225/GDAXI/FCHI/SENSEX/RTS）。清洗时 0 一律转 null（`zero_to_nan`），
+  不用 0 冒充"无成交"。
+- **E2E 验证**（2026-11-20..12-04，16/16 成功）：
+  `fetch_batch.sh --source ftshare --types stock_index_global_hist --symbols auto`
+  → raw `{start_date_c}_{end_date_c}/{secid}.parquet`，
+  clean `stk_index_ohlcv_global/ftshare/{date_key}/{secid}.parquet`
+  （16 个文件 × 12 列 × 9–11 行）。四项自洽全部通过：
+  `close_prev == 前一日 close`、`change == close - close_prev`、
+  `change_pct/amplitude` 与源值同尺度（未被二次放大）。
+- **测试**：fetcher unit 107 绿（新增 `test_ftshare_global_index_type`、
+  `test_build_contract_index_ohlcv_global`、`test_build_rules_ftshare_global_index`、
+  `test_run_clean_ftshare_global_index`）、`TestBatch` 7 绿（新增
+  `test_batch_expands_global_index_symbols` 断言 16 个 `100.*` 且不含 `.SH/.SZ`）、
+  darwin-cleaner 42 绿（新增 `test_field_transform_to_numeric`）。

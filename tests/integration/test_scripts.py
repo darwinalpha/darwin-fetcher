@@ -596,6 +596,28 @@ class TestBatch:
         # only one fetch invocation per unit across both passes
         assert len((root / ".stub_calls").read_text(encoding="utf-8").splitlines()) == 1
 
+    def test_batch_expands_global_index_symbols(self, tmp_path, stub_bin, env):
+        # Global indexes span 13 markets, so region_for_type cannot express
+        # them; the batch must resolve the compiled-in 100.* secids rather
+        # than falling back to the CN index list.
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.BATCH,
+            "--source", "ftshare", "--types", "stock_index_global_hist",
+            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--symbols", "auto", "--print-tasks", "--root", root.as_posix(),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        lines = [
+            line for line in r.stdout.splitlines()
+            if line.startswith("ftshare/stock_index_global_hist@")
+        ]
+        assert len(lines) == 16, lines
+        assert all("@100." in line for line in lines), lines
+        # A CN index would surface as a 6-digit .SH/.SZ code instead.
+        assert not any(".SH" in line or ".SZ" in line for line in lines), lines
+
     def test_batch_ignores_disabled_types(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
         r = run(

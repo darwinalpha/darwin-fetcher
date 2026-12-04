@@ -112,6 +112,28 @@ BAOSTOCK_FRAME = pd.DataFrame(
 )
 
 
+# ftshare serialises OHLC and pct fields as decimal strings (only volume is
+# numeric), and reports the change amount rather than the previous close.
+FTSHARE_GLOBAL_FRAME = pd.DataFrame(
+    {
+        "secid": ["100.NDX", "100.NDX", "100.NDX"],
+        "code": ["NDX", "NDX", "NDX"],
+        "name": ["纳斯达克", "纳斯达克", "纳斯达克"],
+        "trade_date": ["2026-12-03", "2026-12-02", "2026-12-01"],
+        "open": ["24566.8700", "24681.4700", "24566.4400"],
+        "close": ["24773.0200", "24689.0100", "24800.0500"],
+        "high": ["24865.4300", "24782.6700", "24841.7800"],
+        "low": ["24506.6100", "24551.6800", "24491.3100"],
+        "volume": [9976972544, 7560574464, 8401369856],
+        "amount": ["0.0000", "0.0000", "0.0000"],
+        "amplitude": ["1.4500", "0.9300", "1.4300"],
+        "change_pct": ["0.3400", "-0.4500", "1.3100"],
+        "change_amount": ["84.0100", "-111.0400", "320.8400"],
+        "turnover": ["0.0000", "0.0000", "0.0000"],
+    }
+)
+
+
 # ----------------------------------------------------------------- config
 
 
@@ -156,6 +178,47 @@ def test_build_rules_tushare_factors():
     assert rules.mapping["ts_code"] == "symbol"
     assert rules.transform["volume"].kind == "factor"
     assert rules.transform["volume"].factor == 100.0
+
+
+def test_build_contract_index_ohlcv_global():
+    """D26: global indexes get their own contract instead of joining the CN one."""
+    c = cleaner.build_contract("stk_index_ohlcv_global")
+    assert c.name == "stk_index_ohlcv_global" and c.enabled
+    assert c.output == (
+        "symbol",
+        "trade_date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "close_prev",
+        "volume",
+        "amount",
+        "change",
+        "change_pct",
+        "amplitude",
+    )
+    # ftshare ships the change amount, not the previous close, so it is derived.
+    assert c.fields["close_prev"].formula == "close - change"
+    assert [(s.field, s.direction) for s in c.sort] == [
+        ("trade_date", "descending"),
+        ("symbol", "ascending"),
+    ]
+
+
+def test_build_rules_ftshare_global_index():
+    """clean.field is a source-wide default, so the snapshot-oriented entries
+    must be neutralised per type: turnover→amount would turn the index's
+    turnover rate into its traded value, and the ×100 factor would square up
+    percentages that ftshare already reports as percent."""
+    rules = cleaner.build_rules("ftshare", "stock_index_global_hist")
+    assert rules.mapping["secid"] == "symbol"
+    assert rules.mapping["change_amount"] == "change"
+    assert rules.mapping["turnover"] == "turnover"  # overrides turnover->amount
+    assert rules.transform["change_pct"].action == "to_numeric"
+    assert rules.transform["amplitude"].action == "to_numeric"
+    assert rules.transform["trade_date"].action == "date_to_compact"
+    assert rules.transform["amount"].action == "zero_to_nan"
 
 
 def test_resolve_context_from_fetch_done_record():
@@ -349,6 +412,49 @@ def test_run_clean_end_to_end(tmp_path):
     assert row["change"] == pytest.approx(0.2)  # close - close_adj
     assert row["change_pct"] == pytest.approx(2.0)  # formula re-derivation
     assert row["trade_status"] == 1  # close > 0 and volume > 0
+
+
+def test_run_clean_ftshare_global_index(tmp_path):
+    """End-to-end for the global-index contract: string prices become numbers,
+    zero amounts become null, and close_prev is rebuilt from the change amount."""
+    date_key = "20261201_20261203"
+    manifest_rel = _write_raw(
+        tmp_path, "ftshare", "stock_index_global_hist", date_key, FTSHARE_GLOBAL_FRAME
+    )
+    done = _write_fetch_done(
+        tmp_path,
+        "ftshare",
+        "stock_index_global_hist",
+        date_key,
+        manifest_rel,
+        rows=len(FTSHARE_GLOBAL_FRAME),
+        unit_suffix="100.NDX",
+    )
+
+    rc, out = _run(tmp_path, "--fetch-done", done.relative_to(tmp_path).as_posix())
+    assert rc == EXIT_OK, out
+
+    outputs = json.loads(out.strip().splitlines()[-1].split("\t")[4])
+    assert [o["clean_type"] for o in outputs] == ["stk_index_ohlcv_global"]
+    assert outputs[0]["rows"] == 3
+
+    df = pd.read_parquet(tmp_path / outputs[0]["path"]).sort_values("trade_date")
+    assert set(df["symbol"]) == {"100.NDX"}  # secid -> symbol
+    assert list(df["trade_date"]) == ["20261201", "20261202", "20261203"]
+    # Strings became real numbers.
+    assert df["close"].dtype.kind == "f"
+    assert df["close"].iloc[-1] == pytest.approx(24773.02)
+    # close_prev is derived, and matches the prior row's close exactly.
+    assert df["close_prev"].iloc[-1] == pytest.approx(24773.02 - 84.01)
+    assert df["close_prev"].iloc[-1] == pytest.approx(df["close"].iloc[-2])
+    # Percentages keep their reported scale (not multiplied by 100 again).
+    assert df["change_pct"].iloc[-1] == pytest.approx(0.34)
+    assert df["amplitude"].iloc[-1] == pytest.approx(1.45)
+    # A zero amount is "not reported", so it must be null rather than 0.
+    assert df["amount"].isna().all()
+    # The turnover rate must not be renamed onto amount.
+    assert "turnover" not in df.columns
+    assert df["volume"].iloc[-1] == 9976972544
 
 
 def test_run_clean_check_writes_nothing(tmp_path):

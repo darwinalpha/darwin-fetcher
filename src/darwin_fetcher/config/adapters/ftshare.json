@@ -47,6 +47,22 @@
           "page": 1,
           "page_size": 2000
         }
+      },
+      "stock_index_global_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "loop": "loop_global_index_code",
+        "help": "One global index's daily history (D28: 16 indexes over 13 markets, 2008-01-01 onward; secid is the Eastmoney code, e.g. 100.NDX). Single call caps at limit=5000 rows; the 2008-onward window currently tops out near 4850, so a symbol sourced before ~2028 still fits one request",
+        "method": "global_index_daily_kline",
+        "mindate": "2008-01-01",
+        "rate_limit": {
+          "interval": 2
+        },
+        "kwargs": {
+          "secid": "{symbol}",
+          "start_date": "{start_date_c}",
+          "end_date": "{end_date_c}",
+          "limit": 5000
+        }
       }
     }
   }

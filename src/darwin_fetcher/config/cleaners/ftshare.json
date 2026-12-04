@@ -42,6 +42,22 @@
           "ex_adj_factor": "adj_factor",
           "adj_factor": "event_factor"
         }
+      },
+      "stock_index_global_hist": {
+        "outputs": ["stk_index_ohlcv_global"],
+        "help": "clean.field 是 source 级默认（dict.update 叠加，无删除语法），而它按 stock_snapshot 定制：turnover→amount 会把换手率当成成交额，change_pct/amplitude ×100 会二次放大。这里用同值/等价覆盖抵消：to_numeric 既撤销了 factor=100，又修掉本 SDK 把价格与百分比序列化成字符串的问题",
+        "mapping": {
+          "secid": "symbol",
+          "change_amount": "change",
+          "turnover": "turnover"
+        },
+        "transform": {
+          "trade_date": { "action": "date_to_compact" },
+          "amount": { "action": "zero_to_nan" },
+          "volume": { "action": "zero_to_nan" },
+          "change_pct": { "action": "to_numeric" },
+          "amplitude": { "action": "to_numeric" }
+        }
       }
     }
   }

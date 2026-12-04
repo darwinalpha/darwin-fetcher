@@ -1,0 +1,47 @@
+{
+  "help": "全球指数日线行情契约（ftshare 单源，16 个指数覆盖 13 个市场）",
+  "stk_index_ohlcv_global": {
+    "enabled": true,
+    "help": "全球指数日线行情契约。与 stk_index_ohlcv（A 股）拆开是 D26「每契约单区域」的要求：全球指数横跨 13 个市场，混入 CN 契约会让下游按 A 股语义误读。amount/volume 在多数标的上游缺失，清洗为 null 而非 0",
+    "output": [
+      "symbol",
+      "trade_date",
+      "open",
+      "high",
+      "low",
+      "close",
+      "close_prev",
+      "volume",
+      "amount",
+      "change",
+      "change_pct",
+      "amplitude"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "close_prev": {
+        "merge": "${this.base.fields.close_prev}",
+        "formula": "close - change"
+      },
+      "change": {
+        "merge": "${this.base.fields.change}",
+        "formula": "close - close_prev"
+      },
+      "change_pct": {
+        "merge": "${this.base.fields.change_pct}",
+        "formula": "(close - close_prev) / close_prev * 100"
+      },
+      "amplitude": {
+        "merge": "${this.base.fields.amplitude}",
+        "formula": "(high - low) / close_prev * 100"
+      }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ]
+}

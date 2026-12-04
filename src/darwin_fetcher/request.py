@@ -255,7 +255,10 @@ def build_request(
     params = ensure_millis_in_params(params)
 
     kwargs = render_template(type_config.get("kwargs", {}), params)
-    rate_limit = rate_limit or type_config.get("rate_limit") or {}
+    # Type-level rate_limit wins over the source default: some endpoints
+    # (ftshare global-index) throttle much harder than the rest of a source,
+    # and a source-wide interval big enough for them would slow every type.
+    rate_limit = type_config.get("rate_limit") or rate_limit or {}
     interval = rate_limit.get("interval")
     policies = Policies(
         rate_limit=RateLimitPolicy(interval_ms=int(interval) * 1000) if interval else RateLimitPolicy()

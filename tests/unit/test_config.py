@@ -223,6 +223,29 @@ def test_snapshot_types_key_their_path_by_run_day():
         assert cfg["filename"] == "{symbol}", fetch_type
 
 
+def test_ftshare_global_index_type():
+    """D28: the old ``stock_index_hist_global`` name cannot pass D18 (period
+    must be the trailing segment) and its region is not cn/hk/us, so it is
+    renamed and kept on its own contract."""
+    cfg = config.type_config("ftshare", "stock_index_global_hist")
+    assert cfg["category"] == "hist"
+    assert cfg["path_dir"] == "{source}/{type}/{start_date_c}_{end_date_c}"
+    assert cfg["filename"] == "{symbol}"
+    assert cfg["cli_args"] == ["symbol", "start_date", "end_date"]
+    assert cfg["loop"] == "loop_global_index_code"
+    assert cfg["method"] == "global_index_daily_kline"
+    assert cfg["mindate"] == "2008-01-01"
+    # The endpoint throttles far harder than the rest of ftshare: nine
+    # consecutive calls exhausted all four keys at the source-wide 0.3s.
+    assert cfg["rate_limit"] == {"interval": 2}
+    assert cfg["kwargs"]["secid"] == "{symbol}"
+    assert cfg["kwargs"]["limit"] == 5000
+    # D26: one region per contract, so the global feed never joins the CN one.
+    assert config.clean_map_for("ftshare", "stock_index_global_hist") == [
+        "stk_index_ohlcv_global"
+    ]
+
+
 def test_unknown_type_returns_empty():
     assert config.type_config("baostock", "not_a_type") == {}
 
