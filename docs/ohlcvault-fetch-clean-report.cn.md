@@ -115,7 +115,7 @@ clean-consumer: CONSUMER drained: consumed=1 acked=1 failed=0
 - 两个批次各 7 个事件全部 ack；最终 drain `consumed=0` 是队列已清空的正常表现
 - 队列终态：`pending=0 / leased=0 / done=7 / failed=0`
 - done 标记齐全：fetch 7 份 + clean 7 份，均 `status: success, rebuilt: false`（实时消费，非重建）
-- clean done 含 source_data_hash 与输出 fingerprint，可审计
+- clean done 含 source_data_hash，输出 sidecar 含 data_hash，可审计
 
 ## 7. 数据质量与设计观察
 

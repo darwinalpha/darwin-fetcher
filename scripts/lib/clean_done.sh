@@ -14,18 +14,21 @@
 #     the fetch done record's mtime. This is the tier that scales.
 #   wrapper tier (dfx::clean::is_fresh): authoritative gate — done./empty.
 #     is terminal ONLY while source_data_hash == the fetch record's
-#     data_hash AND fingerprint == the current contract+rules fingerprint.
-#     Either disagreement means the unit must re-clean. skip. is always
+#     data_hash. Disagreement means the unit must re-clean. skip. is always
 #     terminal. fail. is never terminal (always retried).
-# Contract/rule changes do not bump mtimes: they are caught by the wrapper
-# gate for selected units and by `clean_batch.sh --all` for the rest.
+#
+# Freshness is hash-only BY DESIGN: no rule fingerprint is compared. A
+# contract/rule change does not by itself invalidate existing outputs --
+# re-drive those units with `clean_batch.sh --all` or `--overwrite` (manual
+# policy). This keeps the gate a pure string comparison: the sweep pays no
+# python startup (pandas import) per unit.
 # Exit 130 (interrupted) writes nothing.
 #
 # Field boundary (mirrors fetch, D23):
 #   clean sidecar manifests (python-owned) = output facts per clean_type:
 #     rows, columns, data_hash, params, timestamps.
 #   clean done record (wrapper-owned) = unit snapshot: fetch_done reference,
-#     source_data_hash, fingerprint, outputs[], cmd argv, projected facts.
+#     source_data_hash, outputs[], cmd argv, projected facts.
 
 # Guard against double-sourcing.
 if [ -n "${_DFX_CLEAN_DONE_LOADED:-}" ]; then
@@ -46,12 +49,12 @@ dfx::clean::fetch_done_for() {  # <root> <source> <type> <date_key> <filename>
 }
 
 # 0 when the clean unit must NOT re-run:
-#   - done./skip. present and fresh (hash + fingerprint agree)
+#   - done./skip. present and fresh (hash agrees)
 #   - empty. present and fresh
 #   - fail. never counts as processed
-# $1=base $2=filename $3=fetch_done_abs $4=current_fingerprint
+# $1=base $2=filename $3=fetch_done_abs
 dfx::clean::is_fresh() {
-  local base="$1" filename="$2" fetch_done="$3" fingerprint="$4" p
+  local base="$1" filename="$2" fetch_done="$3" p
   local fetch_hash record_hash
   fetch_hash="$(dfx::done::record_field "$fetch_done" data_hash)"
   for p in "$base/done.$filename.json" "$base/empty.$filename.json" "$base/skip.$filename.json"; do
@@ -62,7 +65,6 @@ dfx::clean::is_fresh() {
         record_hash="$(dfx::done::record_field "$p" source_data_hash)"
         [ -n "$fetch_hash" ] || return 1            # fetch hash unknown: never trust
         [ "$record_hash" = "$fetch_hash" ] || return 1
-        [ "$(dfx::done::record_field "$p" fingerprint)" = "$fingerprint" ] || return 1
         return 0
         ;;
     esac
@@ -92,10 +94,10 @@ dfx::clean::clear() {  # <base> <filename>
 #     the per-(source,type) limit. Fresh units never reach this tier, so the
 #     steady-state sweep costs two finds + one awk.
 #
-# Tiering consequence: contract/rule changes do not bump any mtime, so they
-# are NOT detected by this scan — they are caught by the wrapper freshness
-# gate (hash + fingerprint) for units that are otherwise selected, and by an
-# explicit `clean_batch.sh --all` sweep for the rest.
+# Tiering consequence: contract/rule changes do not bump any mtime, and the
+# wrapper gate is hash-only (no fingerprint), so they are NOT detected by
+# either tier — re-drive affected units with an explicit
+# `clean_batch.sh --all` sweep or `--overwrite` (manual policy).
 #
 # usage: dfx::clean::expand <root> <all 0|1> <source_spec> <no_source> \
 #            <types_spec> <no_types> <dates_spec> <clean_type> <limit>
@@ -222,7 +224,7 @@ PYEOF
 #
 # usage: dfx::clean::write <base> <filename> <prefix> <unit> <source> <type> \
 #            <fetch_done_rel> <fetch_manifest_rel> <source_data_hash> \
-#            <fingerprint> <exit_code> <started_at> <finished_at> \
+#            <exit_code> <started_at> <finished_at> \
 #            <outputs_json> <cmd_json> [rebuilt]
 #
 # rows are summed from outputs_json; status follows the prefix. The record
@@ -230,20 +232,20 @@ PYEOF
 # event builder can fill payloads without special-casing the clean stage.
 dfx::clean::write() {
   local base="$1" filename="$2" prefix="$3" unit="$4" source="$5" ftype="$6"
-  local fetch_done_rel="$7" fetch_manifest_rel="$8" source_hash="$9" fingerprint="${10}"
-  local exit_code="${11}" started_at="${12}" finished_at="${13}"
-  local outputs_json="${14}" cmd_json="${15}" rebuilt="${16:-0}"
+  local fetch_done_rel="$7" fetch_manifest_rel="$8" source_hash="$9"
+  local exit_code="${10}" started_at="${11}" finished_at="${12}"
+  local outputs_json="${13}" cmd_json="${14}" rebuilt="${15:-0}"
 
   [ -n "$prefix" ] || return 0
   "$DFX_PYTHON" - "$base" "$filename" "$prefix" "$unit" "$source" "$ftype" \
-      "$fetch_done_rel" "$fetch_manifest_rel" "$source_hash" "$fingerprint" \
+      "$fetch_done_rel" "$fetch_manifest_rel" "$source_hash" \
       "$exit_code" "$started_at" "$finished_at" "$outputs_json" "$cmd_json" "$rebuilt" <<'PYEOF'
 import json, os, sys
 from pathlib import Path
 
-args = sys.argv[1:17]
+args = sys.argv[1:16]
 (base, filename, prefix, unit, source, ftype, fetch_done_rel, fetch_manifest_rel,
- source_hash, fingerprint, exit_code, started_at, finished_at,
+ source_hash, exit_code, started_at, finished_at,
  outputs_json, cmd_json, rebuilt) = args
 rebuilt = rebuilt == "1"
 if rebuilt:
@@ -278,7 +280,6 @@ record = {
     "manifest_path": fetch_manifest_rel,
     "date_key": Path(fetch_manifest_rel).parent.name if fetch_manifest_rel else "",
     "source_data_hash": source_hash,
-    "fingerprint": fingerprint,
     "exit_code": int(exit_code),
     "status": status,
     "rows": rows,

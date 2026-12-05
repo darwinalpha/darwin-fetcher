@@ -63,9 +63,7 @@ LOG = get_logger(__name__)
 
 # Machine-readable last-stdout line, mirroring the fetch wrapper's
 # WRAPPER_RESULT contract:
-#   CLEAN_RESULT <tab> <exit> <tab> <unit> <tab> <fingerprint> <tab> <outputs_json>
-# fingerprint covers contract + rules + middleware registry; the wrapper
-# stores it in the clean done record for freshness checks.
+#   CLEAN_RESULT <tab> <exit> <tab> <unit> <tab> <outputs_json>
 CLEAN_RESULT_MARKER = "CLEAN_RESULT"
 
 _ENGINE: Optional[CleaningEngine] = None
@@ -229,32 +227,6 @@ def resolve_context(
     return {str(column): record.get(str(field)) for column, field in declared.items()}
 
 
-def fingerprint_for(source: str, fetch_type: str, clean_types: List[str]) -> str:
-    """Recompute the combined rule fingerprint WITHOUT running the engine.
-
-    Freshness input for the wrapper tier: a clean done record is stale when
-    its fingerprint disagrees with the current one (contract edit, mapping
-    change, middleware set change) -- even though the source data hash is
-    unchanged. Uses darwin-cleaner's own signature helpers so the value is
-    bit-identical to what a real engine run would embed in its meta.
-    """
-    contracts = {ct: build_contract(ct) for ct in clean_types}
-    rules = build_rules(source, fetch_type)
-    declared = config.clean_field_rules(source, fetch_type).get("context") or {}
-    request = CleanRequest(
-        input="",
-        contracts=contracts,
-        rules=rules,
-        options=CleanOptions(
-            middleware_overrides=middleware_overrides(
-                source, declared, declaration=True
-            )
-        ),
-    )
-    engine = _engine()
-    return engine.fingerprint(request)
-
-
 # -------------------------------------------------------------------- task
 
 
@@ -380,6 +352,11 @@ def run_clean(args: Dict[str, Any]) -> int:
                     options=CleanOptions(
                         middleware_overrides=overrides,
                         read=read_options,
+                        # A source replying 0 rows is an empty outcome, not a
+                        # fault: write the (empty) output and let the wrapper
+                        # mark the unit ``empty.``. Retry policy for empty
+                        # units is downstream's concern, not this stage's.
+                        allow_empty=True,
                     ),
                 )
             )
@@ -462,7 +439,6 @@ def run_clean(args: Dict[str, Any]) -> int:
                     "rows": write.rows,
                     "data_hash": "",  # filled from the sidecar manifest below
                     "empty": write.empty,
-                    "fingerprint": out.meta.rule_signature if out.meta else "",
                 }
             )
 
@@ -486,7 +462,6 @@ def run_clean(args: Dict[str, Any]) -> int:
                     CLEAN_RESULT_MARKER,
                     str(EXIT_OK),
                     unit,
-                    fingerprint_for(source, fetch_type, [e["clean_type"] for e in outputs]),
                     json.dumps(outputs, ensure_ascii=False),
                 ]
             )
@@ -521,7 +496,6 @@ __all__ = [
     "build_contract",
     "build_rules",
     "resolve_context",
-    "fingerprint_for",
     "parse_fetch_done",
     "run_clean",
 ]

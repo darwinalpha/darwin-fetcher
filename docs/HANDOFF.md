@@ -1513,3 +1513,36 @@ expand_range → year_month → compact → datex → exclusive_end → millis�
 `normalize_params`。**任何 `ensure*`/`normalize*`/`expand*` 都无条件跑一遍**，不等到使用点
 再 call——配置模板无论引用哪个键都能解析，两条上下文不可能再漂移。
 
+### §11.23 clean 新鲜度改为纯 hash、0 行记 empty.（2026-12-05，用户拍板）
+
+**决策 1（去指纹）**：clean freshness gate 只比 `source_data_hash` == fetch done 的
+`data_hash`，**不再计算或比较任何契约/规则/middleware 指纹**。契约变更后由用户手动
+`clean_batch.sh --all` 或 `--overwrite` 重驱动。理由：
+
+- gate 原先每个单元要起一次 python 算当前指纹（import pandas 约 1–2 秒），
+  大 sweep（几十万记录）成本由它主导；hash 比较是纯字符串操作，零成本；
+- 同一 clean done 记录里两种口径的指纹（顶层 declaration 口径 vs engine meta 的
+  resolved 值口径）必然不一致，是审计消费者的混淆源；
+- 指纹的"规则变更自动失效"收益被 --all 手动对账覆盖（本来就是规则变更后的标准动作）。
+
+改动：`cleaner.fingerprint_for()` 删除；CLEAN_RESULT 行减为
+`CLEAN_RESULT\t<exit>\t<unit>\t<outputs_json>`；`outputs[].fingerprint`（resolved 口径）
+删除；clean done 记录不再存 `fingerprint` 字段（旧记录里的残留字段被 gate 无视，兼容）；
+`dfx::clean::is_fresh` 去掉指纹比较参数；`dfx::clean::write` 签名同步减参；
+clean_wrapper 不再启动映射/指纹 python 调用（每单元省 1 次 pandas import）。
+注意：middleware 注册顺序约定（`SOURCE_MIDDLEWARES` 只追加不插入）**保留**——它仍决定
+清洗行为，只是不再被指纹感知。
+
+**决策 2（0 行 = empty.）**：数据源没错但回复 0 行（如非交易日）时，清洗产出 0 行
+parquet 并正常写产物，断点由 wrapper 记 `empty.`（`prefix_for_exit(0, rows=0)` 现有
+逻辑自然落到 empty. 分支）。实现：darwin-cleaner `CleanOptions` 新增 `allow_empty`
+（默认 False 保持引擎原语义），fetcher `run_clean` 传 `allow_empty=True`；引擎对
+输入 0 行与输出 0 行都不再抛 `CleanerDataEmptyError`。empty 单元之后是否重试由下游
+逻辑决定，**不在 fetcher 考虑范围**。darwin-cleaner 版本 0.5.0 → 0.5.1。
+
+测试：fetcher `test_cleaner.py` 加 `test_run_clean_empty_data_writes_empty_output`；
+集成 `test_fingerprint_staleness_retriggers` 反转为
+`test_gate_is_hash_only_fingerprint_not_compared`（旧指纹不触发重洗）；
+darwin-cleaner 加 `test_allow_empty_keeps_zero_row_output_as_success`。
+文档：README(en/cn)、batch-guide 8.2(en/cn，并修掉英文版重复的 8.2 标题)、
+HANDOFF §4/§11 相应表述。

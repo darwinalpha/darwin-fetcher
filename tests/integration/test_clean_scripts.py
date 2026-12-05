@@ -22,10 +22,8 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts"
 
 CLEAN_STUB = r"""#!/usr/bin/env bash
-# Stub darwin-clean: driven by STUB_CLEAN_EXIT / STUB_CLEAN_ROWS /
-# STUB_CLEAN_FP. Emits a contract-shaped CLEAN_RESULT line on success.
-# By default the fingerprint is the REAL one for baostock/stock_daily so
-# freshness gates behave as with the real python tier.
+# Stub darwin-clean: driven by STUB_CLEAN_EXIT / STUB_CLEAN_ROWS.
+# Emits a contract-shaped CLEAN_RESULT line on success.
 set -u
 ROOT="."
 while [ $# -gt 0 ]; do
@@ -36,19 +34,14 @@ mkdir -p "$ROOT"
 echo "clean-call" >> "$ROOT/.stub_clean_calls"
 exit_code="${STUB_CLEAN_EXIT:-0}"
 rows="${STUB_CLEAN_ROWS:-2}"
-if [ "${STUB_CLEAN_FP+x}" = "x" ]; then
-  fp="$STUB_CLEAN_FP"
-else
-  fp="$("$DARWIN_FETCHER_PYTHON" -c "from darwin_fetcher import config, cleaner; config.load_config(); print(cleaner.fingerprint_for('baostock','stock_daily', config.clean_map_for('baostock','stock_daily')))")"
-fi
 if [ "$exit_code" = "130" ]; then exit 130; fi
 if [ "$exit_code" = "5" ]; then echo "stub skip" >&2; exit 5; fi
 if [ "$exit_code" != "0" ]; then echo "stub clean failure" >&2; exit "$exit_code"; fi
 out="data/clean/stk_ohlcv/baostock/20261127/20261127.parquet"
 mkdir -p "$ROOT/$(dirname "$out")"
 printf 'stub' > "$ROOT/$out"
-printf 'CLEAN_RESULT\t0\t%s\t%s\t[{"clean_type": "stk_ohlcv", "path": "%s", "rows": %s, "data_hash": "sha256:stub", "empty": false, "fingerprint": "%s", "data_size_bytes": 4}]\n' \
-  "${STUB_UNIT:-stub-unit}" "$fp" "$out" "$rows" "$fp"
+printf 'CLEAN_RESULT\t0\t%s\t[{"clean_type": "stk_ohlcv", "path": "%s", "rows": %s, "data_hash": "sha256:stub", "empty": false, "data_size_bytes": 4}]\n' \
+  "${STUB_UNIT:-stub-unit}" "$out" "$rows"
 exit 0
 """
 
@@ -154,7 +147,7 @@ class TestCleanWrapper:
         assert record["unit"] == "baostock/stock_daily@2026-11-27"
         assert record["status"] == "success" and record["rows"] == 2
         assert record["source_data_hash"].startswith("sha256:")
-        assert len(record["fingerprint"]) == 16
+        assert "fingerprint" not in record
         assert record["outputs"][0]["clean_type"] == "stk_ohlcv"
         assert record["outputs"][0]["path"] == "data/clean/stk_ohlcv/baostock/20261127/20261127.parquet"
         assert record["fetch_done"] == rel
@@ -191,22 +184,31 @@ class TestCleanWrapper:
         assert fresh["source_data_hash"] == "sha256:refetched"
         assert len((tmp_path / ".stub_clean_calls").read_text(encoding="utf-8").splitlines()) == 2
 
-    def test_fingerprint_staleness_retriggers(self, tmp_path, env):
+    def test_gate_is_hash_only_fingerprint_not_compared(self, tmp_path, env):
+        """Hash-only gate by design: a changed/missing fingerprint in the
+        record must NOT retrigger (contract changes are re-driven manually
+        with --all / --overwrite)."""
         done = write_fixture(tmp_path)
         args = ["--fetch-done", done.relative_to(tmp_path).as_posix(),
                 "--root", tmp_path.as_posix()]
         assert run(self.WRAPPER, *args, env=env).returncode == 0
-        # Contract/rules changed: fingerprint in the record no longer current.
+        # Simulate a legacy record whose fingerprint disagrees (or any stale
+        # value): the gate ignores the field entirely.
         record = clean_done_record(tmp_path)
         record["fingerprint"] = "outdatedfingerprint"
         path = tmp_path / "data/done/clean/baostock/stock_daily/20261127/done.20261127.json"
         path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
         r = run(self.WRAPPER, *args, env=env)
-        assert r.returncode == 0
-        assert clean_done_record(tmp_path)["fingerprint"] != "outdatedfingerprint"
-        assert len((tmp_path / ".stub_clean_calls").read_text(encoding="utf-8").splitlines()) == 2
+        assert r.returncode == 6  # fresh: no re-clean
+        assert len((tmp_path / ".stub_clean_calls").read_text(encoding="utf-8").splitlines()) == 1
 
     def test_no_mapping_writes_skip(self, tmp_path, env):
+        """No clean mapping: the python tier exits 5 (skip), the wrapper
+        records skip. against the real darwin-clean (the stub cannot model
+        the no-mapping exit; the wrapper itself no longer resolves mappings)."""
+        env["DARWIN_CLEAN_BIN"] = (
+            f"{Path(sys.executable).as_posix()} -m darwin_fetcher.share.clean"
+        )
         done = write_fixture(tmp_path, source="finzdata", fetch_type="stock_us_profile")
         r = run(self.WRAPPER, "--fetch-done", done.relative_to(tmp_path).as_posix(),
                 "--root", tmp_path.as_posix(), env=env)
@@ -216,19 +218,19 @@ class TestCleanWrapper:
                                    prefix="skip.")
         assert record["status"] == "skipped"
         assert record["outputs"] == []
-        # The stub must never have been invoked: no mapping -> no python call.
-        assert not (tmp_path / ".stub_clean_calls").exists()
 
-    def test_python_tier_failure_is_not_terminal_skip(self, tmp_path, env):
-        """A broken python tier must be retriable, not a permanent skip."""
+    def test_record_field_failure_is_not_terminal_skip(self, tmp_path, env):
+        """A broken python helper (record_field) must be retriable, not a
+        permanent skip: the gate cannot verify the hash, so nothing terminal
+        is written."""
         done = write_fixture(tmp_path)
-        # Fail only the mapping lookup; record_field's python calls still work.
+        # Fail the record_field JSON reads the wrapper's gate relies on.
         stub = tmp_path / "failing_python.sh"
         stub.write_text(
             "#!/usr/bin/env bash\n"
             'src="$(cat)"\n'
             'case "$src" in\n'
-            '  *clean_map_for*) echo "simulated python failure" >&2; exit 1 ;;\n'
+            '  *record_field*|*"json.load"*) echo "simulated python failure" >&2; exit 1 ;;\n'
             'esac\n'
             f'printf "%s" "$src" | "{Path(sys.executable).as_posix()}" "$@"\n',
             encoding="utf-8", newline="\n",
@@ -237,8 +239,7 @@ class TestCleanWrapper:
         broken = dict(env, DARWIN_FETCHER_PYTHON=stub.as_posix())
         r = run(self.WRAPPER, "--fetch-done", done.relative_to(tmp_path).as_posix(),
                 "--root", tmp_path.as_posix(), env=broken)
-        assert r.returncode == 1
-        assert "WRAPPER_RESULT\t1\tnone" in r.stdout
+        assert r.returncode != 0
         assert not list((tmp_path / "data/done/clean").glob("**/skip.*.json"))
 
     def test_fail_is_always_retried(self, tmp_path, env):
@@ -306,7 +307,7 @@ class TestCleanWrapper:
         # baostock stock_daily now maps to four contracts (2 rows each).
         assert record["status"] == "success" and record["rows"] == 8
         assert record["outputs"][0]["data_hash"].startswith("sha256:")
-        # Fresh against the real fingerprint: second pass skips.
+        # Fresh against the fetch record's hash: second pass skips.
         r = run(self.WRAPPER, *args, env=env)
         assert r.returncode == 6
 

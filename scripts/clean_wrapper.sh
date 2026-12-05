@@ -4,9 +4,11 @@
 #
 # One unit = one fetch done record. Responsibilities mirror fetch_wrapper.sh:
 #   1. freshness gate  - skip units whose clean checkpoint is still fresh
-#                        (source_data_hash + contract fingerprint both agree;
-#                        the authoritative tier under the mtime scan — see
-#                        lib/clean_done.sh) and converge checkpoint mtimes
+#                        (source_data_hash == the fetch record's data_hash;
+#                        the authoritative tier under the mtime scan -- see
+#                        lib/clean_done.sh) and converge checkpoint mtimes.
+#                        Contract/rule changes are NOT detected here: re-clean
+#                        them with `clean_batch.sh --all` or --overwrite.
 #   2. invoke python   - run `darwin-clean` for exactly this fetch unit
 #   3. write checkpoint- a record that is a pure function of
 #                        (exit code, CLEAN_RESULT outputs), per clean_done.sh
@@ -127,50 +129,16 @@ esac
 
 CLEAN_BASE="$(dfx::clean::base_path "$ROOT" "$SOURCE" "$FTYPE" "$DATE_KEY")"
 
-# ---- mapped clean types + current rule fingerprint (one python call) ----
-MAPPING_INFO="$(dfx::py - "$SOURCE" "$FTYPE" <<'PYEOF'
-import sys
-
-sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
-
-from darwin_fetcher import cleaner, config
-
-config.load_config()
-source, fetch_type = sys.argv[1], sys.argv[2]
-mapped = config.clean_map_for(source, fetch_type)
-fingerprint = cleaner.fingerprint_for(source, fetch_type, mapped) if mapped else ""
-print(",".join(mapped))
-print(fingerprint)
-PYEOF
-)"
-MAPPING_RC=$?
-CLEAN_TYPES="$(printf '%s\n' "$MAPPING_INFO" | sed -n '1p')"
-FINGERPRINT="$(printf '%s\n' "$MAPPING_INFO" | sed -n '2p')"
-
-# A failed python tier is NOT "no mapping": writing a terminal skip. checkpoint
-# here would hide a transient error (e.g. DARWIN_FETCHER_PYTHON unset) forever.
-if [ "$MAPPING_RC" -ne 0 ]; then
-  dfx::log::error "${UNIT_TAG}: cannot resolve clean mapping (python tier error)"
-  echo -e "WRAPPER_RESULT\t1\tnone\t${UNIT_TAG}"
-  exit 1
-fi
-
-if [ -z "$CLEAN_TYPES" ]; then
-  if [ "$DRY_RUN" -eq 0 ]; then
-    NOW="$(dfx::now_iso)"
-    dfx::clean::write "$CLEAN_BASE" "$FILENAME" "skip." "$UNIT_TAG" "$SOURCE" "$FTYPE" \
-      "$FETCH_DONE_REL" "$MANIFEST_REL" "$FETCH_HASH" "-" \
-      "5" "$NOW" "$NOW" "[]" "[]"
-  fi
-  dfx::log "SKIP ${UNIT_TAG}: no clean mapping for ${SOURCE}/${FTYPE}"
-  echo -e "WRAPPER_RESULT\t5\tskip.\t${UNIT_TAG}"
-  exit 5
-fi
+# Mapped clean types are decided by the python tier at run time; the wrapper
+# deliberately does NOT resolve them (one python startup per unit -- pandas
+# import -- dominated the sweep) and does NOT compute a rule fingerprint:
+# freshness is hash-only, and contract/rule changes are re-driven by
+# `clean_batch.sh --all` / --overwrite (user's manual policy).
 
 # ---- 1. freshness gate ----
 if [ "$OVERWRITE" -eq 1 ]; then
   dfx::clean::clear "$CLEAN_BASE" "$FILENAME"
-elif dfx::clean::is_fresh "$CLEAN_BASE" "$FILENAME" "$FETCH_DONE_ABS" "$FINGERPRINT"; then
+elif dfx::clean::is_fresh "$CLEAN_BASE" "$FILENAME" "$FETCH_DONE_ABS"; then
   # Converge mtimes so the batch mtime scan stops re-selecting this unit
   # after an idempotent fetch re-write (content identical, mtime newer).
   for p in "$CLEAN_BASE/done.$FILENAME.json" "$CLEAN_BASE/empty.$FILENAME.json" \
@@ -201,9 +169,9 @@ FINISHED_AT="$(dfx::now_iso)"
 # grep finds nothing on fail/interrupt paths; `|| true` keeps the pipeline
 # alive under set -e/pipefail (RESULT_LINE simply stays empty).
 RESULT_LINE="$(printf '%s\n' "$CLEAN_OUT" | grep -a '^CLEAN_RESULT' | tail -1 || true)"
-RC_OUT=""; UNIT_OUT=""; FINGERPRINT_OUT=""; OUTPUTS_JSON="-"
+RC_OUT=""; UNIT_OUT=""; OUTPUTS_JSON="-"
 if [ -n "$RESULT_LINE" ]; then
-  IFS=$'\t' read -r _ RC_OUT UNIT_OUT FINGERPRINT_OUT OUTPUTS_JSON <<< "$RESULT_LINE"
+  IFS=$'\t' read -r _ RC_OUT UNIT_OUT OUTPUTS_JSON <<< "$RESULT_LINE"
 fi
 
 PREFIX=""
@@ -245,7 +213,7 @@ if [ -n "$PREFIX" ] && [ "$DRY_RUN" -eq 0 ]; then
   CMD_JSON="${CMD_JSON:-[]}"
   RECORD_PATH="$(dfx::clean::write "$CLEAN_BASE" "$FILENAME" "$PREFIX" "$UNIT_TAG" \
     "$SOURCE" "$FTYPE" "$FETCH_DONE_REL" "$MANIFEST_REL" "$FETCH_HASH" \
-    "$FINGERPRINT_OUT" "$EXIT_CODE" "$STARTED_AT" "$FINISHED_AT" \
+    "$EXIT_CODE" "$STARTED_AT" "$FINISHED_AT" \
     "$OUTPUTS_JSON" "$CMD_JSON" "$REBUILT")"
   dfx::log "CLEAN-DONE ${UNIT_TAG}: ${PREFIX}"
 

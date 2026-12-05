@@ -21,7 +21,7 @@ retry. Design follows the `darwin-fetch` reference; dependencies are published `
 | Single-task CLIs (`darwin-fetch` / `darwin-clean`): auth, rate-limit, collect, clean, write parquet + manifest | Select / derive / load stages |
 | Config-driven type registry (8 sources / 50 types, per-source JSON + merge DSL) and clean.d contracts | Database models / migrations |
 | Three-tier batch chain (fetch and clean share the shape): shell orchestration → wrapper checkpoints/freshness → python unit | Downstream scheduling (stage exits only emit events) |
-| Four-prefix checkpoint contract (`done./empty./fail./skip.`), hash+fingerprint freshness, exit-code protocol | Writing config for other projects |
+| Four-prefix checkpoint contract (`done./empty./fail./skip.`), hash-only freshness, exit-code protocol | Writing config for other projects |
 
 Both stage exits emit events only: clean is triggered by `scripts/utils/clean_consumer.sh` (a
 drain-once consumer) or `clean_batch.sh` (reconciliation backstop); the
@@ -136,9 +136,12 @@ in the select stage; the download tier fetches all (D13). Naming rules: [HANDOFF
 
 Fetch `done.` units can be cleaned into contract-shaped standard tables (engine:
 `darwin-cleaner`; contracts in `config/clean.d/`, mappings in
-`adapters/{src}_clean.json`). Freshness is judged by **hash + contract
-fingerprint**: a re-fetched raw file or a changed cleaning rule both trigger a
-re-clean; no mtime involved.
+`adapters/{src}_clean.json`). Freshness is judged by **hash only**: a re-fetched
+raw file triggers a re-clean; contract/rule changes do NOT invalidate existing
+outputs automatically — re-drive them with `clean_batch.sh --all` or
+`--overwrite`. No mtime involved. A successful fetch that replied 0 rows cleans
+to a 0-row output and the checkpoint becomes `empty.` (expected state, not a
+failure; retry policy for empty units is downstream's concern).
 
 ```bash
 # Usually no manual clean is needed: fetch_batch drains the queue inline (above).
@@ -160,7 +163,7 @@ After a `done.` the wrapper emits an `event_kind=clean` event into
 `DFX_CLEAN_EVENT_QUEUE_DIR` (a separate queue; unset = off). Batch and consumer
 are concurrency-safe: the latecomer hits the freshness gate, no locks needed.
 Freshness is two-tiered: a stat-only mtime scan selects stale units, the
-wrapper gate arbitrates with hash + fingerprint (see batch-guide 8.2). Clean
+wrapper gate arbitrates with hash only (see batch-guide 8.2). Clean
 events are consumed by `scripts/utils/clean_event_consumer.sh` (drain-once), which maintains
 `data/done/clean/_watermark/{clean_type}/{source}.json` watermark indexes so
 downstream progress queries never scan checkpoint trees.

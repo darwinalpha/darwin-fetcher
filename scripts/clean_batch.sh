@@ -8,8 +8,8 @@
 # checkpoint, or the checkpoint is older than the fetch record). Groups
 # them by source and runs each group through the unified worker: sources
 # in parallel, units within one source strictly serial.
-# Contract/rule changes (fingerprint) are caught by the wrapper gate and
-# by --all, not by the mtime scan — see lib/clean_done.sh.
+# Contract/rule changes are NOT detected by freshness (hash-only gate) or
+# by the mtime scan — re-drive them with --all — see lib/clean_done.sh.
 #
 # Two invocation paths converge on clean_wrapper.sh:
 #   - this batch: reconciliation sweep, guarantees eventual coverage

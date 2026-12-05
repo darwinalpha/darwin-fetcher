@@ -18,14 +18,15 @@ served by ``unit_fill_symbol`` / the source's ``trade_date`` filler.
 ``CleanContext`` carries no business identifiers, so the unit context
 (source + resolved columns) is passed as declarative ``MiddlewareSpec.params``
 from the fetcher tier.  Params must stay plain strings: a callable would
-serialize its memory address and break the wrapper's cross-process freshness
-gate.  ``source`` is reserved by this tier and cannot be used as a context
-column name (see ``config.clean_field_rules``).
+serialize its memory address and break cross-process runs.  ``source`` is
+reserved by this tier and cannot be used as a context column name (see
+``config.clean_field_rules``).
 
-Registration order is part of the fingerprint (the registry sorts by
+Registration order determines the execution plan (the registry sorts by
 ``(order, registration index)``), so ``SOURCE_MIDDLEWARES`` is a fixed tuple.
 When adding a source, append its functions to the end instead of reordering
-existing entries.
+existing entries.  (There is no fingerprint gate anymore -- freshness is
+hash-only -- but execution order still follows this tuple.)
 """
 
 from __future__ import annotations
@@ -41,8 +42,8 @@ from .massive import massive_fill_trade_date
 from .fuyao import fuyao_fill_trade_date
 from .yfinance import yfinance_fill_trade_date, yfinance_flatten_columns
 
-# Fixed registration order -- see module docstring. Changing this tuple
-# changes the middleware fingerprint and triggers a clean rebuild.
+# Fixed registration order -- see module docstring. The engine executes
+# middlewares in this order; append new sources at the end.
 SOURCE_MIDDLEWARES = (
     ftshare_fill_trade_date,
     unit_fill_symbol,
@@ -87,16 +88,11 @@ def read_options_for(source: str) -> ReadOptions:
 def middleware_overrides(
     source: str,
     context: Mapping[str, Any] | None = None,
-    *,
-    declaration: bool = False,
 ) -> Dict[str, Any]:
     """Build per-request params for the source middleware.
 
-    ``context`` maps target column -> resolved value for one fetch unit.  With
-    ``declaration=True`` the *declaration* (target column -> record field name,
-    e.g. ``unit``) is passed instead: it is stable across units and processes,
-    while any declaration change still changes the fingerprint, so the
-    fingerprint path sees the same params shape as a real run.
+    ``context`` maps target column -> resolved value for one fetch unit
+    (e.g. from ``cleaner.resolve_context``).
     """
     values: Dict[str, Any] = {"source": source}
     for column, value in (context or {}).items():

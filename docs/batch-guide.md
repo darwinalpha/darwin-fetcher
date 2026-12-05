@@ -182,11 +182,9 @@ return to pending; fresh leases are left alone.
 - sidecar manifests live beside each output (rows/columns/data_hash/params);
 - clean checkpoints = `data/done/clean/{source}/{type}/{date_key}/{prefix}{filename}.json`
   (the fetch done tree mirrored with the stage segment swapped), recording
-  `source_data_hash`, `fingerprint` (contract + rules + middleware), `outputs[]`.
+  `source_data_hash`, `outputs[]`.
 
-### 8.2 Freshness (mtime scan + wrapper hash/fingerprint gate, two tiers)
-
-### 8.2 Freshness (mtime scan + wrapper hash/fingerprint gate, two tiers)
+### 8.2 Freshness (mtime scan + wrapper hash gate, two tiers)
 
 The batch scan must scale to hundreds of thousands of records, so freshness
 is decided in two tiers (isomorphic to old-fetch's `--newer` pre-filter +
@@ -198,19 +196,25 @@ is decided in two tiers (isomorphic to old-fetch's `--newer` pre-filter +
    the whole forest but parses zero JSON — the only part whose cost scales
    with tree size;
 2. **wrapper tier (authoritative gate)**: a `done.`/`empty.` checkpoint is
-   terminal only while `source_data_hash` == the fetch record's `data_hash`
-   AND `fingerprint` == the current contract/rules/middleware fingerprint.
-   Any disagreement makes the unit stale: re-clean (the wrapper passes
+   terminal only while `source_data_hash` == the fetch record's `data_hash`.
+   Disagreement makes the unit stale: re-clean (the wrapper passes
    `--overwrite`). `fail.` always retries; `skip.` is always terminal. The
    hash only applies at this tier (the few units the scan selected), avoiding
    clock and copy races.
 
-Consequences: contract/rule changes do not bump any mtime, so the scan does
-not see them — selected units are caught by the wrapper fingerprint gate,
-the rest by a `clean_batch.sh --all` sweep (the standard action after rule
-changes). An idempotently re-written fetch record (same content, newer
-mtime) is judged fresh by the wrapper (exit 6), which then touches the
-checkpoint to converge mtimes so later sweeps stop selecting it.
+Consequences: the gate is hash-only BY DESIGN. No rule fingerprint is
+computed or compared — that would cost one python startup (pandas import)
+per unit and dominate large sweeps. Contract/rule changes therefore do NOT
+invalidate existing outputs by themselves: re-drive affected units with a
+`clean_batch.sh --all` sweep or `--overwrite` (manual policy). An
+idempotently re-written fetch record (same content, newer mtime) is judged
+fresh by the wrapper (exit 6), which then touches the checkpoint to converge
+mtimes so later sweeps stop selecting it.
+
+Empty semantics: a fetch that succeeded but replied 0 rows cleans to a
+0-row output (darwin-cleaner `allow_empty`) and the checkpoint becomes
+`empty.` — an expected state, not a failure. Whether empty units are ever
+retried is downstream's concern, not the fetcher's.
 
 ### 8.3 Contracts and mappings
 
@@ -235,9 +239,7 @@ checkpoint to converge mtimes so later sweeps stop selecting it.
   `stock_us_hist` (epoch-ms `t` -> date, symbol<-unit), yfinance hist/daily
   (Date -> date, tuple column labels flattened), finzdata valuation
   (symbol<-unit). `ReadOptions.columns` adds `ts_millis`/`t` (middleware-only
-  inputs); yfinance reads the full schema. The fingerprint uses declared field
-  names as placeholders: config changes change the fingerprint, unit value
-  changes do not (checkpoints are per-unit).
+  inputs); yfinance reads the full schema.
 - Contracts are fully migrated: 32 contracts including the `stk_base`/
   `stk_meta` shared bases; mappings cover baostock/tushare/ftshare/ohlcvault/
   tickflow plus the three US sources (only types with an existing contract;

@@ -334,11 +334,9 @@ def test_middleware_overrides_are_serializable():
     import json
 
     # Engine serializes middleware params with default=str; a callable would
-    # embed its memory address and break the wrapper's freshness gate. Values
-    # are plain strings from the done record, so JSON stays address-free.
-    ov = cleaner.middleware_overrides(
-        "ftshare", {"trade_date": "20261127"}, declaration=True
-    )
+    # embed its memory address and break cross-process runs. Values are plain
+    # strings from the done record, so JSON stays address-free.
+    ov = cleaner.middleware_overrides("ftshare", {"trade_date": "20261127"})
     payload = {name: o.params for name, o in ov.items()}
     blob = json.dumps(payload, sort_keys=True)
     assert "0x" not in blob
@@ -488,12 +486,11 @@ def test_run_clean_end_to_end(tmp_path):
     rc, out = _run(tmp_path, "--fetch-done", done.relative_to(tmp_path).as_posix())
     assert rc == EXIT_OK, out
 
-    # Machine-readable last line: CLEAN_RESULT\t<exit>\t<unit>\t<fingerprint>\t<outputs_json>
+    # Machine-readable last line: CLEAN_RESULT\t<exit>\t<unit>\t<outputs_json>
     last = out.strip().splitlines()[-1]
-    marker, exit_str, unit, fingerprint, outputs_json = last.split("\t")
+    marker, exit_str, unit, outputs_json = last.split("\t")
     assert marker == cleaner.CLEAN_RESULT_MARKER and exit_str == "0"
     assert unit == "baostock/stock_daily@2026-11-27"
-    assert len(fingerprint) == 16  # engine combined fingerprint
     outputs = json.loads(outputs_json)
     # baostock stock_daily maps to four contracts sharing one raw frame.
     assert [o["clean_type"] for o in outputs] == [
@@ -540,7 +537,7 @@ def test_run_clean_ftshare_global_index(tmp_path):
     rc, out = _run(tmp_path, "--fetch-done", done.relative_to(tmp_path).as_posix())
     assert rc == EXIT_OK, out
 
-    outputs = json.loads(out.strip().splitlines()[-1].split("\t")[4])
+    outputs = json.loads(out.strip().splitlines()[-1].split("\t")[3])
     assert [o["clean_type"] for o in outputs] == ["stk_index_ohlcv_global"]
     assert outputs[0]["rows"] == 3
 
@@ -593,6 +590,27 @@ def test_run_clean_skips_empty_fetch(tmp_path):
     rc, _ = _run(tmp_path, "--fetch-done", done.relative_to(tmp_path).as_posix())
     assert rc == EXIT_SKIP
     assert not (tmp_path / "data/clean").exists()
+
+
+def test_run_clean_empty_data_writes_empty_output(tmp_path):
+    """A fetch that succeeded but replied 0 rows (non-trading day) cleans to an
+    empty outcome, not a fault: 0-row parquets are written and the
+    CLEAN_RESULT row reports them, so the wrapper tier can mark the unit
+    ``empty.`` (retry policy for empty units is downstream's concern)."""
+    empty_frame = BAOSTOCK_FRAME.iloc[:0]  # same schema, 0 rows
+    manifest_rel = _write_raw(tmp_path, "baostock", "stock_daily", "20261127", empty_frame)
+    done = _write_fetch_done(tmp_path, "baostock", "stock_daily", "20261127", manifest_rel)
+    rc, out = _run(tmp_path, "--fetch-done", done.relative_to(tmp_path).as_posix())
+    assert rc == EXIT_OK, out
+    last = out.strip().splitlines()[-1]
+    marker, exit_str, unit, outputs_json = last.split("\t")
+    assert marker == cleaner.CLEAN_RESULT_MARKER and exit_str == "0"
+    outputs = json.loads(outputs_json)
+    assert outputs and all(o["rows"] == 0 and o["empty"] for o in outputs)
+    # The empty parquets exist on disk with sidecar manifests.
+    for o in outputs:
+        assert (tmp_path / o["path"]).is_file()
+        assert (tmp_path / (o["path"] + ".meta.json")).is_file()
 
 
 def test_run_clean_skips_unmapped_type(tmp_path):

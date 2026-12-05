@@ -173,10 +173,9 @@ pending；新鲜租约不抢。
   filename 与 raw 同名：截面 `{date_c}`，hist `{symbol}`）；
 - sidecar 清单 = 产物旁 `{...}.parquet.meta.json`（rows/columns/data_hash/params）；
 - clean 断点 = `data/done/clean/{source}/{type}/{date_key}/{prefix}{filename}.json`
-  （镜像 fetch done 树、仅阶段段替换），记录 `source_data_hash`、
-  `fingerprint`（契约+规则+middleware 指纹）、`outputs[]`。
+  （镜像 fetch done 树、仅阶段段替换），记录 `source_data_hash`、`outputs[]`。
 
-### 8.2 新鲜度（mtime 扫描 + wrapper hash/指纹门，两级）
+### 8.2 新鲜度（mtime 扫描 + wrapper hash 门，两级）
 
 batch 扫描要支撑几十万级记录，新鲜度判定分两级（与 old-fetch 的
 `--newer` 预筛 + `--change` hash 仲裁同构）：
@@ -186,15 +185,20 @@ batch 扫描要支撑几十万级记录，新鲜度判定分两级（与 old-fet
    记录的 mtime → 待洗。此级全树遍历但零 JSON 解析，是唯一随全林规模
    增长的环节；
 2. **wrapper 级（权威门）**：`done.`/`empty.` 断点仅在
-   `source_data_hash` == fetch done 的 `data_hash` **且** `fingerprint` ==
-   当前契约/规则/middleware 指纹时终态；任一不一致即过期重洗（自动
-   `--overwrite`）。`fail.` 始终重试；`skip.` 恒终态。hash 只对本级
-   （被 scan 选中的少量单元）生效，避免时钟与拷贝竞态。
+   `source_data_hash` == fetch done 的 `data_hash` 时终态；不一致即过期
+   重洗（自动 `--overwrite`）。`fail.` 始终重试；`skip.` 恒终态。hash 只对
+   本级（被 scan 选中的少量单元）生效，避免时钟与拷贝竞态。
 
-约定与推论：契约/规则变更不触碰 mtime，scan 不感知——被选中的单元由
-wrapper 指纹门拦截，其余靠 `--all` 全量对账（规则变更后的标准动作）。
-幂等重写的 fetch done（内容相同、mtime 更新）由 wrapper 判 hash 相同后
-exit 6，并 touch 断点收敛 mtime，后续扫描不再选中。
+约定与推论：门是**纯 hash 比较，不比指纹（设计取舍）**——比指纹意味着每
+个单元起一次 python（import pandas 约 1–2 秒），大 sweep 成本失控。契约/
+规则变更因此**不会**自动使既有产物失效：用 `clean_batch.sh --all` 或
+`--overwrite` 手动重驱动受影响单元。幂等重写的 fetch done（内容相同、
+mtime 更新）由 wrapper 判 hash 相同后 exit 6，并 touch 断点收敛 mtime，
+后续扫描不再选中。
+
+空数据语义：fetch 成功但回复 0 行（如非交易日），清洗产出 0 行 parquet
+（darwin-cleaner `allow_empty`），断点记 `empty.`——是预期状态而非故障。
+empty 单元是否重试由下游逻辑决定，不在 fetcher 考虑范围。
 
 ### 8.3 契约与映射
 
@@ -217,7 +221,6 @@ exit 6，并 touch 断点收敛 mtime，后续扫描不再选中。
   symbol←unit)、yfinance hist/daily(Date→date、daily 元组列名展平)、
   finzdata valuation(symbol←unit)。`ReadOptions.columns` 额外读
   `ts_millis`/`t`（middleware 用，不在契约输出里）；yfinance 读全 schema。
-  指纹用声明字段名做占位：配置变→指纹变，单元值变→指纹不变（不同 unit 各自断点）。
 - 契约已全量迁移：32 个契约（含 `stk_base`/`stk_meta` 共享基座）；
   映射覆盖 baostock/tushare/ftshare/ohlcvault/tickflow + US 三源
   （massive/finzdata/yfinance 只映射有现成契约的类型，profile/info/
