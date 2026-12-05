@@ -3,7 +3,9 @@
 
 ``date`` is a trading day (reproducible, back-testable); ``datex`` is the run
 day in the exchange's timezone. These tests pin the difference between the two
-and the timezone each exchange resolves to.
+and the timezone each exchange resolves to. The source-agnostic adapter
+conversions (``iso_date`` / ``millis_to_iso`` / ``date_window_kwargs``) also
+live in this module and are covered at the bottom.
 """
 
 from __future__ import annotations
@@ -11,8 +13,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from darwin_fetcher.dates import (
+    date_window_kwargs,
     exchange_timezone,
+    iso_date,
     last_trading_day,
+    millis_to_iso,
     run_date,
     run_date_params,
 )
@@ -63,3 +68,32 @@ def test_last_trading_day_is_exchange_aware():
     moment = datetime(2026, 12, 4, 11, 30, tzinfo=timezone.utc)
     assert last_trading_day(exchange="SSE", now=moment) == "2026-12-04"
     assert last_trading_day(exchange="NYSE", now=moment) == "2026-12-03"
+
+
+def test_iso_date_expands_compact_and_passes_through():
+    assert iso_date("20261204") == "2026-12-04"
+    assert iso_date("2026-12-04") == "2026-12-04"
+    # Non-8-digit / partial values are stringified unchanged.
+    assert iso_date(2026) == "2026"
+    assert iso_date("2026-12") == "2026-12"
+
+
+def test_millis_to_iso_returns_utc_date_or_none():
+    assert millis_to_iso(0) == "1970-01-01"
+    # 2026-12-04 00:00 UTC
+    assert millis_to_iso(1796342400000) == "2026-12-04"
+    # Unparseable input degrades to None instead of raising.
+    assert millis_to_iso("not-a-number") is None
+    assert millis_to_iso(None) is None
+
+
+def test_date_window_kwargs_maps_and_respects_explicit_sdk_keys():
+    # Framework chunk keys land on the SDK's start/end; str dates pass through,
+    # millisecond bounds are converted.
+    mapped = date_window_kwargs({"start_date": "20261204", "until_ts_millis": 0})
+    assert mapped == {"start": "20261204", "end": "1970-01-01"}
+    # An explicit start/end wins over a chunk-derived value (setdefault).
+    explicit = date_window_kwargs({"since_ts_millis": 0, "start": "keep"})
+    assert explicit == {"start": "keep"}
+    # A failed millisecond conversion is skipped, not written as None.
+    assert date_window_kwargs({"since_ts_millis": "bad"}) == {}

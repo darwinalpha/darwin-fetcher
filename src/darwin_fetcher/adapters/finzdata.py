@@ -24,7 +24,8 @@ from darwin_collector import (
 )
 from darwin_collector.adapters import BaseAdapter
 
-from ._util import clean_kwargs, date_window_kwargs
+from ..dates import date_window_kwargs
+from ._util import clean_kwargs
 
 __all__ = ["FinzdataAdapter"]
 

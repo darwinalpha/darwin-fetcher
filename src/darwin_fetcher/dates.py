@@ -2,9 +2,18 @@
 """Date helpers: thin wrapper over darwin-calendar.
 
 The reference implementation's ``utils/dates.py`` mixed three responsibilities. The calendar part now
-lives in the published ``darwin-calendar`` library; this module only keeps the
-date-format normalization used by the fetch pipeline, plus the *run date*
-helpers that back the ``datex`` template placeholders.
+lives in the published ``darwin-calendar`` library; this module keeps the
+date-format normalization used by the fetch pipeline, the *run date* helpers
+that back the ``datex`` template placeholders, and the **source-agnostic date
+conversions shared by vendor adapters** (``iso_date`` / ``millis_to_iso`` /
+``date_window_kwargs``) -- these were previously scattered under
+``adapters/_util.py`` and one vendor module.
+
+参考实现的 ``utils/dates.py`` 混杂了三类职责。日历部分已迁至已发布的
+``darwin-calendar`` 库；本模块保留 fetch 管线使用的日期归一化、支撑 ``datex``
+模板占位符的运行日助手，以及**多个 vendor 适配器共用的、与源无关的日期转换**
+（``iso_date`` / ``millis_to_iso`` / ``date_window_kwargs``）——它们原先散落在
+``adapters/_util.py`` 与某个 vendor 模块中。
 
 Two date concepts live side by side here:
 
@@ -45,6 +54,66 @@ def normalize_date_input(value: str) -> str:
 def date_to_compact(value: str) -> str:
     """Convert a date to compact YYYYMMDD form."""
     return compact_date(value)
+
+
+# ---------------------------------------------------------------------------
+# Source-agnostic conversions shared by vendor adapters
+#
+# These live here rather than under a single adapter because more than one
+# vendor needs them and their semantics depend on no SDK's envelope: formatting
+# a compact date for a URL, turning epoch-millisecond chunk bounds into ISO
+# dates, and mapping the framework's chunk parameters onto an SDK's
+# ``start`` / ``end`` window. Vendor-specific timezone handling (ftshare's
+# UTC+8, Polygon's ``t``) stays in that vendor's module.
+# ---------------------------------------------------------------------------
+
+
+def iso_date(value: Any) -> str:
+    """Format a value as an ISO ``YYYY-MM-DD`` date.
+
+    A compact ``YYYYMMDD`` digit string is expanded to ``YYYY-MM-DD``; any
+    other value is stringified and returned unchanged, so an already-ISO or
+    free-form value passes through untouched.
+    """
+    text = str(value).strip()
+    if len(text) == 8 and text.isdigit():
+        return f"{text[:4]}-{text[4:6]}-{text[6:8]}"
+    return text
+
+
+def millis_to_iso(value: Any) -> Optional[str]:
+    """Format epoch milliseconds as a UTC ``YYYY-MM-DD`` string, or None."""
+    try:
+        moment = datetime.fromtimestamp(int(value) / 1000.0, tz=timezone.utc)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+    return moment.date().isoformat()
+
+
+def date_window_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """Map framework chunk parameters onto the SDK's ``start`` / ``end``.
+
+    ``start_date`` / ``end_date`` pass through as dates; ``since_ts_millis`` /
+    ``until_ts_millis`` are epoch-millisecond chunk bounds (the framework's
+    integer form) converted to UTC dates. A caller-supplied ``start`` / ``end``
+    still wins.
+    """
+    out = dict(kwargs)
+    for chunk_key, sdk_key in (
+        ("start_date", "start"),
+        ("end_date", "end"),
+        ("since_ts_millis", "start"),
+        ("until_ts_millis", "end"),
+    ):
+        if chunk_key not in out:
+            continue
+        value = out.pop(chunk_key)
+        if chunk_key.endswith("_ts_millis"):
+            value = millis_to_iso(value)
+            if value is None:
+                continue
+        out.setdefault(sdk_key, value)
+    return out
 
 
 def exchange_timezone(exchange: Optional[str] = None) -> tzinfo:
@@ -154,6 +223,9 @@ def run_date_params(
 __all__ = [
     "normalize_date_input",
     "date_to_compact",
+    "iso_date",
+    "millis_to_iso",
+    "date_window_kwargs",
     "exchange_timezone",
     "last_trading_day",
     "run_date",

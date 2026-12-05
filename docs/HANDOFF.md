@@ -110,7 +110,7 @@ src/darwin_fetcher/
 ├── __init__.py           版本号
 ├── constants.py          退出码协议、SCHEMA_VERSION="1"、CONFIG_DIR、SHARE_DIR
 ├── errors.py             FetchError 层次 + exit_code_for_exception()
-├── dates.py              darwin-calendar 的薄封装
+├── dates.py              darwin-calendar 薄封装 + 跨源日期转换（iso_date/millis_to_iso/date_window_kwargs）
 ├── config.py      darwin-config DSL 加载 + 配置访问器
 ├── request.py            日期预处理链 + build_request()
 ├── fetcher.py            run_fetch()：单任务编排（核心）
@@ -118,7 +118,7 @@ src/darwin_fetcher/
 ├── actions/
 │   └── load_type_params.py   校验 source/type，动态注入参数
 │                              （--list-types 在 run_fetch 内联处理，见 §7）
-├── adapters/             十个 vendor 适配器 + _util.py（跨源小工具）
+├── adapters/             十个 vendor 适配器 + _util.py（clean_kwargs）
 ├── middlewares/          source 专属 clean middleware（按 {source}.py 分文件）
 │   ├── _common.py            unit_fill_symbol（从采集单元填 symbol）
 │   └── __init__.py           SOURCE_MIDDLEWARES 固定顺序 + read_options_for()
@@ -1457,8 +1457,11 @@ action 与 middleware 各自负责具体逻辑。
   `import ../adapter.json`，组内顺序无关，加源不再需要改代码。
 - 删 `actions/print_types.py`（`list-types` 参数没有 `action` 字段，永远不触发；`run_fetch`
   早已内联处理）。
-- `adapters/_util.py`：`clean_kwargs`（3 份拷贝）、`millis_to_iso`（2 份）、`date_window_kwargs`
-  （finzdata/yfinance 各一份）合到一处。
+- `adapters/_util.py`：`clean_kwargs`（3 份拷贝）合到一处。
+- **日期/时间戳函数归 `dates.py`**（不是 `_util.py`）：`millis_to_iso`（原 2 份）、
+  `date_window_kwargs`（原 finzdata/yfinance 各一份）迁入 `dates.py`，并把 `massive.py`
+  的私有 `_iso_date` 提升为共用的 `iso_date`；`_util.py` 现在只剩非日期的 `clean_kwargs`。
+  三个适配器改从 `..dates` 导入。
 
 **批 2：收敛（唯一会动指纹的改动）**
 

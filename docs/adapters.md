@@ -132,13 +132,19 @@ Polygon `t`、`Date`）才需要写 `middlewares/<source>.py`。常量列（如�
 
 ## 7. 复用边界：抽什么、不抽什么
 
-`adapters/_util.py` 只放**对多源成立、且语义一致**的小工具：
+**日期/时间戳转换**归 `dates.py`：它们是日期工具，不是适配器胶水。原先散在
+`adapters/_util.py`（`millis_to_iso` / `date_window_kwargs`）与 `massive.py`
+（私有 `_iso_date`）的副本已统一收敛到那里，成为 `iso_date` / `millis_to_iso` /
+`date_window_kwargs`，多个适配器共用。
 
-| 函数 | 为什么可共享 | 反例（留在各源模块） |
-| --- | --- | --- |
-| `clean_kwargs` | 所有 SDK 都不喜欢 `None` / `""` / `[]` 占位 | — |
-| `millis_to_iso` | 毫秒时间戳 → UTC 日期，与厂商无关 | 时区换算（ftshare 要 UTC+8） |
-| `date_window_kwargs` | 框架分块参数 → SDK 的 `start` / `end` | 端点自己的参数名（massive 的 `from`/`to`） |
+`adapters/_util.py` 只放**非日期**的、对多源成立的小工具：
+
+| 函数 | 位置 | 为什么可共享 | 反例（留在各源模块） |
+| --- | --- | --- | --- |
+| `clean_kwargs` | `adapters/_util.py` | 所有 SDK 都不喜欢 `None` / `""` / `[]` 占位 | — |
+| `iso_date` | `dates.py` | 紧凑 `YYYYMMDD` → ISO 日期，与厂商无关 | 端点自己的路径格式 |
+| `millis_to_iso` | `dates.py` | 毫秒时间戳 → UTC 日期，与厂商无关 | 时区换算（ftshare 要 UTC+8） |
+| `date_window_kwargs` | `dates.py` | 框架分块参数 → SDK 的 `start` / `end` | 端点自己的参数名（massive 的 `from`/`to`） |
 
 **故意不抽**：每个适配器的 `_to_adapter_error`。它们的结构相似，但关键词表、SDK 异常类名和
 判定顺序（有的先看 HTTP 状态码、有的先看异常类型、ohlcvault 还先判数据错误）都是**只对一个源成立**

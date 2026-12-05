@@ -47,7 +47,8 @@ from darwin_collector import (
 )
 from darwin_collector.adapters import BaseAdapter
 
-from ._util import clean_kwargs, millis_to_iso
+from ..dates import iso_date, millis_to_iso
+from ._util import clean_kwargs
 
 __all__ = ["MassiveAdapter"]
 
@@ -91,13 +92,6 @@ def _first_present(kwargs: Dict[str, Any], *names: str) -> Any:
         if name in kwargs:
             return kwargs[name]
     return None
-
-
-def _iso_date(value: Any) -> str:
-    text = str(value).strip()
-    if len(text) == 8 and text.isdigit():
-        return f"{text[:4]}-{text[4:6]}-{text[6:8]}"
-    return text
 
 
 def _bool_text(value: Any) -> Any:
@@ -221,7 +215,7 @@ class MassiveAdapter(BaseAdapter):
                     "Massive grouped 需要 date 参数", source="massive", method="grouped"
                 )
             path = (
-                f"{self._base_url}/v2/aggs/grouped/locale/us/market/stocks/{_iso_date(date)}"
+                f"{self._base_url}/v2/aggs/grouped/locale/us/market/stocks/{iso_date(date)}"
             )
             query = {
                 key: value for key, value in params.items() if key in _GROUPED_PARAMS
@@ -259,7 +253,7 @@ class MassiveAdapter(BaseAdapter):
             quoted = urllib.parse.quote(str(ticker), safe="")
             path = (
                 f"{self._base_url}/v2/aggs/ticker/{quoted}/range/"
-                f"{multiplier}/{timespan}/{_iso_date(start)}/{_iso_date(end)}"
+                f"{multiplier}/{timespan}/{iso_date(start)}/{iso_date(end)}"
             )
             query = {key: value for key, value in params.items() if key in _AGGS_PARAMS}
             query.setdefault("adjusted", False)
