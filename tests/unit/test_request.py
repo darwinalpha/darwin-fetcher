@@ -15,6 +15,7 @@ from darwin_fetcher.request import (
     ensure_exclusive_end_in_params,
     ensure_year_month_in_params,
     normalize_dates_in_params,
+    normalize_params,
     render_template,
 )
 
@@ -252,3 +253,46 @@ def test_build_request_renders_millis_template():
     # accepts numeric-string millisecond bounds.
     assert int(request.params["start_time"]) == 1767196800000
     assert int(request.params["end_time"]) == 1769875199999
+
+
+def test_normalize_params_is_the_single_chain_for_all_placeholders():
+    # The whole ensure*/normalize*/expand* chain runs once, so every template
+    # placeholder exists up front -- path templates ({source}/{type}/{date_c})
+    # and SDK kwargs ({start_date_ms}/{end_date_next}) both resolve from the
+    # same context. Nothing is deferred to the point of use.
+    tc = {
+        "exchange": "SSE",
+        "cli_args": ["date", "symbol"],
+        "kwargs": {"code": "{symbol}"},
+        "path_dir": "{source}/{type}/{date_c}",
+        "filename": "{symbol}",
+    }
+    params = normalize_params(
+        {"date": "20261127", "symbol": "600000.SH"},
+        type_config=tc,
+        source="baostock",
+        fetch_type="stock_daily",
+    )
+    # Path-side keys and request-side keys are present in one dict.
+    assert params["source"] == "baostock"
+    assert params["type"] == "stock_daily"
+    assert params["date_c"] == "20261127"
+    assert params["end_date_next"] == "2026-11-28"
+    assert params["start_date_ms"] == 1795708800000
+    assert params["datex_c"].isdigit()
+    # Path templates render from it without an unresolved-placeholder error.
+    assert render_template(tc["path_dir"], params) == "baostock/stock_daily/20261127"
+    assert render_template(tc["filename"], params) == "600000.SH"
+
+
+def test_normalize_params_source_type_overrides_cli_values():
+    # {source}/{type} come from the caller, never from an arg of the same name.
+    tc = {"exchange": "SSE", "cli_args": ["date"]}
+    params = normalize_params(
+        {"date": "20261127", "source": "spoofed", "type": "spoofed"},
+        type_config=tc,
+        source="yfinance",
+        fetch_type="stock_us_daily",
+    )
+    assert params["source"] == "yfinance"
+    assert params["type"] == "stock_us_daily"

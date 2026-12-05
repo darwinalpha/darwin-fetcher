@@ -112,7 +112,7 @@ src/darwin_fetcher/
 ├── errors.py             FetchError 层次 + exit_code_for_exception()
 ├── dates.py              darwin-calendar 薄封装 + 跨源日期转换（iso_date/millis_to_iso/date_window_kwargs）
 ├── config.py      darwin-config DSL 加载 + 配置访问器
-├── request.py            日期预处理链 + build_request()
+├── request.py            参数唯一入口 normalize_params()（全链 walk） + build_request()
 ├── fetcher.py            run_fetch()：单任务编排（核心）
 ├── writer.py             parquet + manifest 原子写
 ├── actions/
@@ -348,7 +348,7 @@ tests/
 
 - 单任务入口：`darwin-fetcher/src/darwin_fetcher/fetcher.py:run_fetch()`
 - 配置加载：`darwin-fetcher/src/darwin_fetcher/config.py:load_config()`
-- 请求构造：`darwin-fetcher/src/darwin_fetcher/request.py:build_request()`
+- 请求构造：`darwin-fetcher/src/darwin_fetcher/request.py:build_request()`（参数归一化统一走 `request.normalize_params()`）
 - 写盘：`darwin-fetcher/src/darwin_fetcher/writer.py:Writer.write()`
 - loop 声明：`darwin-fetcher/src/darwin_fetcher/config/adapter.json`（defaults.hist/single）
 - 旧 loop 参考：`darwin-fetch/scripts/lib/loop.sh`、`fetch_common.sh:get_items_for_type()`、`batch.sh:batch_run()`、`fetch_batch.sh`
@@ -1494,4 +1494,22 @@ action 与 middleware 各自负责具体逻辑。
 错误会被判成认证错误，退出码 1→4）。理由写进 `docs/adapters.md` §7。
 同样不动 `logconfig.py` 的三级优先级：`DFX_LOG_FILE` 为空串表示「只打 stderr」是 **shell 层
 契约**，不是 darwin-logger 的能力，`from_env=True` 已经负责 `LOG_*` 兜底。
+
+### §11.22 参数处理收敛为唯一入口 `request.normalize_params()`
+
+**问题**：参数归一化此前有**两条链**——`fetcher.py::_params_for_paths`（路径用，6 步）与
+`request.py::build_request`（请求用，8 步），前者是后者的子集（少 `ensure_exclusive_end` /
+`ensure_millis`），`run_fetch` 一次运行**两条都跑**。风险不是"重复"，而是**正确性**：
+`render_template` 对未解析占位符抛 `ConfigError`（不静默），而路径模板（`{source}` /
+`{type}` / `{date_c}`）与 SDK kwargs 模板（`{start_date_ms}` / `{end_date_ms}` /
+`{end_date_next}`）原本各只有一条链能解析——一旦有人把 kwargs 用的键写进路径模板，
+或反之，运行时会直接崩。
+
+**改法**：新增 `request.normalize_params(cli_args, *, type_config, source, fetch_type)`
+为**唯一参数处理入口**，一次性跑完整条链（canonicalize → default_date → normalize_dates →
+expand_range → year_month → compact → datex → exclusive_end → millis），返回**超集**上下文；
+`source`/`fetch_type` 作为 `{source}`/`{type}` 注入并覆盖同名 CLI 值。`build_request` 改为
+内部调用它；`fetcher.py::_params_for_paths` 整个删除，`run_fetch` 与 `--resolve-paths` 都调
+`normalize_params`。**任何 `ensure*`/`normalize*`/`expand*` 都无条件跑一遍**，不等到使用点
+再 call——配置模板无论引用哪个键都能解析，两条上下文不可能再漂移。
 

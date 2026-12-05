@@ -222,24 +222,38 @@ def render_template(value: Any, context: Dict[str, Any]) -> Any:
     return value
 
 
-def build_request(
-    *,
-    source: str,
-    type_config: Dict[str, Any],
+def normalize_params(
     cli_args: Dict[str, Any],
-    rate_limit: Dict[str, Any] | None = None,
-    credentials: Dict[str, Any] | None = None,
-) -> CollectRequest:
-    """Construct a CollectRequest for one collection task.
+    *,
+    type_config: Dict[str, Any],
+    source: str | None = None,
+    fetch_type: str | None = None,
+) -> Dict[str, Any]:
+    """Normalize CLI args into the full template context for one type.
 
-    Normalization order is semantic and follows the reference implementation:
-    ISO dates -> derived year/month -> compact variants -> template rendering.
+    The **single place** parameters are processed: canonicalize the CLI keys,
+    then run the whole ``ensure*`` / ``normalize*`` / ``expand*`` chain so
+    every derived placeholder (``date_c``, ``year``, ``datex``, ``end_date_next``,
+    ``start_date_ms`` ...) is present up front. Config templates may reference
+    any of them -- path templates use ``{source}`` / ``{type}``, SDK kwargs
+    use the millisecond/exclusive-end keys -- so none is deferred to the
+    point of use: an absent key would otherwise surface only later as an
+    ``Unresolved template placeholder`` error. Both callers (path resolution
+    and request construction) share this one chain, so the two contexts can
+    never drift.
+
+    ``source`` / ``fetch_type``, when given, are injected as ``{source}`` /
+    ``{type}`` and override any CLI-provided values.
     """
     params: Dict[str, Any] = {
         key: value
         for key, value in canonicalize_param_keys(cli_args).items()
         if value is not None and key not in ("source", "type", "root")
     }
+    if source is not None:
+        params["source"] = source
+    if fetch_type is not None:
+        params["type"] = fetch_type
     exchange = type_config.get("exchange")
     params = ensure_default_date_in_params(
         params,
@@ -253,6 +267,30 @@ def build_request(
     params = ensure_datex_in_params(params, exchange=exchange)
     params = ensure_exclusive_end_in_params(params)
     params = ensure_millis_in_params(params)
+    return params
+
+
+def build_request(
+    *,
+    source: str,
+    type_config: Dict[str, Any],
+    cli_args: Dict[str, Any],
+    fetch_type: str | None = None,
+    rate_limit: Dict[str, Any] | None = None,
+    credentials: Dict[str, Any] | None = None,
+) -> CollectRequest:
+    """Construct a CollectRequest for one collection task.
+
+    Normalization goes through :func:`normalize_params`, the single
+    parameter-processing entry point shared with path resolution; the rendered
+    SDK kwargs see the same context the path templates do.
+    """
+    params = normalize_params(
+        cli_args,
+        type_config=type_config,
+        source=source,
+        fetch_type=fetch_type,
+    )
 
     kwargs = render_template(type_config.get("kwargs", {}), params)
     # Type-level rate_limit wins over the source default: some endpoints
@@ -285,6 +323,7 @@ __all__ = [
     "compact_dates_in_params",
     "ensure_exclusive_end_in_params",
     "ensure_millis_in_params",
+    "normalize_params",
     "render_template",
     "build_request",
 ]
