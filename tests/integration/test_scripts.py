@@ -119,6 +119,33 @@ class TestDoneLib:
         assert r.returncode == 0
         assert r.stdout.strip() == "done.|empty.|skip.||fail.|fail.|fail."
 
+    def test_record_and_manifest_field_read_via_jq(self, tmp_path, env):
+        """JSON field reads use dsh::json::get (jq) and keep the same output."""
+        rec = tmp_path / "done.u.json"
+        rec.write_text(json.dumps({"rows": 7, "active": True, "empty": ""}), encoding="utf-8")
+        e = dict(env)
+        e["DARWIN_SH_TOOL_JQ"] = (REPO / "tools" / "jq.exe").as_posix()
+        r = run_bash_inline(
+            'echo "rows=$(dfx::done::record_field ' + rec.as_posix() + ' rows)"; '
+            'echo "active=$(dfx::done::record_field ' + rec.as_posix() + ' active)"; '
+            'echo "missing=[$(dfx::done::record_field ' + rec.as_posix() + ' nope)]"; '
+            'echo "nofile=[$(dfx::done::record_field ' + (tmp_path / "absent.json").as_posix() + ' rows)]"',
+            e,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "rows=7" in r.stdout
+        assert "active=true" in r.stdout
+        assert "missing=[]" in r.stdout
+        assert "nofile=[]" in r.stdout
+
+
+    def test_done_lib_has_no_inline_python_field_reader(self):
+        """Guard against reintroducing duplicated inline JSON readers."""
+        text = (SCRIPTS / "lib" / "done.sh").read_text(encoding="utf-8")
+        assert "dfx::py - \"$record\" \"$field\"" not in text
+        assert "dfx::py - \"$manifest\" \"$field\"" not in text
+        assert "dsh::json::get" in text
+
     def test_base_path_layout(self, tmp_path, env):
         r = run_bash_inline(
             'dfx::done::base_path /r baostock stock_daily 20261127', env,

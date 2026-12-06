@@ -39,6 +39,33 @@ DFX_DONE_DIR="${DARWIN_FETCHER_DONE_DIR:-data/done/fetch}"
 # Both files live beside their counterparts, so moving the data tree does not
 # invalidate the manifest.
 
+# Load darwin-shell's json module. Point DARWIN_SH_TOOL_JQ at the vendored
+# binary when present so field reads work on a bare checkout (no system jq).
+# An explicit DARWIN_SH_TOOL_JQ always wins.
+dfx::done::load_json() {
+  declare -F dsh::json::get >/dev/null 2>&1 && return 0
+  local lib
+  if [ -n "${DARWIN_SH_LIB_DIR:-}" ] && [ -f "$DARWIN_SH_LIB_DIR/bootstrap.sh" ]; then
+    lib="$DARWIN_SH_LIB_DIR"
+  else
+    lib="${DFX_PROJECT_DIR:-.}/../darwin-shell/src/darwin_shell/share"
+    [ -f "$lib/bootstrap.sh" ] || return 1
+  fi
+  if [ -z "${DARWIN_SH_TOOL_JQ:-}" ]; then
+    local vendored="${DFX_PROJECT_DIR:-.}/tools/jq.exe"
+    if [ -x "$vendored" ]; then
+      export DARWIN_SH_TOOL_JQ="$vendored"
+    elif [ -x "${vendored%.exe}" ]; then
+      export DARWIN_SH_TOOL_JQ="${vendored%.exe}"
+    fi
+  fi
+  export DARWIN_SH_LIB_DIR="$lib"
+  # shellcheck source=/dev/null
+  . "$lib/bootstrap.sh" || return 1
+  dsh::use json >/dev/null 2>&1 || return 1
+  declare -F dsh::json::get >/dev/null 2>&1
+}
+
 # Checkpoint coordinates for one unit. Echoes the unit directory:
 #   <root>/<done_dir>/<source>/<type>/<date_key>
 # The record file inside is {prefix}{filename}.json where filename is the
@@ -53,20 +80,8 @@ dfx::done::base_path() {
 dfx::done::record_field() {
   local record="$1" field="$2"
   [ -f "$record" ] || { printf ''; return 0; }
-  dfx::py - "$record" "$field" <<'PYEOF'
-import json, sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as fh:
-        value = json.load(fh).get(sys.argv[2])
-except (OSError, ValueError, AttributeError):
-    value = None
-if value is None:
-    print("")
-elif isinstance(value, bool):
-    print("true" if value else "false")
-else:
-    print(value)
-PYEOF
+  dfx::done::load_json || { printf ''; return 0; }
+  dsh::json::get "$record" ".${field} // empty" --default '' 2>/dev/null || printf ''
 }
 
 # 0 if a processed marker exists for the unit and must not be re-fetched:
@@ -155,20 +170,8 @@ dfx::done::prefix_for_exit() {
 dfx::done::manifest_field() {
   local manifest="$1" field="$2"
   [ -f "$manifest" ] || { printf ''; return 0; }
-  dfx::py - "$manifest" "$field" <<'PYEOF'
-import json, sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as fh:
-        value = json.load(fh).get(sys.argv[2])
-except (OSError, ValueError, AttributeError):
-    value = None
-if value is None:
-    print("")
-elif isinstance(value, bool):
-    print("true" if value else "false")
-else:
-    print(value)
-PYEOF
+  dfx::done::load_json || { printf ''; return 0; }
+  dsh::json::get "$manifest" ".${field} // empty" --default '' 2>/dev/null || printf ''
 }
 
 # Return 0 when a done record's data_hash snapshot disagrees with the
