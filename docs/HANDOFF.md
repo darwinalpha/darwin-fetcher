@@ -1894,3 +1894,30 @@ for date in dates:                    # ── outer 循环 ──
 执行顺序（实测 registry）：`unit_fill_symbol` → `unit_fill_trade_date` →
 `ftshare_fill_trade_date` → `massive_fill_trade_date` → `yfinance_fill_trade_date`，
 `yfinance_flatten_columns`(order=8) 仍最先。验证：`test_cleaner.py` 31 passed。
+
+### 14.6 复用 darwin-shell 消除 shell 层重复轮子（用户确认逐项改造）
+
+针对 fetcher shell 层与 darwin-shell 重复的能力，按"改造一个测试一个"逐项处理：
+
+**#1 JSON 字段读取**：`done.sh` 的 `record_field`/`manifest_field` 两段 inline Python
+（~28 行）改为 `dsh::json::get`（2 行）；`dfx::done::load_json` 自动发现 vendored
+jq（`tools/jq.exe`，jq 1.7.1），通过 `DARWIN_SH_TOOL_JQ` 覆盖，显式环境变量优先。
+验证：新增 RED/GREEN 守卫测试，`test_scripts.py` 66 passed。提交 `5037bf8`。
+
+**#2 CLI 参数解析**：`fetch_batch.sh` 手写 `while/case`（27 行）迁到 `dsh::cli` 声明式
+spec——自动生成 help、值校验、互斥组、`--` 透传。同时新增 `--month YYYY-MM` /
+`--last_month`，接 `dsh::datetime::{month_range,add,today}`（无 GNU-only `date -d`）。
+
+关键实现点（踩坑记录）：
+- `dsh::cli::flag` 只写字面 `true`，每个布尔参数需独立 target 变量再折成 int；
+  直接写 `OVERWRITE/DRY_RUN` 等会产生 `[: true: integer expected`；
+- `if ! cmd; then rc=$?` 取到的是 `!` 的返回码 0，须先 `cmd; rc=$?` 再判断；
+- `--start/--end` 是区间的两端、必须能共存，互斥组只能拆成 `date|start` 与
+  `date|end`，不能放同一个组；
+- 未知参数在 `dsh::cli` 落入 `DSH_CLI_REMAINING` 而非报错，需显式检查并拒绝，
+  否则拼写错误会静默降级成全量抓取；
+- `--help` 在 `dsh::cli` 返回 USAGE=2，解析前拦截以保留原来的 exit 0；
+- old-fetch 的下划线别名（`--last_month`/`--no_source` 等）在解析前归一化为 kebab。
+
+`common.sh` 新增 `dfx::dsh_dir` / `dfx::dsh::use` 统一加载入口。
+验证：`test_scripts.py` **70 passed**（含 4 个新增 RED/GREEN 测试）。

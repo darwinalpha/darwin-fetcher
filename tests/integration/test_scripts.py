@@ -580,6 +580,41 @@ class TestEvents:
 class TestBatch:
     BATCH = SCRIPTS / "fetch_batch.sh"
 
+    def test_month_expands_to_date_range(self, tmp_path, env):
+        """--month YYYY-MM expands to the full month via dsh::datetime."""
+        root = tmp_path / "root"; root.mkdir()
+        r = run(self.BATCH, "--source", "baostock", "--types", "stock_daily",
+                "--month", "2026-11", "--root", root.as_posix(),
+                "--print-tasks", env=env)
+        assert r.returncode == 0, r.stderr
+        # first and last trading days of Nov 2026 (SSE)
+        assert "2026-11-02" in r.stdout and "2026-11-30" in r.stdout
+
+    def test_last_month_expands_to_previous_month(self, tmp_path, env):
+        """--last_month resolves the previous calendar month, no system date -d."""
+        root = tmp_path / "root"; root.mkdir()
+        r = run(self.BATCH, "--source", "baostock", "--types", "stock_daily",
+                "--last_month", "--root", root.as_posix(),
+                "--print-tasks", env=env)
+        assert r.returncode == 0, r.stderr
+        assert "--month" not in r.stdout
+        # 2026-12 now -> previous month 2026-11
+        assert "2026-11-02" in r.stdout and "2026-11-30" in r.stdout
+
+    def test_month_is_mutually_exclusive_with_date(self, tmp_path, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(self.BATCH, "--month", "2026-11", "--date", "2026-11-27",
+                "--root", root.as_posix(), env=env)
+        assert r.returncode != 0
+        assert "mutually exclusive" in r.stderr.lower()
+
+    def test_unknown_argument_still_rejected(self, tmp_path, env):
+        """dsh::cli leaves unknown args in DSH_CLI_REMAINING; we must reject."""
+        root = tmp_path / "root"; root.mkdir()
+        r = run(self.BATCH, "--bogus-opt", "--root", root.as_posix(), env=env)
+        assert r.returncode != 0
+        assert "unknown argument" in r.stderr.lower()
+
     def test_batch_runs_units_and_aggregates(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
         # 2026-11-27 is a Friday trading day, 28-29 weekend, 30 Monday.

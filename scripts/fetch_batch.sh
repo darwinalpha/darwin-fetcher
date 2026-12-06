@@ -32,10 +32,12 @@
 #   --no-types t3,t4   blacklist of types
 #   --cat c1,c2        whitelist of categories (daily|hist|single|meta|snapshot)
 #   --no-cat c3,c4     blacklist of categories
-#   --date D[,D2,...]  run these dates (mutually exclusive with --start/--end;
-#                      defaults to the last trading day)
+#   --date D[,D2,...]  run these dates (mutually exclusive with --start/--end
+#                      and --month/--last_month; defaults to last trading day)
 #   --start YYYY-MM-DD start of range (default 1990-12-19)
 #   --end YYYY-MM-DD   end of range (default previous trading day)
+#   --month YYYY-MM    run one calendar month (expands to its first/last day)
+#   --last_month       shorthand for the previous calendar month
 #   --limit N          cap per cat: daily/single/snapshot -> date count
 #                      (limit-outer), hist/meta -> item count (limit-inner)
 #   --limit-outer N    max dates that actually ran an inner unit
@@ -80,6 +82,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_SPEC=""; NO_SOURCE=""; TYPES_SPEC=""; NO_TYPES=""
 CAT_SPEC=""; NO_CAT=""
 DATE_SPEC=""; START=""; END=""; SYMBOLS_SPEC=""
+MONTH_SPEC=""; LAST_MONTH=0
 LIMIT=""; LIMIT_OUTER=""; LIMIT_INNER=""
 CALENDAR=""; EXPLICIT_CALENDAR=0
 JOBS="${DARWIN_FETCHER_JOBS:-4}"
@@ -91,34 +94,120 @@ usage() {
   grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --source) SOURCE_SPEC="$2"; shift 2 ;;
-    --no-source) NO_SOURCE="$2"; shift 2 ;;
-    --types) TYPES_SPEC="$2"; shift 2 ;;
-    --no-types) NO_TYPES="$2"; shift 2 ;;
-    --cat) CAT_SPEC="$2"; shift 2 ;;
-    --no-cat) NO_CAT="$2"; shift 2 ;;
-    --date) DATE_SPEC="$2"; shift 2 ;;
-    --start) START="$2"; shift 2 ;;
-    --end) END="$2"; shift 2 ;;
-    --symbols) SYMBOLS_SPEC="$2"; shift 2 ;;
-    --calendar) CALENDAR="$2"; EXPLICIT_CALENDAR=1; shift 2 ;;
-    --limit) LIMIT="$2"; shift 2 ;;
-    --limit-outer) LIMIT_OUTER="$2"; shift 2 ;;
-    --limit-inner) LIMIT_INNER="$2"; shift 2 ;;
-    --jobs) JOBS="$2"; shift 2 ;;
-    --root) ROOT="$2"; shift 2 ;;
-    --clean) CLEAN=1; shift ;;
-    --no-clean) CLEAN=0; shift ;;
-    --overwrite) OVERWRITE=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    --csv) CSV=1; shift ;;
-    --print-tasks) PRINT_TASKS=1; shift ;;
+# Declarative CLI spec (darwin-shell dsh::cli) -- one declaration replaces a
+# hand-written while/case loop: generated help, value checks, mutual exclusion
+# and -- passthrough all come from the library. Option names map straight to
+# the variables the expansion tiers already consume.
+dfx::dsh::use cli datetime || {
+  dfx::log::error "darwin-shell cli/datetime modules unavailable; set DARWIN_SH_LIB_DIR"
+  exit 2
+}
+
+# Flag pairs write to distinct vars (dsh::cli::flag only writes `true`), then
+# fold into the boolean/int vars the rest of the script reads.
+# dsh::cli::flag writes the literal `true` (or leaves the var empty), so every
+# boolean needs its own target var and is folded into an int afterwards.
+CLEAN_ON=0; CLEAN_OFF=0; LAST_MONTH_FLAG=0
+OVERWRITE_FLAG=0; DRY_RUN_FLAG=0; CSV_FLAG=0; PRINT_TASKS_FLAG=0
+
+dsh::cli::spec fetch_batch
+dsh::cli::value fetch_batch source --into SOURCE_SPEC --help 'Whitelist of sources'
+dsh::cli::value fetch_batch no-source --into NO_SOURCE --help 'Blacklist of sources'
+dsh::cli::value fetch_batch types --into TYPES_SPEC --help 'Whitelist of types'
+dsh::cli::value fetch_batch no-types --into NO_TYPES --help 'Blacklist of types'
+dsh::cli::value fetch_batch cat --into CAT_SPEC --help 'Category whitelist'
+dsh::cli::value fetch_batch no-cat --into NO_CAT --help 'Category blacklist'
+dsh::cli::value fetch_batch date --into DATE_SPEC --help 'Run these dates (comma list)'
+dsh::cli::value fetch_batch start --into START --help 'Range start YYYY-MM-DD'
+dsh::cli::value fetch_batch end --into END --help 'Range end YYYY-MM-DD'
+dsh::cli::value fetch_batch month --into MONTH_SPEC --help 'Run one month YYYY-MM'
+dsh::cli::flag  fetch_batch last-month --into LAST_MONTH_FLAG --help 'Run the previous month'
+dsh::cli::value fetch_batch symbols --into SYMBOLS_SPEC --help 'auto|FILE|comma-list'
+dsh::cli::value fetch_batch calendar --into CALENDAR --help 'Explicit trading calendar'
+dsh::cli::value fetch_batch limit --into LIMIT --help 'Limit per category'
+dsh::cli::value fetch_batch limit-outer --into LIMIT_OUTER --help 'Max dates with work'
+dsh::cli::value fetch_batch limit-inner --into LIMIT_INNER --help 'Max items per date'
+dsh::cli::value fetch_batch jobs --into JOBS --help 'Parallel source groups'
+dsh::cli::value fetch_batch root --into ROOT --help 'Data root'
+dsh::cli::flag  fetch_batch clean --into CLEAN_ON --help 'Clean as you fetch (default)'
+dsh::cli::flag  fetch_batch no-clean --into CLEAN_OFF --help 'Fetch only'
+dsh::cli::flag  fetch_batch overwrite --into OVERWRITE_FLAG --help 'Clear checkpoints'
+dsh::cli::flag  fetch_batch dry-run --into DRY_RUN_FLAG --help 'No SDK call or writes'
+dsh::cli::flag  fetch_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
+dsh::cli::flag  fetch_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
+# Date-shape groups: --start/--end are one range (both required together), so
+# they must NOT be mutually exclusive with each other -- only with point-date
+# and month forms.
+dsh::cli::mutex fetch_batch date start
+dsh::cli::mutex fetch_batch date end
+dsh::cli::mutex fetch_batch date month last-month
+dsh::cli::mutex fetch_batch month last-month
+dsh::cli::mutex fetch_batch start month last-month
+dsh::cli::mutex fetch_batch end month last-month
+
+# Keep --help at exit 0 (dsh::cli returns USAGE=2 for help). Intercept before
+# the declarative parse so the documented file-header usage is still shown.
+for arg in "$@"; do
+  case "$arg" in
     -h|--help) usage; exit 0 ;;
-    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
   esac
 done
+
+# Accept old-fetch's underscore spellings as aliases for their kebab forms so
+# existing crontab entries keep working. Normalise before the declarative parse.
+declare -a CLI_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --last_month)    CLI_ARGS+=(--last-month) ;;
+    --no_source)     CLI_ARGS+=(--no-source) ;;
+    --no_types)      CLI_ARGS+=(--no-types) ;;
+    --no_cat)        CLI_ARGS+=(--no-cat) ;;
+    *)               CLI_ARGS+=("$arg") ;;
+  esac
+done
+
+dsh::cli::run fetch_batch "${CLI_ARGS[@]}"
+cli_rc=$?
+if [ "$cli_rc" -ne 0 ]; then
+  # `if ! cmd; then rc=$?` would capture the negation's 0, so test the saved code.
+  if [ "$cli_rc" -eq "${DSH_RC_USAGE:-2}" ]; then usage; fi
+  exit "$cli_rc"
+fi
+# Unknown args are not a hard error in dsh::cli; fetch_batch rejects them so a
+# typo never silently degrades to a full unfiltered run.
+if [ "${#DSH_CLI_REMAINING[@]}" -gt 0 ]; then
+  dfx::log "unknown argument: ${DSH_CLI_REMAINING[0]}"
+  usage
+  exit 2
+fi
+
+# Fold library flag values back into the pipeline's integer vars.
+[ "$CLEAN_ON" = true ] && CLEAN=1
+[ "$CLEAN_OFF" = true ] && CLEAN=0
+[ "$LAST_MONTH_FLAG" = true ] && LAST_MONTH=1
+[ "$OVERWRITE_FLAG" = true ] && OVERWRITE=1
+[ "$DRY_RUN_FLAG" = true ] && DRY_RUN=1
+[ "$CSV_FLAG" = true ] && CSV=1
+[ "$PRINT_TASKS_FLAG" = true ] && PRINT_TASKS=1
+[ -n "$CALENDAR" ] && EXPLICIT_CALENDAR=1
+
+# --month / --last_month resolve to a concrete [start, end] range before the
+# normal date handling. Both use darwin-shell's portable date helpers: no
+# GNU-only `date -d` in the shell tier (BSD/macOS fall back inside the library).
+if [ "$LAST_MONTH" -eq 1 ]; then
+  local_today="$(dsh::datetime::today)" || exit 2
+  shifted="$(dsh::datetime::add "$local_today" "-1 month")" || exit 2
+  MONTH_SPEC="${shifted:0:7}"
+fi
+if [ -n "$MONTH_SPEC" ]; then
+  if ! range="$(dsh::datetime::month_range "$MONTH_SPEC")"; then
+    dfx::log::error "invalid --month: $MONTH_SPEC (expected YYYY-MM)"
+    usage
+    exit 2
+  fi
+  START="$(printf '%s\n' "$range" | sed -n '1p')"
+  END="$(printf '%s\n' "$range" | sed -n '2p')"
+fi
 
 # Date resolution (§11.24): --date and --start/--end are mutually exclusive;
 # --date defaults to the last trading day; start defaults to 1990-12-19 (SSE

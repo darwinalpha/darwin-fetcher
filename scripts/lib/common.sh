@@ -85,6 +85,12 @@ dfx::now_iso() {
 # Locate darwin-shell's share directory (explicit DARWIN_SH_LIB_DIR wins; else
 # the sibling checkout). Mirrors worker.sh's discovery so the two agree.
 dfx::log::dsh_dir() {
+  printf '%s\n' "$(dfx::dsh_dir)"
+}
+
+# Locate darwin-shell's share directory. DARWIN_SH_LIB_DIR wins; else the
+# sibling checkout. Shared by the log/cli/json adapters so they agree.
+dfx::dsh_dir() {
   if [ -n "${DARWIN_SH_LIB_DIR:-}" ] && [ -f "$DARWIN_SH_LIB_DIR/bootstrap.sh" ]; then
     printf '%s\n' "$DARWIN_SH_LIB_DIR"
     return 0
@@ -92,6 +98,19 @@ dfx::log::dsh_dir() {
   local candidate="${DFX_PROJECT_DIR:-.}/../darwin-shell/src/darwin_shell/share"
   [ -f "$candidate/bootstrap.sh" ] || return 1
   printf '%s\n' "$candidate"
+}
+
+# Load named darwin-shell modules via its bootstrap. Idempotent; returns
+# non-zero when darwin-shell is unavailable so callers can degrade.
+# Usage: dfx::dsh::use <module>...
+dfx::dsh::use() {
+  local lib
+  lib="$(dfx::dsh_dir)" || return 1
+  export DARWIN_SH_LIB_DIR="$lib"
+  export DARWIN_SH_TMPDIR="${DARWIN_SH_TMPDIR:-/tmp}"
+  # shellcheck source=/dev/null
+  . "$lib/bootstrap.sh" || return 1
+  dsh::use "$@" >/dev/null 2>&1 || return 1
 }
 
 # Load darwin-shell's log module. Safe to call repeatedly; returns non-zero
