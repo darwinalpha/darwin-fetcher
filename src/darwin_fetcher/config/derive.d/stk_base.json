@@ -1,0 +1,13 @@
+{
+  "mount": "selector.select_base",
+  "help": "派生契约基础模板（derive 阶段）",
+  "base": {
+    "help": "派生契约的基础设置",
+    "exchange": "SSE",
+    "depends_on": [],
+    "output": [],
+    "meta": false,
+    "first_row_policy": "keep_with_flag",
+    "on_prev_missing": "skip"
+  }
+}

@@ -23,6 +23,7 @@ dependencies = [
     "darwin-logger>=0.1.4,<0.2",
     "darwin-cleaner>=0.5.0,<0.6",
     "darwin-collector>=0.2.0,<0.3",
+    "darwin-merger>=0.1.3,<0.2",
     "darwin-symbols>=0.1.0,<0.2",
     "darwin-shell>=0.1.0,<0.2",
     "baostock>=0.8.9,<0.10",
@@ -37,6 +38,7 @@ dependencies = [
     "zzshare>=0.4.19",
     "pandas>=2.0,<3",
     "pyarrow>=14,<20",
+    "duckdb>=1.1,<2",
 ]
 
 [project.optional-dependencies]
@@ -50,6 +52,7 @@ Documentation = "https://github.com/darwinalpha/darwin-fetcher/blob/main/README.
 [project.scripts]
 darwin-fetch = "darwin_fetcher.share.fetch:main"
 darwin-clean = "darwin_fetcher.share.clean:main"
+darwin-select = "darwin_fetcher.share.select:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
@@ -69,6 +72,7 @@ darwin-cleaner = { path = "../darwin-cleaner", editable = true }
 # darwin-collector 0.2.0 (adapters moved here) predates its PyPI release, so
 # resolve it from the sibling checkout like the libraries above.
 darwin-collector = { path = "../darwin-collector", editable = true }
+darwin-merger = { path = "../darwin-merger", editable = true }
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

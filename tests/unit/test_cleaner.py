@@ -319,6 +319,18 @@ def test_resolve_context_from_fetch_done_record():
     assert cleaner.resolve_context("ohlcvault", "stock_hk_hist", {"unit": "00700.HK"}) == {
         "symbol": "00700.HK"
     }
+    # Snapshot types carry their run day in the raw parquet path, not in a
+    # column or in `unit` (which holds the symbol for loop_symbols types).
+    snapshot = {
+        "unit": "AAPL",
+        "data_path": "data/raw/yfinance/stock_us_info/20261204/AAPL.parquet",
+    }
+    assert cleaner.resolve_context("yfinance", "stock_us_info", snapshot) == {
+        "trade_date": "20261204"
+    }
+    assert cleaner.resolve_context("yfinance", "stock_us_info", {"unit": "AAPL"}) == {
+        "trade_date": None
+    }
 
 
 def test_source_middleware_registered():
@@ -349,17 +361,17 @@ def test_source_middleware_fill_columns():
 
     ctx = CleanContext(output_key="stk_ohlcv", contract=None, rules=None, report=None)
 
-    df = pd.DataFrame({"close": [1.0]})
-    out = middlewares.ftshare_fill_trade_date(
-        df, ctx, {"source": "ftshare", "trade_date": "20261127"}
-    )
-    assert out["trade_date"].tolist() == ["20261127"]
+    # ftshare filler derives from ts_millis only; unit constants are filled by
+    # unit_fill_trade_date, which runs first in SOURCE_MIDDLEWARES.
+    df = pd.DataFrame({"ts_millis": [1764489600000]})  # 2025-11-30 16:00 UTC+8
+    out = middlewares.ftshare_fill_trade_date(df, ctx, {"source": "ftshare"})
+    assert out["trade_date"].tolist() == ["20251130"]
 
-    # existing column wins (old-fetch early-return semantics)
-    df = pd.DataFrame({"trade_date": ["20250101"]})
+    # existing column wins (the generic unit filler already set it)
+    df = pd.DataFrame({"trade_date": ["20261127"], "ts_millis": [1764489600000]})
     assert middlewares.ftshare_fill_trade_date(
-        df, ctx, {"source": "ftshare", "trade_date": "20261127"}
-    )["trade_date"].tolist() == ["20250101"]
+        df, ctx, {"source": "ftshare"}
+    )["trade_date"].tolist() == ["20261127"]
 
     df = pd.DataFrame({"close": [1.0]})
     assert middlewares.unit_fill_symbol(
@@ -372,28 +384,38 @@ def test_source_middleware_fill_columns():
         df, ctx, {"source": "ftshare"}
     ).columns
 
+    # snapshot types: generic trade_date filler from the resolved run day
+    df = pd.DataFrame({"close": [1.0]})
+    assert middlewares.unit_fill_trade_date(
+        df, ctx, {"source": "yfinance", "trade_date": "20261204"}
+    )["trade_date"].tolist() == ["20261204"]
+    df = pd.DataFrame({"trade_date": ["20250101"]})
+    assert middlewares.unit_fill_trade_date(
+        df, ctx, {"source": "yfinance", "trade_date": "20261204"}
+    )["trade_date"].tolist() == ["20250101"]
+
 
 def test_us_source_mappings():
-    """Only types with an existing contract get a clean mapping."""
+    """Every configured fetch type maps to a clean contract (2026-12-06)."""
     expected = {
         "massive": {
             "stock_us_daily": ["stk_ohlcv_us"],
             "stock_us_hist": ["stk_ohlcv_us"],
-            "stock_us_code_meta": [],
+            "stock_us_code_meta": ["stk_us_code_meta"],
         },
         "finzdata": {
             "stock_us_adj_hist": ["stk_ohlcv_us_adj"],
             "stock_us_valuation": ["stk_valuation"],
-            "stock_us_profile": [],
-            "stock_us_fundamentals": [],
+            "stock_us_profile": ["stk_us_profile"],
+            "stock_us_fundamentals": ["stk_us_fundamentals"],
         },
         "yfinance": {
             "stock_us_daily": ["stk_ohlcv_us"],
             "stock_us_hist": ["stk_ohlcv_us"],
-            "stock_us_info": [],
-            "stock_us_financials": [],
-            "stock_us_actions": [],
-            "stock_us_1m": [],
+            "stock_us_info": ["stk_us_profile"],
+            "stock_us_financials": ["stk_us_financials"],
+            "stock_us_actions": ["stk_us_actions"],
+            "stock_us_1m": ["stk_1m_us"],
         },
     }
     for source, types in expected.items():
@@ -462,7 +484,9 @@ def test_clean_map_for():
     ]
     assert config.clean_map_for("tushare", "stock_daily") == ["stk_ohlcv"]
     assert config.clean_map_for("yfinance", "stock_us_daily") == ["stk_ohlcv_us"]
-    assert config.clean_map_for("yfinance", "stock_us_info") == []
+    assert config.clean_map_for("yfinance", "stock_us_info") == ["stk_us_profile"]
+    # A deliberately unmapped type still returns no clean outputs.
+    assert config.clean_map_for("yfinance", "stock_us_not_configured") == []
 
 
 # --------------------------------------------------------------- run_clean
@@ -614,9 +638,10 @@ def test_run_clean_empty_data_writes_empty_output(tmp_path):
 
 
 def test_run_clean_skips_unmapped_type(tmp_path):
-    manifest_rel = _write_raw(tmp_path, "finzdata", "stock_us_profile", "20261127", BAOSTOCK_FRAME)
+    # Every configured fetch type now has a mapping; use an unknown type.
+    manifest_rel = _write_raw(tmp_path, "finzdata", "stock_us_unmapped", "20261127", BAOSTOCK_FRAME)
     done = _write_fetch_done(
-        tmp_path, "finzdata", "stock_us_profile", "20261127", manifest_rel,
+        tmp_path, "finzdata", "stock_us_unmapped", "20261127", manifest_rel,
         unit_suffix="AAPL",
     )
     rc, _ = _run(tmp_path, "--fetch-done", done.relative_to(tmp_path).as_posix())
@@ -675,22 +700,26 @@ def test_fuyao_adj_event_adds_exchange_suffix():
 
 def test_fuyao_hot_heat_is_numeric_and_date_comes_from_unit():
     """heat is a JSON string upstream; leaving it as text fails the `positive`
-    contract check. trade_date has no source column at all."""
+    contract check. trade_date has no source column at all: the generic
+    unit_fill_trade_date owns it now (fuyao's own filler was redundant)."""
     import pandas as pd
     from darwin_cleaner import CleanContext
 
     rules = cleaner.build_rules("fuyao", "stock_hot_daily")
     assert rules.transform["heat"].action == "to_numeric"
+    assert cleaner.resolve_context("fuyao", "stock_hot_daily", {"unit": "20261203"}) == {
+        "trade_date": "20261203"
+    }
 
     ctx = CleanContext(output_key="stk_hot", contract=None, rules=None, report=None)
     df = pd.DataFrame({"heat": ["1941909"], "symbol": ["603822.SH"]})
-    out = middlewares.fuyao_fill_trade_date(
+    out = middlewares.unit_fill_trade_date(
         df, ctx, {"source": "fuyao", "trade_date": "20261203"}
     )
     assert out["trade_date"].tolist() == ["20261203"]
 
-    # another source's unit never leaks in
+    # no unit date declared: the generic filler is a no-op for any source
     df = pd.DataFrame({"heat": ["1"]})
-    assert "trade_date" not in middlewares.fuyao_fill_trade_date(
-        df, ctx, {"source": "zzshare", "trade_date": "20261203"}
+    assert "trade_date" not in middlewares.unit_fill_trade_date(
+        df, ctx, {"source": "zzshare"}
     ).columns

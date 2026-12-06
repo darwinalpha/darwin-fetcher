@@ -209,12 +209,14 @@ class TestCleanWrapper:
         env["DARWIN_CLEAN_BIN"] = (
             f"{Path(sys.executable).as_posix()} -m darwin_fetcher.share.clean"
         )
-        done = write_fixture(tmp_path, source="finzdata", fetch_type="stock_us_profile")
+        # Use a type that is deliberately absent from config: since 2026-12-06
+        # every configured finzdata fetch type has a clean mapping.
+        done = write_fixture(tmp_path, source="finzdata", fetch_type="stock_us_unmapped_type")
         r = run(self.WRAPPER, "--fetch-done", done.relative_to(tmp_path).as_posix(),
                 "--root", tmp_path.as_posix(), env=env)
         assert r.returncode == 5
-        assert "WRAPPER_RESULT\t5\tskip.\tfinzdata/stock_us_profile@2026-11-27" in r.stdout
-        record = clean_done_record(tmp_path, source="finzdata", fetch_type="stock_us_profile",
+        assert "WRAPPER_RESULT\t5\tskip.\tfinzdata/stock_us_unmapped_type@2026-11-27" in r.stdout
+        record = clean_done_record(tmp_path, source="finzdata", fetch_type="stock_us_unmapped_type",
                                    prefix="skip.")
         assert record["status"] == "skipped"
         assert record["outputs"] == []

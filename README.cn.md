@@ -16,13 +16,16 @@ parquet + manifest，并用四前缀断点文件支持断点续跑与失败重�
 
 | 范围内 | 范围外 |
 | --- | --- |
-| 单任务 CLI（`darwin-fetch` / `darwin-clean`）：认证、限流、采集、清洗、写 parquet + manifest | select / 派生 / 入库阶段 |
+| 单任务 CLI（`darwin-fetch` / `darwin-clean` / `darwin-select`）：认证、限流、采集、清洗、select、derive、写 parquet + manifest | 入库阶段 |
 | 配置驱动的类型注册表（8 源 / 50 type，per-source JSON + merge DSL）与 clean.d 契约 | 数据库模型 / 迁移 |
-| 三层批量链路（fetch 与 clean 同构）：shell 编排 → wrapper 断点/新鲜度 → python 单元 | 下游阶段的调度（出口只投递事件） |
+| 三层批量链路（fetch / clean / select / derive 各有独立 batch + wrapper）：shell 编排 → wrapper 断点/新鲜度 → python 单元 | 下游阶段的调度（出口只投递事件） |
 | 四前缀断点契约（`done./empty./fail./skip.`）、纯 hash 新鲜度、退出码协议 | 为其他项目写配置文件 |
 
 fetch 与 clean 的出口都只投递事件：clean 由 `scripts/utils/clean_consumer.sh`（drain-once 消费者）或
-`clean_batch.sh`（对账兜底）触发；select/派生阶段由 `darwin-merger` 承担，尚未开始。
+`clean_batch.sh`（对账兜底）触发；select 与 derive 是两个独立阶段，各有自己的 batch 脚本：
+`scripts/select_batch.sh` + `scripts/select_wrapper.sh`（多源合并），
+`scripts/derive_batch.sh` + `scripts/derive_wrapper.sh`（公式派生）。两者共用 `darwin-select`
+引擎，由类型的 derive 契约自动路由。
 
 ---
 

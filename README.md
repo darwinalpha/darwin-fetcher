@@ -18,14 +18,17 @@ retry. Design follows the `darwin-fetch` reference; dependencies are published `
 
 | In scope | Out of scope |
 | --- | --- |
-| Single-task CLIs (`darwin-fetch` / `darwin-clean`): auth, rate-limit, collect, clean, write parquet + manifest | Select / derive / load stages |
+| Single-task CLIs (`darwin-fetch` / `darwin-clean` / `darwin-select`): auth, rate-limit, collect, clean, select, derive, write parquet + manifest | Load stage |
 | Config-driven type registry (8 sources / 50 types, per-source JSON + merge DSL) and clean.d contracts | Database models / migrations |
-| Three-tier batch chain (fetch and clean share the shape): shell orchestration → wrapper checkpoints/freshness → python unit | Downstream scheduling (stage exits only emit events) |
+| Three-tier batch chain (fetch / clean / select / derive each have their own batch + wrapper): shell orchestration → wrapper checkpoints/freshness → python unit | Downstream scheduling (stage exits only emit events) |
 | Four-prefix checkpoint contract (`done./empty./fail./skip.`), hash-only freshness, exit-code protocol | Writing config for other projects |
 
-Both stage exits emit events only: clean is triggered by `scripts/utils/clean_consumer.sh` (a
-drain-once consumer) or `clean_batch.sh` (reconciliation backstop); the
-select/derive stage belongs to `darwin-merger` and has not started.
+Stage exits emit events only: clean is triggered by `scripts/utils/clean_consumer.sh` (a
+drain-once consumer) or `clean_batch.sh` (reconciliation backstop). Select and derive are
+independent stages with their own batch scripts: `scripts/select_batch.sh` +
+`scripts/select_wrapper.sh` (multi-source merge), and `scripts/derive_batch.sh` +
+`scripts/derive_wrapper.sh` (formula derivation). Both use the `darwin-select` engine, which
+routes by the type's derive contract.
 
 ---
 

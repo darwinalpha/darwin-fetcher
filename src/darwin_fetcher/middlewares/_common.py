@@ -36,4 +36,31 @@ def unit_fill_symbol(
     return df
 
 
-__all__ = ["EXTRA_READ_COLUMNS", "unit_fill_symbol"]
+@middleware(order=16, version="1")
+def unit_fill_trade_date(
+    df: pd.DataFrame, ctx: CleanContext, params: Mapping[str, Any]
+) -> pd.DataFrame:
+    """Fill ``trade_date`` from the fetch unit -- the single unit-constant entry.
+
+    Two shapes declare it via ``clean.context`` and are resolved by
+    ``cleaner.resolve_context`` into ``params['trade_date']``:
+
+    - snapshots (yfinance.info/financials, finzdata.profile/fundamentals),
+      whose run day lives in the fetch done record's path (``data_path_run_day``);
+    - unit-keyed daily captures (ftshare.stock_snapshot, fuyao.stock_hot_daily),
+      whose ``unit`` *is* the trading day.
+
+    Registered before the source-specific derivation fillers so the unit value
+    wins: those fillers see the column already set and no-op. Mirrors
+    ``unit_fill_symbol``; a no-op when the column exists or no value was
+    declared.
+    """
+    if "trade_date" in df.columns:
+        return df
+    value = params.get("trade_date")
+    if value is not None:
+        df["trade_date"] = value
+    return df
+
+
+__all__ = ["EXTRA_READ_COLUMNS", "unit_fill_symbol", "unit_fill_trade_date"]

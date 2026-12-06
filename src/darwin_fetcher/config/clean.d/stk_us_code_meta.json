@@ -1,0 +1,37 @@
+{
+  "help": "美股代码元数据清洗契约（massive.tickers）",
+  "stk_us_code_meta": {
+    "enabled": true,
+    "help": "美股 ticker 元数据（massive / Polygon /v3/reference/tickers 原始字段，规范名映射）。fetch 配置标注 superseded by darwin-symbols 且默认 disabled，契约仍提供以保持类型一一对应。",
+    "output": [
+      "symbol",
+      "name",
+      "market",
+      "locale",
+      "type",
+      "active",
+      "primary_exchange",
+      "currency",
+      "cik",
+      "composite_figi",
+      "share_class_figi"
+    ],
+    "sort": {
+      "symbol": "ascending"
+    },
+    "fields": {
+      "name": { "type": "str", "help": "公司名称" },
+      "market": { "type": "str", "help": "市场（stocks 等）" },
+      "locale": { "type": "str", "help": "地区（us 等）" },
+      "type": { "type": "str", "help": "证券类型（CS / ETF / ADRC）" },
+      "active": { "type": "boolean", "help": "是否活跃" },
+      "primary_exchange": { "type": "str", "help": "主要交易所" },
+      "currency": { "type": "str", "help": "计价货币（源字段 currency_name）" },
+      "cik": { "type": "str", "help": "SEC CIK" },
+      "composite_figi": { "type": "str", "help": "Composite FIGI" },
+      "share_class_figi": { "type": "str", "help": "Share-class FIGI" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

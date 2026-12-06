@@ -1,0 +1,71 @@
+{
+  "mount": "selector",
+  "help": "选择模块全局配置",
+  "cli_args": {
+    "clean-type": {
+      "type": "str",
+      "help": "清洗类型，如 stk_ohlcv（--list-types 时不需要）"
+    },
+    "date": {
+      "type": "str",
+      "help": "交易日，20260930 或 2026-09-30（--list-types 时不需要）"
+    },
+    "stage": {
+      "type": "int",
+      "help": "执行阶段：1 多源合并（默认，按契约自动判定）/ 2 派生；不传则按契约 is_derived 自动判定"
+    },
+    "root": {
+      "type": "str",
+      "help": "Project root for data/ output (default: current directory)"
+    },
+    "overwrite": {
+      "type": "bool",
+      "help": "覆盖已存在的输出"
+    },
+    "check": {
+      "type": "bool",
+      "help": "只检查（打印预期路径 + 输入清单/依赖，不写盘）"
+    },
+    "csv": {
+      "type": "bool",
+      "help": "（预留）输出 CSV 格式；当前仅支持 parquet"
+    },
+    "manifest": {
+      "type": "str",
+      "help": "manifest 文件路径（默认 data/select/{date}/{ct}/_manifest.json；wrapper 传 tmp 时用）"
+    },
+    "list-types": {
+      "type": "bool",
+      "help": "列出所有可用的 clean_type"
+    }
+  },
+  "output": {
+    "base_dir": "${root.storage.data}/select",
+    "done_dir": "${root.storage.data}/done/select"
+  },
+  "exclude_clean_types": [
+    "stk_xm"
+  ],
+  "_exclude_help": "不按交易日消费 / 不走时间切片缓存的类型，select 直接拒绝（exit 2）。stk_xm（1m/5m 分钟级）待重写 clean 流程后再评估。",
+  "cache": {
+    "base_dir": "${root.storage.data}/cache"
+  },
+  "_cache_help": "时间切片缓存（scripts/utils/slice_hist.sh 产出）。多文件目录取不到缓存就 exit 7，不回退读 N 个 symbol 文件。",
+  "source_priority": [
+    "tushare",
+    "baostock",
+    "ftshare",
+    "tickflow",
+    "ohlcvault"
+  ],
+  "on_conflict": "take_priority_and_flag",
+  "_on_conflict_help": "冲突策略：take_priority 取优先值静默 / take_priority_and_flag 取优先值+标记 / null_if_conflict 冲突置空。裁决口径为 darwin-merger 的加权证据语义。",
+  "weights": {},
+  "_weights_help": "按源覆盖默认权重（默认 1.0）。darwin-merger 按独立血缘数 + 有效权重排序候选值组。",
+  "tolerance": {
+    "abs": 0.01,
+    "rel": 0.0001
+  },
+  "intra_penalty": 0.5,
+  "min_lineages_for_consensus": 2
+}

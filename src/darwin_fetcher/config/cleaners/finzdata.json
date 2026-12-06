@@ -1,23 +1,33 @@
 {
   "mount": "adapter.finzdata",
-  "help": "FinzData fetch type -> clean type mapping. Only types with an existing contract are mapped; profile/fundamentals have no clean contract and are skipped.",
+  "help": "FinzData fetch type -> clean type mapping. All fetch types mapped (2026-12-06).",
   "clean": {
     "field": {
       "mapping": {
         "date": "trade_date"
       },
       "transform": {
-        "trade_date": { "action": "date_to_compact" }
+        "trade_date": {
+          "action": "date_to_compact"
+        }
       }
     },
     "types": {
       "stock_us_adj_hist": {
-        "outputs": ["stk_ohlcv_us_adj"],
-        "mapping": { "merge": "${this.clean.field.mapping}" }
+        "outputs": [
+          "stk_ohlcv_us_adj"
+        ],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}"
+        }
       },
       "stock_us_valuation": {
-        "outputs": ["stk_valuation"],
-        "context": { "symbol": "unit" },
+        "outputs": [
+          "stk_valuation"
+        ],
+        "context": {
+          "symbol": "unit"
+        },
         "mapping": {
           "merge": "${this.clean.field.mapping}",
           "pe": "pe",
@@ -26,6 +36,37 @@
           "eps_ttm": "eps_ttm",
           "revenue_ttm": "revenue_ttm",
           "div_yield": "dv_ttm"
+        }
+      },
+      "stock_us_fundamentals": {
+        "outputs": [
+          "stk_us_fundamentals"
+        ],
+        "context": {
+          "symbol": "unit",
+          "trade_date": "data_path_run_day"
+        },
+        "mapping": {
+          "merge": "${this.clean.field.mapping}"
+        }
+      },
+      "stock_us_profile": {
+        "outputs": [
+          "stk_us_profile"
+        ],
+        "context": {
+          "symbol": "unit",
+          "trade_date": "data_path_run_day"
+        },
+        "mapping": {
+          "merge": "${this.clean.field.mapping}",
+          "name": "name",
+          "sector": "sector",
+          "industry": "industry",
+          "country": "country",
+          "state": "state",
+          "exchange": "exchange",
+          "ipo_date": "trade_date"
         }
       }
     }

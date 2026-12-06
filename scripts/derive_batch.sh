@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+#scripts/derive_batch.sh
+# derive_batch.sh - the orchestration tier of the derive stage.
+#
+# Scans the mounted derive contracts (derive_deps_scan.py) joined against
+# data/done/select and data/done/derive (derive_task_scan.py), then runs
+# stale derived (date, ct) units through derive_wrapper.sh. A unit's
+# freshness mtime is the max select-output mtime across its contract's
+# depends_on (lag 0 = same date, lag 1 = previous trade date via the
+# calendar). DAG dependencies mean derive runs SERIALLY: a derived ct can
+# depend on another derived ct's fresh output, so ordering inside one pass is
+# not parallelizable without a real scheduler.
+#
+# Filters: --clean-type / --date (comma list) / --start-date / --end-date;
+# --limit truncates to the latest N dates per ct.
+#
+# Usage:
+#   derive_batch.sh [--clean-type stk_close] [--date 20261202,...]
+#                   [--start-date D] [--end-date D]
+#                   [--limit N] [--root DIR]
+#   derive_batch.sh --print-tasks   # print the derive task list and exit
+#   derive_batch.sh --check         # print the diff set (human) and exit
+# Modes:
+#   (default)       run stale units only (fresh checkpoints are skipped)
+#   --all           ignore done records, re-derive everything matched
+#   --dry-run       pass through to the wrapper tier (python --check)
+#
+# Exit codes: 0 all units processed (done/empty/skip), 1 some failed,
+# 2 argument error.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+. "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/worker.sh
+. "$SCRIPT_DIR/lib/worker.sh"
+
+CLEAN_TYPES=""; DATES_SPEC=""; START_DATE=""; END_DATE=""; LIMIT=""
+ROOT=""; ALL=0; DRY_RUN=0; PRINT_TASKS=0; CHECK=0
+
+usage() {
+  grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --clean-type) CLEAN_TYPES="$2"; shift 2 ;;
+    --date) DATES_SPEC="$2"; shift 2 ;;
+    --start-date) START_DATE="$2"; shift 2 ;;
+    --end-date) END_DATE="$2"; shift 2 ;;
+    --limit) LIMIT="$2"; shift 2 ;;
+    --root) ROOT="$2"; shift 2 ;;
+    --all) ALL=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --print-tasks) PRINT_TASKS=1; shift ;;
+    --check) CHECK=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
+  esac
+done
+
+ROOT="$(cd "${ROOT:-.}" && pwd)"
+# Git Bash hands /d/... paths to Windows Python, which resolves them as
+# D:\d\... -- remap to the native D:/... form (same rule as done.sh).
+case "$ROOT" in
+  /[a-zA-Z]/*) ROOT="${ROOT:1:1}:${ROOT:2}" ;;
+esac
+# mktemp under a Windows TMPDIR gives the host safe-delete hook an embedded
+# drive prefix to choke on; force the POSIX scratch dir (same fix as
+# slice_hist.sh's SLICE_SCRATCH_DIR).
+export TMPDIR="${DARWIN_SH_TMPDIR:-/tmp}"
+WRAPPER="$SCRIPT_DIR/derive_wrapper.sh"
+TASK_SCAN="$SCRIPT_DIR/utils/derive_task_scan.py"
+
+# Business logging: --print-tasks/--check stay stderr-only so a pure scan
+# writes nothing to disk.
+if [ "$PRINT_TASKS" -eq 1 ] || [ "$CHECK" -eq 1 ]; then
+  dfx::log::init --root "$ROOT" --name derive-batch --stderr-only || true
+else
+  dfx::log::init --root "$ROOT" --name derive-batch || true
+fi
+
+[ -f "$WRAPPER" ] || { dfx::log::error "wrapper not found: $WRAPPER"; exit 2; }
+[ -f "$TASK_SCAN" ] || { dfx::log::error "derive task scan not found: $TASK_SCAN"; exit 2; }
+
+# Run the derive task scan -> TSV on stdout ("date\tct\tmax_dep_mtime").
+# Pure function of the select done tree, the derive done tree and the
+# mounted derive contracts, plus the batch filters.
+dfx::derive::scan() {
+  local scan_args=(--base_dir "$ROOT/data/done/select"
+                   --derive_base_dir "$ROOT/data/done/derive")
+  [ -n "$CLEAN_TYPES" ] && scan_args+=(--clean-type "$CLEAN_TYPES")
+  [ -n "$DATES_SPEC" ]  && scan_args+=(--date "$DATES_SPEC")
+  [ -n "$START_DATE" ]  && scan_args+=(--start-date "$START_DATE")
+  [ -n "$END_DATE" ]    && scan_args+=(--end-date "$END_DATE")
+  [ -n "$LIMIT" ]       && scan_args+=(--limit "$LIMIT")
+  [ "$ALL" -eq 1 ]      && scan_args+=(--all)
+  "$DFX_PYTHON" "$TASK_SCAN" "${scan_args[@]}" 2>/dev/null
+}
+
+if [ "$PRINT_TASKS" -eq 1 ]; then
+  dfx::derive::scan
+  exit 0
+fi
+
+TASKS_FILE="$(mktemp)"
+trap 'rm -f "$TASKS_FILE"' EXIT
+
+if ! dfx::derive::scan > "$TASKS_FILE"; then
+  dfx::log::error "derive task scan failed"
+  exit 2
+fi
+
+UNITS=0
+while IFS= read -r line; do
+  [ -n "$line" ] && UNITS=$((UNITS + 1))
+done < "$TASKS_FILE"
+
+if [ "$CHECK" -eq 1 ]; then
+  if [ "$UNITS" -eq 0 ]; then
+    dfx::log "derive diff set: (empty)"
+  else
+    dfx::log "derive diff set: $UNITS (date, ct)"
+    awk -F'\t' '{ printf "  %s  %s  %s\n", $1, $2, $3 }' "$TASKS_FILE"
+  fi
+  exit 0
+fi
+
+if [ "$UNITS" -eq 0 ]; then
+  dfx::log "derive: nothing to do"
+  exit 0
+fi
+
+dfx::log "DERIVE-BATCH: $UNITS units, serial (DAG order), mode=$([ "$ALL" -eq 1 ] && echo all || echo stale)"
+
+# Serial by design: a derived ct can depend on another derived ct's output
+# (second-order factors), so units must land in dependency order; the scan's
+# ct-ASC sort is the weak topological order for one-level DAGs.
+OK=0; SKIP=0; FAIL=0; IDX=0
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  IDX=$((IDX + 1))
+  IFS=$'\t' read -r d ct m <<< "$line"
+  local_extra_args=()
+  [ "$ALL" -eq 1 ]     && local_extra_args+=(--overwrite)
+  [ "$DRY_RUN" -eq 1 ] && local_extra_args+=(--dry-run)
+  dfx::log "RUN [$IDX/$UNITS] derive ${ct}@${d} (deps_mtime=$m)"
+  set +e
+  DEPS_LATEST_MTIME="$m" \
+    bash "$WRAPPER" --clean-type "$ct" --date "$d" --root "$ROOT" \
+    "${local_extra_args[@]}"
+  rc=$?
+  set -e
+  case "$rc" in
+    0) OK=$((OK + 1)) ;;
+    5|6) SKIP=$((SKIP + 1)) ;;
+    130) dfx::log::warn "INTERRUPT derive ${ct}@${d}: stopping the derive pass"; break ;;
+    *) FAIL=$((FAIL + 1)); dfx::log::error "FAIL derive ${ct}@${d} (exit=$rc)" ;;
+  esac
+done < "$TASKS_FILE"
+
+dfx::log "SUMMARY (derive) total=$UNITS ok=$OK skip=$SKIP fail=$FAIL"
+[ "$FAIL" -gt 0 ] && exit 1
+exit 0

@@ -1,22 +1,25 @@
 #scripts/lib/batch.sh
 # batch.sh - pure task expansion for the fetch orchestration tier.
 #
-# Contract (D24): expansion is a pure function of the filter/date options and
-# the adapter matrix. dfx::batch::expand writes ONLY task records to stdout:
-#   task_id|source|type|args
+# Contract (D24 + §11.24): expansion is a pure function of the filter/date
+# options and the adapter matrix. dfx::batch::expand writes ONLY group-level
+# task records to stdout:
+#   source|cat|type|date_args|item_args|exchange
 # It never writes a file, invokes a wrapper, or mutates state. Callers decide
 # whether to capture the list (normal batch) or show it (--print-tasks), which
 # makes the three-tier expansion unit-testable without network or disk.
 #
-# Types whose declared cli_args cannot be satisfied by either expansion shape
-# (loop units carry --symbol/--start-date/--end-date; cross-section units carry
-# --date) are skipped with a SKIP-TYPE warning instead of expanding into units
-# that can only fail at the wrapper tier. The caller reads DFX_CONFIG_SKIPS /
+# §11.24: the task list is GROUP-LEVEL, not unit-level. Dates (date_args) and
+# loop items (item_args) are NOT expanded here -- each (source, cat, type) is
+# one row, and the executor tier expands dates by the row's `exchange` calendar
+# and items via the runtime provider at run time. This shrinks a baostock
+# single-day task list from ~17.8k rows to ~10.
+#
+# Types whose declared cli_args cannot be supplied by the executor shapes are
+# skipped with a SKIP-TYPE warning instead of expanding into rows that can
+# only fail at the wrapper tier. The caller reads DFX_CONFIG_SKIPS /
 # DFX_CONFIG_SKIPPED after expansion to surface the count in its summary.
 #
-# task_id is the same UNIT_TAG the wrapper emits in WRAPPER_RESULT:
-#   source/type@YYYY-MM-DD   (cross-section)
-#   source/type@SYMBOL       (loop/hist, one unit per symbol over the range)
 # The '|' separator is deliberate: tab collapses empty fields under IFS.
 
 # Prevent double-sourcing.
@@ -61,6 +64,21 @@ dfx::batch::calendar_for_type() {  # <type> -> exchange name
   esac
 }
 
+# Calendar carried in the task row: an explicit --calendar wins; otherwise the
+# adapter's configured exchange is used verbatim (SSE/HKEX/NYSE are calendar
+# names). Legacy multi-market aliases fall back to the type-name derivation.
+dfx::batch::calendar_for_exchange() {  # <exchange> <type> <explicit 0|1> <calendar>
+  local exchange="$1" ftype="$2" explicit="$3" calendar="$4"
+  if [ "$explicit" -eq 1 ] && [ -n "$calendar" ]; then
+    printf '%s' "$calendar"
+    return 0
+  fi
+  case "$exchange" in
+    ''|SZ,SH|SH|SZ) dfx::batch::calendar_for_type "$ftype" 0 "" ;;
+    *) printf '%s' "$exchange" ;;
+  esac
+}
+
 dfx::batch::symbol_type_for_loop() {  # <loop name> -> darwin-symbols type
   case "$1" in
     *etf*) printf 'etf' ;;
@@ -69,7 +87,12 @@ dfx::batch::symbol_type_for_loop() {  # <loop name> -> darwin-symbols type
   esac
 }
 
-# Enumerate the full adapter matrix as "source|type|loop|enabled|cli_args".
+# Enumerate the full adapter matrix as
+# "source|type|category|loop|enabled|cli_args|exchange".
+# `category` (daily|hist|single|meta|snapshot) and `exchange` come from the
+# config defaults (adapter.json fetch.defaults.*); match_types carries both
+# through so the executor can filter by --cat and expand dates by the row's
+# exchange without re-deriving either from the type name.
 dfx::batch::match_types() {
   dfx::py - <<'PYEOF'
 import sys
@@ -83,25 +106,31 @@ for source in config.sources():
     for ftype in config.list_types(source):
         cfg = config.type_config(source, ftype) or {}
         enabled = bool(cfg.get("enabled", True))
+        category = cfg.get("category", "") or ""
         loop = cfg.get("loop", "") or ""
         cli_args = ",".join(cfg.get("cli_args") or [])
-        print(f"{source}|{ftype}|{loop}|{int(enabled)}|{cli_args}")
+        exchange = cfg.get("exchange", "") or ""
+        print(f"{source}|{ftype}|{category}|{loop}|{int(enabled)}|{cli_args}|{exchange}")
 PYEOF
 }
 
-# Which of a type's declared cli_args can batch expansion actually supply?
-#   loop units carry --symbol --start-date --end-date;
-#   cross-section units carry --date only.
-# Prints the first unsatisfied argument (config snake_case name) or nothing
-# when every declared argument is supplyable (or none are declared).
-dfx::batch::unsatisfied_arg() {  # <cli_args_csv> <looped 0|1>
-  local csv="$1" looped="$2" arg supplied
+# Which of a type's declared cli_args can the executor tier supply at runtime?
+#   date | start_date | end_date  -> expanded from the exchange calendar / the
+#     --date list / the --start/--end range (outer);
+#   symbol | index                -> provided by the runtime item provider
+#     (inner) -- only valid when the type has a loop;
+# Any other argument (a static enum such as zzshare's board_kind, finance_table,
+# plate_type, or an item arg on a loop-less type such as board_code on a meta)
+# cannot be supplied -- such types are skipped at expansion time with a
+# SKIP-TYPE warning so they surface in the SUMMARY instead of failing unit by
+# unit at runtime. Prints the first unsatisfied argument (config snake_case
+# name) or nothing when every declared argument is supplyable (or none are
+# declared).
+dfx::batch::unsatisfied_arg() {  # <cli_args_csv> <has_loop 0|1>
+  local csv="$1" has_loop="$2" arg supplied
   [ -n "$csv" ] || return 0
-  if [ "$looped" -eq 1 ]; then
-    supplied=" symbol start_date end_date "
-  else
-    supplied=" date "
-  fi
+  supplied=" date start_date end_date "
+  [ "$has_loop" -eq 1 ] && supplied="${supplied} symbol index "
   local -a args=()
   IFS=',' read -ra args <<< "$csv"
   for arg in "${args[@]}"; do
@@ -155,7 +184,26 @@ PYEOF
   fi
 }
 
-# Trading days for a cross-section type, formatted YYYY-MM-DD.
+# Last trading day before today (the --end default, §11.24). The default
+# calendar is SSE -- the dominant market for the CN sources; per-type
+# exchange calendars still apply at execution time.
+dfx::batch::last_trading_day() {  # <ignored calendar label>
+  dfx::py - <<'PYEOF'
+import sys
+
+sys.stdout.reconfigure(newline="\n")
+
+from darwin_calendar import previous_trading_days
+from darwin_calendar.format import normalize_date
+
+today = __import__("datetime").date.today().isoformat()
+day = previous_trading_days(today, 1, "SSE") or [None]
+print(normalize_date(day[0]) if day[0] else "")
+PYEOF
+}
+
+# Trading days for a cross-section type, formatted YYYY-MM-DD, NEWEST FIRST
+# (§11.24: limit-outer takes the latest N dates).
 dfx::batch::trading_days() {  # <start> <end> <calendar>
   dfx::py - "$1" "$2" "$3" <<'PYEOF'
 import sys
@@ -165,62 +213,95 @@ sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 from darwin_calendar import trading_days_in_range
 
 start, end, cal = sys.argv[1], sys.argv[2], sys.argv[3]
-for day in sorted(trading_days_in_range(start, end, cal)):
+for day in trading_days_in_range(start, end, cal):
     print(f"{day[:4]}-{day[4:6]}-{day[6:8]}")
 PYEOF
 }
 
+# The runtime item slot name (inner provider target), derived from the loop
+# function: loop_index_code / loop_global_index_code -> index, everything else
+# (loop_symbols_*) -> symbol. There is no item slot when the type has no loop.
+dfx::batch::item_arg_for_type() {  # <loop_name>
+  local loop="$1"
+  [ -n "$loop" ] || return 0
+  case "$loop" in
+    *index*) printf 'index' ;;
+    *) printf 'symbol' ;;
+  esac
+}
+
 # Pure expansion. Reads filters/options from named arguments and writes ONLY
-# "task_id|source|type|args" records to stdout. Diagnostics go to stderr.
+# "source|cat|type|date_args|item_args|exchange" group-level records to stdout.
+# Diagnostics go to stderr. Dates and loop items are NOT expanded here
+# (§11.24): the executor expands them at run time.
 # Usage: dfx::batch::expand <source_spec> <no_source> <types_spec> <no_types> \
-#            <start> <end> <symbols_spec> <calendar> <explicit_calendar>
+#            <cat_spec> <no_cat> <start> <end> <calendar> <explicit_calendar> \
+#            <explicit_date_spec>
+# <explicit_date_spec> is the raw --date argument (may be a comma list): when
+# non-empty it RIDES date_args verbatim (--date D1,D2,...) instead of being
+# re-derived from the range -- explicit user dates must never be passed to the
+# calendar (a comma list is not a parseable date).
 dfx::batch::expand() {
   local source_spec="$1" no_source="$2" types_spec="$3" no_types="$4"
-  local start="$5" end="$6" symbols_spec="$7" calendar="$8" explicit="$9"
-  local src ftype loop enabled cli_args sym day cal unit_tag
+  local cat_spec="$5" no_cat="$6" start="$7" end="$8"
+  local calendar="$9" explicit="${10}" date_spec="${11:-}"
+  local src ftype category loop enabled cli_args exchange item_arg
+  local date_args item_args bad
+  local looped=0 cal days
 
-  # Types whose cli_args batch cannot supply are counted here so callers can
-  # surface them in their SUMMARY instead of failing unit by unit at runtime.
+  # Types whose cli_args the executor cannot supply are counted here so callers
+  # can surface them in their SUMMARY instead of failing unit by unit at runtime.
   DFX_CONFIG_SKIPS=0
   DFX_CONFIG_SKIPPED=()
 
-  while IFS='|' read -r src ftype loop enabled cli_args; do
+  while IFS='|' read -r src ftype category loop enabled cli_args exchange; do
     [ -n "$src" ] || continue
     dfx::batch::comma_has "$source_spec" "$src" || continue
     dfx::batch::comma_rejects "$no_source" "$src" || continue
     dfx::batch::comma_has "$types_spec" "$ftype" || continue
     dfx::batch::comma_rejects "$no_types" "$ftype" || continue
+    dfx::batch::comma_has "$cat_spec" "$category" || continue
+    dfx::batch::comma_rejects "$no_cat" "$category" || continue
     if [ "$enabled" != "1" ]; then
       dfx::log "SKIP-TYPE $ftype: disabled"
       continue
     fi
-    local looped=0 bad
+    local bad
+    looped=0
     [ -n "$loop" ] && looped=1
     bad="$(dfx::batch::unsatisfied_arg "$cli_args" "$looped")"
     if [ -n "$bad" ]; then
       DFX_CONFIG_SKIPS=$((DFX_CONFIG_SKIPS + 1))
       DFX_CONFIG_SKIPPED+=("$src/$ftype")
-      dfx::log::warn "SKIP-TYPE $src/$ftype: --${bad//_/-} is required but batch expansion cannot supply it; run this type via fetch_wrapper.sh with explicit args"
+      dfx::log::warn "SKIP-TYPE $src/$ftype: --${bad//_/-} is required but the executor cannot supply it; run this type via fetch_wrapper.sh with explicit args"
       continue
     fi
-    if [ -n "$loop" ]; then
-      local syms
-      syms="$(dfx::batch::load_symbols "$ftype" "$loop" "$symbols_spec")" || return 2
-      while IFS= read -r sym; do
-        [ -n "$sym" ] || continue
-        unit_tag="${src}/${ftype}@${sym}"
-        printf '%s|%s|%s|--symbol %s --start-date %s --end-date %s\n' \
-          "$unit_tag" "$src" "$ftype" "$sym" "$start" "$end"
-      done <<< "$syms"
+    # date_args: hist is a range (--start-date/--end-date, ONE outer that the
+    # wrapper takes per symbol); every other category is a date list
+    # (--date D1,D2,... newest first) that the executor turns into the outer
+    # loop. Dates are still NOT expanded into rows here (§11.24): the whole
+    # list rides one row's date_args. An explicit --date spec (single day or
+    # comma list) rides verbatim -- it was already resolved by the user and
+    # must not be handed to the calendar.
+    # Resolve the calendar once per row and CARRY it in the task line so the
+    # executor never has to guess it from the type name (§11.24).
+    cal="$(dfx::batch::calendar_for_exchange "$exchange" "$ftype" "$explicit" "$calendar")"
+    if [ -n "$date_spec" ]; then
+      date_args="--date $date_spec"
+    elif [ "$category" = "hist" ]; then
+      date_args="--start-date $start --end-date $end"
     else
-      cal="$(dfx::batch::calendar_for_type "$ftype" "$explicit" "$calendar")"
       local days
       days="$(dfx::batch::trading_days "$start" "$end" "$cal")" || return 2
-      while IFS= read -r day; do
-        [ -n "$day" ] || continue
-        unit_tag="${src}/${ftype}@${day}"
-        printf '%s|%s|%s|--date %s\n' "$unit_tag" "$src" "$ftype" "$day"
-      done <<< "$days"
+      date_args="--date $(printf '%s\n' "$days" | paste -sd, -)"
     fi
+    item_arg="$(dfx::batch::item_arg_for_type "$loop")"
+    if [ -n "$item_arg" ]; then
+      item_args="--${item_arg}"
+    else
+      item_args=""
+    fi
+    printf '%s|%s|%s|%s|%s|%s\n' \
+      "$src" "$category" "$ftype" "$date_args" "$item_args" "$cal"
   done < <(dfx::batch::match_types)
 }

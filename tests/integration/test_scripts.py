@@ -569,6 +569,22 @@ class TestBatch:
         assert (done_root / "20261127/done.20261127.json").is_file()
         assert (done_root / "20261130/done.20261130.json").is_file()
 
+    def test_batch_expands_hist_dates_by_row_exchange(self, tmp_path, stub_bin, env):
+        # 2026-11-26 is a NYSE holiday (Thanksgiving) but a trading day on
+        # SSE/HKEX. The task row's 6th column must drive the executor's date
+        # expansion; type-name guessing would (wrongly) produce 3 units.
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.BATCH,
+            "--source", "massive", "--types", "stock_us_hist",
+            "--start", "2026-11-25", "--end", "2026-11-27",
+            "--symbols", "AAPL", "--root", root.as_posix(),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "SUMMARY total=2 done=2" in r.stderr
+        assert len((root / ".stub_calls").read_text(encoding="utf-8").splitlines()) == 2
+
     def test_batch_fails_when_a_unit_fails(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
         env["STUB_EXIT"] = "1"; env["STUB_STATUS"] = "failed"
@@ -598,8 +614,8 @@ class TestBatch:
 
     def test_batch_expands_global_index_symbols(self, tmp_path, stub_bin, env):
         # Global indexes span 13 markets, so region_for_type cannot express
-        # them; the batch must resolve the compiled-in 100.* secids rather
-        # than falling back to the CN index list.
+        # them; the group row carries --index (loop_global_index_code -> index)
+        # and the runtime provider resolves the compiled-in 100.* secids.
         root = tmp_path / "root"; root.mkdir()
         r = run(
             self.BATCH,
@@ -609,14 +625,9 @@ class TestBatch:
             env=env,
         )
         assert r.returncode == 0, r.stderr + r.stdout
-        lines = [
-            line for line in r.stdout.splitlines()
-            if line.startswith("ftshare/stock_index_global_hist@")
-        ]
-        assert len(lines) == 16, lines
-        assert all("@100." in line for line in lines), lines
-        # A CN index would surface as a 6-digit .SH/.SZ code instead.
-        assert not any(".SH" in line or ".SZ" in line for line in lines), lines
+        lines = r.stdout.splitlines()
+        assert len(lines) == 1
+        assert lines[0] == "ftshare|hist|stock_index_global_hist|--start-date 2026-11-27 --end-date 2026-11-27|--index|SSE"
 
     def test_batch_ignores_disabled_types(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -686,10 +697,10 @@ class TestExpansion:
         )
         assert r.returncode == 0, r.stderr
         lines = r.stdout.splitlines()
-        # 2026-11-27 and 11-30 are trading days; 28/29 are weekend.
+        # §11.24 group-level row: source|cat|type|date_args|item_args|exchange;
+        # dates ride one row (newest first), not one row per date.
         assert lines == [
-            "baostock/stock_daily@2026-11-27|baostock|stock_daily|--date 2026-11-27",
-            "baostock/stock_daily@2026-11-30|baostock|stock_daily|--date 2026-11-30",
+            "baostock|daily|stock_daily|--date 2026-11-30,2026-11-27||SSE",
         ]
         # Pure: nothing executed, no data/done tree created.
         assert not (root / "data").exists()
@@ -708,7 +719,8 @@ class TestExpansion:
         )
         assert r.returncode == 0 and r.stdout == ""
 
-        # Loop type: one task per symbol, args carry the whole range.
+        # Loop type: one GROUP row, date range rides the row; the item slot
+        # name (--index) marks the inner dimension but items are NOT expanded.
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--source", "tushare", "--types", "stock_index_hist",
@@ -719,10 +731,64 @@ class TestExpansion:
         )
         assert r.returncode == 0, r.stderr
         lines = r.stdout.splitlines()
-        assert len(lines) == 2
-        for line, sym in zip(lines, ["000001.SH", "000300.SH"]):
-            assert line.startswith(f"tushare/stock_index_hist@{sym}|tushare|stock_index_hist|")
-            assert f"--symbol {sym} --start-date 2026-11-01 --end-date 2026-11-30" in line
+        assert len(lines) == 1
+        assert lines[0] == "tushare|hist|stock_index_hist|--start-date 2026-11-01 --end-date 2026-11-30|--index|SSE"
+
+    def test_print_tasks_explicit_date_list_rides_verbatim(self, tmp_path, stub_bin, env):
+        # §11.24: --date D1,D2 is a legal comma list and must ride the group
+        # row verbatim (newest first), never be handed to the calendar as a
+        # single parseable date. hist + --date behaves the same way.
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "baostock", "--types", "stock_daily",
+            "--date", "2026-11-30,2026-11-27",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == [
+            "baostock|daily|stock_daily|--date 2026-11-30,2026-11-27||SSE",
+        ]
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "tushare", "--types", "stock_index_hist",
+            "--date", "2026-11-27", "--symbols", "000001.SH",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == [
+            "tushare|hist|stock_index_hist|--date 2026-11-27|--index|SSE",
+        ]
+
+    def test_print_tasks_carries_configured_exchange(self, tmp_path, stub_bin, env):
+        # The 6th column comes from adapter config (not the type name), so the
+        # executor can expand hist ranges with the right calendar without any
+        # prefix guessing. An explicit --calendar still wins.
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "ohlcvault", "--types", "stock_hk_daily",
+            "--date", "2026-11-27", "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == [
+            "ohlcvault|daily|stock_hk_daily|--date 2026-11-27||HKEX",
+        ]
+
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "ohlcvault", "--types", "stock_hk_daily",
+            "--date", "2026-11-27", "--calendar", "SSE",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == [
+            "ohlcvault|daily|stock_hk_daily|--date 2026-11-27||SSE",
+        ]
 
 
 class TestExpandConfigValidation:
@@ -746,9 +812,10 @@ class TestExpandConfigValidation:
         assert "SKIP-TYPE yfinance/stock_us_daily: --symbol" in r.stderr
         assert not (root / "data").exists()
 
-    def test_loop_type_needing_date_is_skipped(self, tmp_path, stub_bin, env):
-        # baostock stock_index_single: cli_args=[date, symbol] with loop, but
-        # loop units carry --symbol/--start-date/--end-date only (no --date).
+    def test_single_type_is_group_row(self, tmp_path, stub_bin, env):
+        # baostock stock_index_single: loop × date (single category). §11.24
+        # makes this legal -- the group row carries --date and the --index
+        # item slot; the executor expands items at run time. No SKIP.
         root = tmp_path / "root"; root.mkdir()
         r = run(
             SCRIPTS / "fetch_batch.sh",
@@ -759,18 +826,23 @@ class TestExpandConfigValidation:
             env=env,
         )
         assert r.returncode == 0
-        assert r.stdout == ""
-        assert "SKIP-TYPE baostock/stock_index_single: --date" in r.stderr
+        # §11.24 single type: one group row carrying --date and the --index
+        # item slot; items are NOT expanded (the executor does that at run
+        # time). Compare line-wise: stdout lines end with '\n'.
+        assert r.stdout.splitlines() == [
+            "baostock|single|stock_index_single|--date 2026-11-27|--index|SSE",
+        ]
+        assert "SKIP-TYPE" not in r.stderr
         assert not (root / "data").exists()
 
     def test_batch_summary_reports_config_skips(self, tmp_path, stub_bin, env):
-        # Mixed run: stock_daily expands and runs; stock_index_single is
-        # skipped at expansion and surfaced as config_skip in the SUMMARY.
+        # Mixed run: stock_daily expands and runs; zzshare finance_pit needs a
+        # static enum (--finance-table) the executor cannot supply -> skipped
+        # at expansion and surfaced as config_skip in the SUMMARY.
         root = tmp_path / "root"; root.mkdir()
         r = run(
             SCRIPTS / "fetch_batch.sh",
-            "--source", "baostock", "--types", "stock_daily,stock_index_single",
-            "--symbols", "000001.SH",
+            "--source", "baostock,zzshare", "--types", "stock_daily,stock_finance_pit_daily",
             "--start", "2026-11-27", "--end", "2026-11-27",
             "--root", root.as_posix(),
             env=env,
@@ -780,14 +852,20 @@ class TestExpandConfigValidation:
         assert "SUMMARY total=1 done=1 empty=0 skip=0 fail=0 other=0 config_skip=1" in r.stderr
 
     def test_unsatisfied_arg_pure(self, env):
-        # Direct unit checks over the helper's decision table.
+        # Direct unit checks over the helper's decision table. §11.24: date/
+        # start_date/end_date are supplied by the executor outer expansion,
+        # symbol/index by the inner provider (only when the type has a loop);
+        # a static enum (board_kind/finance_table/...) or an item arg on a
+        # loop-less type is unsatisfiable.
         cases = [
-            ("date", "0", ""),                                  # cross-section, satisfied
-            ("date,symbol", "0", "symbol"),                     # cross-section, missing symbol
-            ("symbol,start_date,end_date", "1", ""),            # loop, satisfied
-            ("date,symbol", "1", "date"),                       # loop, missing date
+            ("date", "0", ""),                                  # daily: satisfied
+            ("date,symbol", "0", "symbol"),                     # loop-less but needs symbol
+            ("symbol,start_date,end_date", "1", ""),            # hist: satisfied
+            ("date,symbol", "1", ""),                           # single: satisfied (date + item)
             ("symbol", "1", ""),                                # loop, symbol only
             ("", "0", ""),                                      # nothing declared
+            ("date,board_kind", "0", "board_kind"),             # static enum, unsatisfiable
+            ("date,board_code", "0", "board_code"),             # loop-less item arg, unsatisfiable
         ]
         parts = []
         for i, (csv, looped, _) in enumerate(cases):
@@ -832,6 +910,8 @@ class TestWorker:
         # Concurrency probe: each handler records its start/end ms via the
         # project python (race-free, unlike shared files across subshells).
         # With max-parallel=2 at least one pair of tasks must overlap in time.
+        # The 1.0s hold keeps the overlap window wide enough that scheduler
+        # jitter under a loaded test host cannot erase it.
         probe = tmp_path / "timeline.py"
         probe.write_text(
             "import sys, time\n"
@@ -844,7 +924,7 @@ class TestWorker:
         snippet = (
             'worker() { local id="$1" line="$2"; '
             '  ' + Path(sys.executable).as_posix() + ' ' + probe.as_posix() + ' start "$id" ' + timeline.as_posix() + '; '
-            '  sleep 0.5; '
+            '  sleep 1.0; '
             '  ' + Path(sys.executable).as_posix() + ' ' + probe.as_posix() + ' end "$id" ' + timeline.as_posix() + '; '
             '  return 0; }; '
             'declare -A ST=(); '
@@ -854,14 +934,20 @@ class TestWorker:
         r = run_bash_inline(snippet, env, libs=("common.sh", "worker.sh"))
         assert r.returncode == 0, r.stderr
         assert "STATS 4 4" in r.stdout, r.stdout + r.stderr
-        # Count tasks whose start precedes another's end (overlap = concurrency).
+        # Overlap = two tasks both live at the same instant; any real 2-wide
+        # scheduler yields at least one such pair, whichever task happens to
+        # finish first (a sorted starts/ends comparison is order-sensitive and
+        # flaky under load).
         rows: dict[str, dict[str, float]] = {}
         for line in timeline.read_text(encoding="utf-8").splitlines():
             tag, mode, ts = line.split()
             rows.setdefault(tag, {})[mode] = float(ts)
-        starts = sorted(v["start"] for v in rows.values())
-        ends = sorted(v["end"] for v in rows.values())
-        assert starts[1] < ends[0], f"no overlap detected: {rows}"
+        tags = list(rows)
+        assert any(
+            rows[a]["start"] < rows[b]["end"] and rows[b]["start"] < rows[a]["end"]
+            for i, a in enumerate(tags)
+            for b in tags[i + 1:]
+        ), f"no overlapping task pair: {rows}"
 
 
 class TestCommonLib:

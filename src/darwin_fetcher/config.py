@@ -32,6 +32,10 @@ _MOUNTED_FILES = (
     # (order matters: the "cleaner" root must exist before clean.d submounts
     # onto "cleaner.clean_type").
     "cleaner.json",
+    # Select stage (stage 1 multi-source merge): global settings only. The
+    # derive-stage contracts live in derive.d/ and are NOT mounted here --
+    # they are globbed after clean.d so the derive stage can read them.
+    "selector.json",
 )
 
 
@@ -59,6 +63,12 @@ def load_config(
     for path in sorted((base / "clean.d").glob("*.json")):
         add_config(str(path))
     for path in sorted((base / "cleaners").glob("*.json")):
+        add_config(str(path))
+    # Derive stage contracts. Each file declares its own mount: stk_base.json
+    # mounts "selector.select_base", the per-type files mount
+    # "selector.select_type" and import ./stk_base.json, so sorted glob order
+    # (base < close < ...) satisfies the import dependency.
+    for path in sorted((base / "derive.d").glob("*.json")):
         add_config(str(path))
 
     if user_config is not None:
@@ -220,6 +230,131 @@ def clean_output_config() -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+# --------------------------------------------------------------- select
+
+
+def select_output_config() -> Dict[str, Any]:
+    """Return the select output layout config (base_dir / done_dir)."""
+    value = get_config("selector.output") or {}
+    return value if isinstance(value, dict) else {}
+
+
+def select_cache_config() -> Dict[str, Any]:
+    """Return the time-slice cache layout config (base_dir)."""
+    value = get_config("selector.cache") or {}
+    return value if isinstance(value, dict) else {}
+
+
+def select_source_priority() -> List[str]:
+    """Return the configured cross-source priority order."""
+    value = get_config("selector.source_priority") or []
+    return [str(name) for name in value] if isinstance(value, list) else []
+
+
+def select_source_weights() -> Dict[str, float]:
+    """Return per-source weight overrides (empty means every source is 1.0).
+
+    darwin-merger ranks candidate value groups by independent-lineage support
+    and effective weight; a source's default weight is the frame weight.
+    """
+    value = get_config("selector.weights") or {}
+    if not isinstance(value, dict):
+        return {}
+    weights: Dict[str, float] = {}
+    for name, raw in value.items():
+        try:
+            weights[str(name)] = float(raw)
+        except (TypeError, ValueError):
+            continue
+    return weights
+
+
+def select_tolerance() -> Dict[str, float]:
+    """Return the value-equality tolerance (abs / rel) for merge arbitration."""
+    value = get_config("selector.tolerance") or {}
+    if not isinstance(value, dict):
+        return {}
+    tolerance: Dict[str, float] = {}
+    for key in ("abs", "rel"):
+        if key in value:
+            try:
+                tolerance[key] = float(value[key])
+            except (TypeError, ValueError):
+                continue
+    return tolerance
+
+
+def select_excluded_clean_types() -> List[str]:
+    """Return clean types the select stage refuses (not consumed by trade date)."""
+    value = get_config("selector.exclude_clean_types") or []
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",") if item.strip()]
+    return [str(name) for name in value] if isinstance(value, list) else []
+
+
+def list_derive_types() -> List[str]:
+    """Return the derive-stage contract names (derive.d), excluding the base.
+
+    A derive type is declared under ``selector.select_type`` (the per-type
+    files mount there and import ./stk_base.json). Only entries that carry
+    ``depends_on`` are real derived types; the shared base has none and is
+    not listed.
+    """
+    value = get_config("selector.select_type") or {}
+    if not isinstance(value, dict):
+        return []
+    names = []
+    for name, cfg in value.items():
+        if not isinstance(cfg, dict):
+            continue
+        if cfg.get("depends_on"):
+            names.append(name)
+    return sorted(names)
+
+
+def derive_contract(clean_type: str) -> Dict[str, Any]:
+    """Return the derive-stage contract for one clean type (empty dict if none).
+
+    The merged view under ``selector.select_type.<ct>`` already includes the
+    shared base (import ./stk_base.json) so ``depends_on``/``output``/``sort``/
+    ``fields`` are the union the derive engine consumes. Defaults that live on
+    the base (first_row_policy / on_prev_missing / meta / exchange) are filled
+    from ``selector.select_base`` when the type omits them.
+    """
+    cfg = get_config(f"selector.select_type.{clean_type}")
+    if not isinstance(cfg, dict):
+        return {}
+    base = get_config("selector.select_base")
+    if isinstance(base, dict):
+        merged = dict(base)
+        for key, val in cfg.items():
+            if key in ("fields", "types"):
+                combined = dict(merged.get(key) or {})
+                combined.update(val or {})
+                merged[key] = combined
+            else:
+                merged[key] = val
+        return merged
+    return cfg
+
+
+def select_contract(clean_type: str) -> Dict[str, Any]:
+    """Return the select contract view for one clean type.
+
+    Stage 1 consumes a clean contract only: the row key is the clean
+    contract's ``sort`` (its keys are the row identity columns) and the value
+    columns are its ``output``. The derive-stage declaration
+    (``selector.select_type.<ct>``) is intentionally not read here -- the
+    derive config is mounted by the derive stage, not the select stage.
+    """
+    return clean_type_config(clean_type)
+
+
+def list_select_types() -> List[str]:
+    """Return clean types select can run (i.e. every clean type but the excluded)."""
+    return list_clean_types()
+
+
 __all__ = [
     "load_config",
     "type_config",
@@ -235,4 +370,14 @@ __all__ = [
     "clean_map_for",
     "clean_field_rules",
     "clean_output_config",
+    "select_output_config",
+    "select_cache_config",
+    "select_source_priority",
+    "select_source_weights",
+    "select_tolerance",
+    "select_excluded_clean_types",
+    "select_contract",
+    "list_select_types",
+    "list_derive_types",
+    "derive_contract",
 ]

@@ -160,9 +160,10 @@ def build_contract(clean_type: str) -> Contract:
 def build_rules(source: str, fetch_type: str) -> Rules:
     """Build the engine Rules from the adapter's clean field declarations.
 
-    Dynamic columns missing from raw frames (trade_date/symbol) are handled by
-    source-specific middleware at order=16, not by fake constants here; see
-    the ``darwin_fetcher.middlewares`` package.
+    Dynamic columns missing from raw frames (trade_date/symbol) are filled from
+    the fetch unit by the generic middleware at order=16 (or derived from a
+    vendor timestamp), not by fake constants here; see
+    ``darwin_fetcher.middlewares``.
     """
     rules_cfg = config.clean_field_rules(source, fetch_type)
     mapping = {
@@ -224,7 +225,21 @@ def resolve_context(
     writes a null column and contract validation can report it explicitly.
     """
     declared = config.clean_field_rules(source, fetch_type).get("context") or {}
-    return {str(column): record.get(str(field)) for column, field in declared.items()}
+    resolved: Dict[str, Any] = {}
+    for column, field in declared.items():
+        key = str(field)
+        if key == "data_path_run_day":
+            # Snapshot types key their raw parquet by the run day (datex_c)
+            # directory; the frame itself has no date column. Extract the
+            # YYYYMMDD path segment so the generic unit_fill_trade_date
+            # middleware can write it into the clean output.
+            data_path = str(record.get("data_path") or record.get("manifest_path") or "")
+            parts = [p for p in data_path.replace("\\", "/").split("/") if p]
+            run_day = next((p for p in parts if len(p) == 8 and p.isdigit()), "")
+            resolved[str(column)] = run_day or None
+        else:
+            resolved[str(column)] = record.get(key)
+    return resolved
 
 
 # -------------------------------------------------------------------- task

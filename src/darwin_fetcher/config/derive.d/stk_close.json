@@ -1,0 +1,61 @@
+{
+  "help": "派生契约：前收盘 / 调整后前收盘 / 涨跌额 / 涨跌幅 / 振幅",
+  "import": [
+    "./stk_base.json"
+  ],
+  "mount": "selector.select_type",
+  "stk_close": {
+    "merge": "${this.base}",
+    "help": "前收盘 / 调整后前收盘 / 涨跌额 / 涨跌幅 / 振幅",
+
+    "depends_on": [
+      { "clean_type": "stk_ohlcv", "lag": 0, "source": true },
+      { "clean_type": "stk_ohlcv", "lag": 1 },
+      { "clean_type": "stk_adj", "lag": 0 },
+      { "clean_type": "stk_adj", "lag": 1 }
+    ],
+
+    "output": [
+      "symbol",
+      "trade_date",
+      "close",
+      "close_prev",
+      "close_adj",
+      "change",
+      "change_pct",
+      "amplitude",
+      "is_first"
+    ],
+
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+
+    "fields": {
+      "close_prev": {
+        "formula": "stk_ohlcv(t-1).close"
+      },
+      "close_adj": {
+        "formula": "close_prev * stk_adj.adj_factor / stk_adj(t-1).adj_factor",
+        "expect_zero": "close_adj - stk_ohlcv.close_adj",
+        "tolerance": 0.0001
+      },
+      "change": {
+        "formula": "close - close_adj"
+      },
+      "change_pct": {
+        "formula": "(close - close_adj) / close_adj * 100"
+      },
+      "amplitude": {
+        "formula": "(high - low) / close_adj * 100"
+      },
+
+      "is_first": {
+        "type": "boolean",
+        "formula": "close_prev.isna()",
+        "help": "是否该 symbol 的首行（close_prev 缺失）"
+      }
+    }
+  }
+}

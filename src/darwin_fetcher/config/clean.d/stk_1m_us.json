@@ -1,0 +1,29 @@
+{
+  "help": "美股 1 分钟 K 线清洗契约（yfinance.history interval=1m）",
+  "stk_1m_us": {
+    "enabled": true,
+    "help": "美股 1 分钟 K 线（仿 stk_5m）。Yahoo 仅提供近 30 天；fetch 配置默认 disabled。auto_adjust 影响 close 语义（本契约按 raw OHLCV）。",
+    "output": [
+      "symbol",
+      "trade_date",
+      "trade_time",
+      "trade_duration",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending",
+      "trade_time": "ascending"
+    },
+    "fields": {
+      "trade_time": { "type": "str", "help": "交易时间（YYYYMMDDHHMMSSsss）" },
+      "trade_duration": { "type": "duration", "help": "交易时长（秒），固定 60" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

@@ -1,0 +1,26 @@
+{
+  "help": "美股分红拆股事件清洗契约（yfinance.actions）",
+  "stk_us_actions": {
+    "enabled": true,
+    "help": "美股分红/拆股事件流。yfinance Ticker.actions 返回 Date 索引 + Dividends/Stock Splits/Capital Gains 三列；规范名为 ex_date/dividend/split_ratio/capital_gain。与 A 股 stk_adj_event 字段不同，独立契约。",
+    "output": [
+      "symbol",
+      "ex_date",
+      "dividend",
+      "split_ratio",
+      "capital_gain"
+    ],
+    "sort": {
+      "symbol": "ascending",
+      "ex_date": "descending"
+    },
+    "fields": {
+      "ex_date": { "type": "date", "help": "除权除息日（YYYYMMDD）" },
+      "dividend": { "type": "float", "help": "每股现金分红（无分红为 0）" },
+      "split_ratio": { "type": "float", "help": "拆股比例（无拆股为 0）" },
+      "capital_gain": { "type": "float", "help": "资本利得（无则为 0）" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

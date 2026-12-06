@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+#scripts/derive_wrapper.sh
+# derive_wrapper.sh - the wrapper tier of the derive stage (one unit).
+#
+# One unit = one (derived_clean_type, trade_date) pair. Structural twin of
+# select_wrapper.sh with one semantic shift: the freshness gate compares the
+# DEPS max mtime (the max select-output mtime across the contract's
+# depends_on, computed by derive_batch.sh's scan and passed through the
+# env), not a clean-tree input mtime.
+#
+# The python tier never touches data/done. All coordination state lives here.
+#
+# Usage:
+#   derive_wrapper.sh --clean-type stk_close --date 20261202
+#                     [--root DIR] [--overwrite] [--dry-run]
+#
+# Exit codes (python protocol passthrough):
+#   0 ok | 5 skipped (no usable base table) | 6 already fresh |
+#   1/2/3/4/7 failures | 130 interrupted
+#
+# The last stdout line is machine-readable (same marker shape as fetch/clean/
+# select so the worker/aggregation tiers are stage-agnostic):
+#   WRAPPER_RESULT <tab> <exit_code> <tab> <prefix-or-none> <tab> <unit_tag>
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+. "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/done.sh
+. "$SCRIPT_DIR/lib/done.sh"
+# shellcheck source=lib/derive_done.sh
+. "$SCRIPT_DIR/lib/derive_done.sh"
+
+# Same python entry as select: run_select routes by contract (is_derived → derive).
+if [ -z "${DARWIN_SELECT_BIN:-}" ]; then
+  if command -v darwin-select >/dev/null 2>&1; then
+    DARWIN_SELECT_BIN="darwin-select"
+  else
+    DARWIN_SELECT_BIN="$DFX_PYTHON -m darwin_fetcher.share.select"
+  fi
+fi
+
+# Capture the invocation for the done record's cmd snapshot.
+ORIG_SCRIPT="${BASH_SOURCE[0]}"
+ORIG_ARGS=("$@")
+
+usage() {
+  cat >&2 <<'EOF'
+usage: derive_wrapper.sh --clean-type stk_close --date 20261202
+                         [--root DIR] [--overwrite] [--dry-run]
+EOF
+}
+
+CT=""; DATE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --clean-type) CT="$2"; shift 2 ;;
+    --date) DATE="$2"; shift 2 ;;
+    --root) ROOT="$2"; shift 2 ;;
+    --overwrite) OVERWRITE=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
+  esac
+done
+
+[ -n "$CT" ] && [ -n "$DATE" ] || { usage; exit 2; }
+ROOT="$(cd "${ROOT:-.}" && pwd)"
+
+# Business logging: leveled + persisted (DFX_LOG_FILE is inherited when the
+# batch owns the run, so all units land in one file).
+dfx::log::init --root "$ROOT" --name derive-wrapper || true
+
+DATE_COMPACT="${DATE//-/}"
+UNIT_TAG="${CT}@${DATE_COMPACT}"
+DERIVE_BASE="$(printf '%s/%s/%s' "$ROOT" "$DFX_DERIVE_DONE_DIR" "$DATE_COMPACT")"
+FILENAME="$CT"
+
+# ---- 1. freshness gate ----
+# derive_batch.sh's scan pre-filters on deps mtime; this gate is
+# authoritative. DEPS_LATEST_MTIME = the max select-output mtime across the
+# contract's depends_on (env passthrough from the batch, like select's
+# SELECT_INPUT_LATEST_MTIME).
+WANT_MTIME="${DEPS_LATEST_MTIME:-}"
+if [ "$OVERWRITE" -eq 1 ]; then
+  dfx::derive::clear "$DERIVE_BASE" "$FILENAME"
+elif dfx::derive::is_fresh "$DERIVE_BASE" "$FILENAME" "$WANT_MTIME"; then
+  # Converge mtimes so the batch mtime scan stops re-deriving this unit
+  # after an idempotent re-write (content identical, mtime newer).
+  for p in "$DERIVE_BASE/done.$FILENAME.json" "$DERIVE_BASE/empty.$FILENAME.json" \
+           "$DERIVE_BASE/skip.$FILENAME.json"; do
+    [ -e "$p" ] && touch "$p" 2>/dev/null || true
+  done
+  dfx::log "SKIP ${UNIT_TAG}: derive checkpoint fresh"
+  echo -e "WRAPPER_RESULT\t6\tprocessed\t${UNIT_TAG}"
+  exit 6
+fi
+
+# ---- 2. invoke the python tier ----
+# Same binary as select (run_select routes to derive by contract); stale
+# re-runs must replace the previous outputs, so --overwrite is always passed.
+select_args=(--clean-type "$CT" --date "$DATE_COMPACT" --root "$ROOT" --overwrite)
+[ "$DRY_RUN" -eq 1 ] && select_args+=(--check)
+
+STARTED_AT="$(dfx::now_iso)"
+dfx::log "RUN derive ${UNIT_TAG}"
+set +e
+SELECT_OUT="$($DARWIN_SELECT_BIN "${select_args[@]}" 2>/dev/null)"
+EXIT_CODE=$?
+set -e
+FINISHED_AT="$(dfx::now_iso)"
+
+# ---- 3. checkpoint: pure function of (exit code, SELECT_RESULT) ----
+RESULT_LINE="$(printf '%s\n' "$SELECT_OUT" | grep -a '^SELECT_RESULT' | tail -1 || true)"
+RC_OUT=""; UNIT_OUT=""; OUTPUTS_JSON="-"
+if [ -n "$RESULT_LINE" ]; then
+  IFS=$'\t' read -r _ RC_OUT UNIT_OUT OUTPUTS_JSON <<< "$RESULT_LINE"
+fi
+
+PREFIX=""
+case "$EXIT_CODE" in
+  0)
+    if [ "$RC_OUT" != "0" ]; then
+      # Exit 0 without a parsable SELECT_RESULT line: broken contract.
+      dfx::log::error "${UNIT_TAG}: exit 0 without a SELECT_RESULT line"
+      PREFIX="fail."
+      OUTPUTS_JSON="-"
+    else
+      ROWS="$(dfx::py - "$OUTPUTS_JSON" <<'PYEOF'
+import json, sys
+
+try:
+    outputs = json.loads(sys.argv[1])
+except (OSError, ValueError):
+    outputs = []
+print(sum(int(o.get("rows", 0)) for o in outputs if isinstance(o, dict)))
+PYEOF
+)"
+      PREFIX="$(dfx::done::prefix_for_exit 0 "$ROWS")"
+    fi
+    ;;
+  5)
+    PREFIX="skip."
+    ;;
+  130)
+    PREFIX=""   # interrupted: no record
+    ;;
+  *)
+    PREFIX="fail."
+    ;;
+esac
+
+if [ -n "$PREFIX" ] && [ "$DRY_RUN" -eq 0 ]; then
+  CMD_JSON="$(dfx::done::command_json "$ORIG_SCRIPT" "${ORIG_ARGS[@]}")"
+  CMD_JSON="${CMD_JSON:-[]}"
+  RECORD_PATH="$(dfx::derive::write "$DERIVE_BASE" "$FILENAME" "$PREFIX" "$UNIT_TAG" \
+    "$DATE_COMPACT" "$CT" "$WANT_MTIME" \
+    "$EXIT_CODE" "$STARTED_AT" "$FINISHED_AT" \
+    "$OUTPUTS_JSON" "$CMD_JSON" "0")"
+  dfx::log "DERIVE-DONE ${UNIT_TAG}: ${PREFIX}"
+fi
+
+echo -e "WRAPPER_RESULT\t${EXIT_CODE}\t${PREFIX:-none}\t${UNIT_TAG}"
+exit "$EXIT_CODE"

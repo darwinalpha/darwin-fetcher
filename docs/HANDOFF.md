@@ -2,15 +2,20 @@
 
 > 生成时间：2026-11-30。适用对象：接手本任务的另一台机器上的 WorkBuddy。
 > 本文自包含：不需要阅读历史对话即可继续工作。
-> **最新更新：2026-12-02（D12–D25）。第 0/6/9 节为早期快照，现状以本节与第 10 节为准。**
+> **最新更新：2026-12-06（select/derive 独立成阶段见 §12–§13；清洗契约补全见 §14）。第 0/6/9 节为早期快照，现状以 §10–§14 为准。**
 
 ## 0. 一句话现状与接手第一动作
 
-**现状（2026-12-02，权威）**：**fetch 阶段已收口**。8 个数据源、50 种 type（40 启用 / 10 禁用）
-完成配置；三层批量链路（shell 编排 → wrapper 断点 → python 单任务）、四前缀断点契约、
-manifest/done 边界（D23）、展开/执行解耦（D24）、done 出口事件生产者（D25）均已落地；
-115 项离线测试全绿，并经真实小批量验证。接手第一动作：阅读第 10 节 D12–D25，再按需推进
-下游 clean/select 阶段。硬约定不变：**每一步先讨论、确认后再编码**。
+**现状（2026-12-06，权威）**：**fetch、clean、select、derive 四个阶段已各自收口，编排脚本一一对应**。
+8+ 数据源、50 种 type 完成配置；三层批量链路（shell 编排 → wrapper 断点 → python 单任务）、
+四前缀断点契约、manifest/done 边界（D23）、展开/执行解耦（D24）、done 出口事件生产者
+（D25）均已落地；切片缓存（duckdb 按日期切片）、`darwin-select` 引擎（多源合并 +
+`_confidence`）、`select_batch.sh` 编排（E/D 单遍 awk diff + 全局扁平调度 + ct quarantine）
+均已实现并真实验证；derive 作为独立阶段新增 `derive.py` 公式引擎、`derive.d/` 契约路由、
+derive done 契约、`derive_batch.sh` + `derive_wrapper.sh` 差异集与串行编排，真实数据及合成数据均冒烟通过；
+分批离线回归 410 项全绿（unit+contract+select_batch 284、clean 集成 41、scripts 64、
+其余 21；不含 live 标记）。接手第一动作：阅读第 10–13 节（D12–D28 与 §13），下一步按 D20 盘点推进。硬约定不变：
+**每一步先讨论、确认后再编码**。
 
 <details>
 <summary>早期快照（2026-11-30，已过时，仅作追溯）</summary>
@@ -1546,3 +1551,346 @@ parquet 并正常写产物，断点由 wrapper 记 `empty.`（`prefix_for_exit(0
 darwin-cleaner 加 `test_allow_empty_keeps_zero_row_output_as_success`。
 文档：README(en/cn)、batch-guide 8.2(en/cn，并修掉英文版重复的 8.2 标题)、
 HANDOFF §4/§11 相应表述。
+
+### §11.24 fetch 任务表改造：分组级展开 + 执行器运行时展开（2026-12-05，用户拍板）
+
+**背景**：当前 `fetch_batch.sh` 的 `expand` 把配置矩阵（source×type）直接展开成扁平任务
+列表，hist/loop 类型按 symbol 展开、截面类型按交易日展开，导致 baostock 单日任务表高达
+17787 行（5924 股票 × 3 个 loop 类型 + 指数 + 截面）。用户判定：**任务表展开粒度错误**，
+日期与 loop（symbol）两个维度不应在规划期展开，应各算一条，到执行器运行时再展开。
+
+**决策 1（任务行格式）**：任务表输出为 `source|cat|type|date_args|item_args|exchange`
+（2026-12-06 用户拍板增加第 6 列 exchange；此前为五列）。其中：
+
+- `cat`：daily|hist|single|meta|snapshot（来自配置 `defaults.*.category`，该字段已存在于
+  `adapter.json`，只是 `match_types` 之前没带出来）；
+- `date_args`：**不展开**，是区间/单日描述（`--date D` 或 `--start-date X --end-date Y`），
+  且每个 type 的 exchange 不同、交易日历不同（SSE/HKEX/NYSE），不能在任务表阶段展开；
+- `item_args`：**不展开**，只放 loop 参数名（`--symbol`/`--index`/`--board-code`），值由
+  执行器运行时 provider 填充；命令行若给了列表（如 `--symbol A,B`）则原样带上；
+- `exchange`：**交易日历名**（SSE/HKEX/NYSE），从配置 `defaults.*.exchange` 取得，
+  `--calendar` 显式值优先；`match_types` 带出该字段（`exchange` 早就在 adapter.json 里，
+  之前 `match_types` 未携带）。执行器 `fetch_expand_dates` 直接用第 6 列，不再从 type
+  名前缀推测——避免新增不按 `stock_us_*`/`stock_hk_*` 命名的 type 静默用错日历；
+  仅在任务行缺第 6 列（旧任务表）时回退到 `calendar_for_type`；
+- snapshot 类型无 loop、无额外参数（数据文件带 `{datex_c}` 时间戳路径，天然唯一），
+  item_args 为空。
+
+行示例：`baostock|hist|stock_hist|--start-date 1990-12-19 --end-date 2026-12-04|--symbol|SSE`。
+
+**决策 2（日期逻辑）**：任务表展开前统一处理日期。
+
+- `--date D` 与 `--start-date/--end-date` **互斥**（wrapper 已有检查）；
+- `--date` 默认最近交易日（按 type 的交易所日历）；
+- `--start-date` 默认 **1990-12-19**（上证开盘日）；
+- `--end-date` 默认**上一个交易日**；
+- 区间日期**从最新往旧排**（limit-outer 要取最新 N 个）；
+- `--date D[,D2,...]` 逗号列表合法：**原样透传**进 date_args（`--date D1,D2`），
+  不经过日历展开——显式日期是用户已确认的，逗号列表不是日历可解析的单日期
+  （实现时发现并修复：此前会把整个列表当单日期传给 calendar 崩溃）。hist 类型
+  配 `--date` 同样透传，执行器按单日 outer 逐日展开。
+
+**决策 3（执行器运行时展开）**：`fetch_batch.sh` 执行器**逐条按任务行展开**（按 source
+分组、组内 type 串行），对每行：
+
+```
+dates = 展开 date_args（按任务行 exchange 日历 / --date 列表，最新→旧）
+outer_cnt = 0
+for date in dates:                    # ── outer 循环 ──
+  items = 展开 item_args（provider / 命令行列表）
+  date_hit = 0; inner_cnt = 0
+  for item in items:                  # ── inner 循环 ──
+    if item 已 done: continue         # done 检查只在 inner 层
+    inner_cnt += 1
+    if inner_cnt > limit_inner: break
+    wrapper 执行（--date D [--item]）
+    if 结果不是 skip/processed: date_hit += 1
+  if date_hit > 0: outer_cnt += 1     # outer 计数在循环底部
+  if outer_cnt >= limit_outer: break
+```
+
+**outer 计数放循环底部、以 inner 实际抓取过为准**——这样已抓完的日期自动不占
+`limit-outer` 额度，「数着数着」就被跳过（用户两次修正：先改为无 done 检查只计数，
+再改为底部计数+date_hit 判定）。done 检查**只在 inner 层**。
+
+**决策 4（--limit 映射，对齐 old-fetch）**：
+
+- `--limit N` 按 cat 默认映射：daily/single/snapshot → **outer**（最新 N 个交易日，
+  跳过不计）；hist/meta → **inner**（loop 次数）；
+- 显式 `--limit-outer N`（日期数）/ `--limit-inner N`（loop 次数）**优先于** `--limit`
+  默认映射（old-fetch `cli_resolve_limits` 同款：显式 > 默认）；
+- **skip（已 done）一律不计入 limit**。
+
+**决策 5（其他）**：
+
+- `--cat`/`--no-cat` 过滤：复用 `comma_has`/`comma_rejects` 机制，取值
+  daily|hist|single|meta|snapshot；
+- `--board-code` **不是** fetch_batch 的静态参数——它是 adapter/type 级动态参数，由
+  配置 `cli_args` 声明（如 zzshare `stock_ths_board_members_meta` 的
+  `cli_args=["date","board_kind","board_code"]`），fetch_batch 只把配置 `cli_args`
+  透传进 item_args 列，不硬编码；wrapper 已支持 `--board-code`；
+- snapshot 的 `--moment` **不存在**（用户原先记忆有误）：新代码 snapshot 是带 `--date`
+  的截面类型（`stock_snapshot` merge defaults.daily、无 loop）；真正带动态参数的是
+  zzshare board 系列（`--board-kind`/`--board-code`）；
+- 边界（待用户确认）：inner 结果 **fail.** 也算 date_hit（失败也是尝试过），只有
+  skip./processed 不算——避免持续失败的日期永远卡住 outer 额度。
+
+**决策 6（SUMMARY 计数语义，2026-12-05 实现时拍板）**：`SUMMARY total` 统计的是
+**执行器实际执行的单元数**（= done + empty + skip + fail + other），不是任务表行数——
+任务行是分组级的（一行含多个日期/多个 item），而 done/skip/fail 是单元级的，total 必须
+与它们同维度才能对得上账。per-source 的 `SUMMARY source=...` 与全局 `SUMMARY` 均为
+单元口径。
+
+**改动文件**：`scripts/lib/batch.sh`（match_types 加 cat/exchange 列、expand 改六列分组级
+输出、日期默认值、calendar_for_exchange）；`scripts/fetch_batch.sh`（加 --date/--cat/
+--no-cat/--limit/--limit-outer/--limit-inner；执行器改逐行运行时展开：按第 6 列 exchange
+日历/列表、done 跳过 inner、limit 计数；SUMMARY total 改单元口径）；
+`scripts/fetch_wrapper.sh` **不改**（已支持全部参数）；`tests/`（--print-tasks 断言改六列
+格式；执行器展开/limit/skip/日历用例）。
+
+### 11.25 clean_batch 改为全局扁平调度（2026-12-06，用户拍板）
+
+用户判定：clean_batch 按 source 分组、组内串行**不必要**，old-fetch 的扁平
+`worker_run --max-parallel N` 全局并行更好。已实施：
+
+- 删除 `run_group` / 组循环；整个 `TASKS_FILE` 直接交给 `dfx::worker::run`，
+  `--jobs` = **全局并行单元数**（不再是每源一个串行组）；
+- handler 写 per-unit `unit.<task_id>.out` + `.meta` 旁路文件，不再多 worker 并发
+  写同一 `$src.agg`；主进程 wait 后统一聚合，保留 `SUMMARY source=...` 与全局
+  `SUMMARY`（口径不变）；缺 WRAPPER_RESULT 的崩溃单元计入 `other`；
+- 取舍：rate_limit 是进程本地的，全局并行下同 source 不再严格串行（old-fetch
+  同款行为）；`fetch_batch` 仍按 source 分组串行，不受影响；
+- 澄清（重要）：此前报告的 `clean_batch.sh` L127「管道退出码 bug」**不成立**——
+  脚本 `set -uo pipefail`，`grep` 无匹配时管道状态为 1，fallback 正常写入；
+  bash 实测确认。clean_batch 无需为该结论改代码。
+- 验证：`test_clean_batch.py` 9 passed（新增 `test_batch_runs_units_in_flat_global_pool`，
+  复制脚本树 + stub wrapper 时间线证明 3 单元在 `--jobs 3` 下真实重叠）。
+
+## 12. select 阶段实现（2026-12-06）
+
+### 12.1 范围与机制（用户拍板，逐项确认）
+
+- **范围**：当时仅 select（多源合并 → `data/select/{date}/{ct}/`）。derive 未实现：
+  引擎拒绝 `--stage 2`，`config/derive.d/` 仅作骨架（原 `select.d/` 改名而来），batch 留好
+  独立阶段接口。**（此节为 2026-12-06 上午快照；derive 当日下午已实现，现状见 §13。）**
+- **复用**：切片缓存读取（duckdb 按日期切片，先 `slice_hist.sh`，缺缓存 exit 7）；
+  多源合并用 darwin-merger 加权语义；输出含 `_confidence` 列；dtype 照 duckdb 规范化
+  （converter 从 clean 契约 `types` 表查，`cleaner.clean_type.base.types`）。
+- **机制不变**：select 只吃缓存不回退 symbol 文件；done 前缀四元组
+  done./empty./skip./fail.；`--overwrite` 下输出字节相同则不重写（result-comparison
+  suppression，旧版语义）；输出存在且无 `--overwrite` → exit 6。
+
+### 12.2 Python 引擎层（`src/darwin_fetcher/selector.py` + `share/select.py`）
+
+- `darwin-select` 控制台入口（镜像 `share/clean.py`），249 项离线单测全绿。
+- `_unify_dtypes` 改从合并契约 `types` 表读 converter（`type_def.converter or spec.converter
+  or "numeric"`），不再类型名推断——修过一处名字错位（`CacheUnavailableError` →
+  `UnsupportedError`，exit 7）与一处恒假 stage 守卫。
+- 输出列序：symbol / trade_date 为 object，trade_status int8，数值 float64，`_confidence`
+  object；manifest 含 sources / field_source_usage / conflicts / confidence_counts /
+  lineage_count / cache 块。
+
+### 12.3 切片缓存（`scripts/utils/slice_parquet.py` + `slice_hist.sh`）
+
+- duckdb 排序（可溢出到 `SLICE_SCRATCH_DIR`，默认 `/tmp`）→ 每日期流式写出 +
+  `_slice.json` marker（schema v2：`src_max_mtime_ns` + `rows_by_date`）。新鲜度=严格相等：
+  max 文件 mtime == `src_max_mtime_ns` 则跳过。
+- 退出码：0 成功 / 1 自检失败 / 2 参数错误 / 4 快照移动 / 5 无输入 / 7 锁被占 / 130 中断。
+- 实测：真实 clean 数据 2 个 range 目录 → 5+2 日期缓存；重跑 `nothing to slice (2 already
+  up to date)`。
+- **MSYS 坑**：`TMPDIR` 是 Windows 路径，`rm` 会触发宿主 safe-delete 钩子；scratch 一律
+  走 POSIX `/tmp`（`SLICE_SCRATCH_DIR` / `DARWIN_SH_TMPDIR` / `TMPDIR` 三处）。
+
+### 12.4 Shell 编排层（select_batch / select_wrapper / select_done / 两个 scan）
+
+- `select_batch.sh`：E 侧 `clean_parquet_scan.py`（date DESC, ct ASC，range date_key 按
+  SSE 日历展开）+ D 侧 `select_done_scan.py`（fail.→0、skip.→SKIP_MTIME 哨兵）→ 单遍
+  awk diff → `dfx::worker::run` 全局扁平调度（对齐 clean_batch §11.25，`--jobs` = 全局
+  并行单元数）。
+- **关键 bug 与修复**（本阶段踩坑，务必保留）：
+  - awk 变量名 `END` 与 gawk 内置冲突 → 改 `E_END`；
+  - Git Bash `/d/...` 路径 Windows Python 解析成 `D:\d\...` → `ROOT` 转 `D:/...`；
+  - **D 侧为空时 `NR==FNR` 失效**（空文件不消耗 NR，第二文件上仍相等，diff 静默全空）
+    → 改用 `FILENAME == DFILE` 分发；
+  - Windows Python stdout CRLF 混入 TSV → `sed 's/\r$//'` 清洗。
+- `select_wrapper.sh`：fresh gate（`input_latest_mtime` == 当前 max clean mtime）→ 调
+  `darwin-select --overwrite`（stale 必重跑）→ 按退出码写 done./empty./skip./fail.；
+  exit 7 → 该 ct 拉黑（quarantine），本批剩余 date 直接 skip，避免逐日撞同一堵墙。
+- `select_done.sh`：checkpoint 契约与 clean 同构；`dfx::select::is_fresh` 对
+  done./empty. 做 mtime 严格相等、skip. 恒终态、fail. 恒重试。
+- Stage 0：跑 worker 前先对涉及 ct 跑一次 `slice_hist.sh --clean_type ...`（up-to-date
+  时只是扫目录；缺缓存不阻断，由 exit 7 + quarantine 兜底）。
+
+### 12.5 测试与验证
+
+- 新增 `tests/integration/test_select_batch.py`（7 用例，stub darwin-select）：
+  print-tasks 全列 / 建 done + 幂等 / check / --all --limit / newer 仅重跑旧单元 /
+  fail 落盘 exit 1 / exit 7 quarantine。
+- 全量离线：unit+contract+select_batch = 261 passed；clean 集成 41 passed；
+  contract `test_utf8_lf_source_files` 修一处 `slice_parquet.py` marker 缺 `newline="\n"`
+  （Windows 下写出 CRLF 被扫到）。
+- 真实验证：`select_batch.sh --clean-type stk_ohlcv` 9 单元全 done（含 `_confidence`、
+  manifest 完整）；幂等重跑 `nothing to do`；`--all --limit 1` / `--date` 组合正确。
+- **测试偶发**：stub 用 `>>` 追加共享 calls 文件，Windows 并行丢行 → 相关用例 `--jobs 1`。
+
+## 13. derive 阶段实现（2026-12-06，权威）
+
+### 13.1 范围与机制（沿用 §12 用户拍板，未改机制）
+
+- **目标**：从 Stage 1 的 `data/select/{date}/{ct}/` 派生 `stk_close` 等类型，输出仍落
+  `data/select/{date}/{ct}/`（与 Stage 1 同目录结构，manifest 中标注来源）。
+- **配置**：原 `select.d/` 已改名 `config/derive.d/`，作为 derive 阶段配置；
+  `config.derive_contract(ct)` 依据 `depends_on` 判定路由：非空 → derive，否则 select。
+- **路由门禁**：`darwin-select --stage N` 传入值必须与契约实际 stage 一致，否则 exit 2；
+  不传 `--stage` 时由契约自动选择。Stage 1 行为不受影响。
+- **用户约束**：复用 pypi 发布的 `darwin-*` 库，不轻易改机制，改前先问，避免冗余代码。
+
+### 13.2 Python 引擎层（`src/darwin_fetcher/derive.py` + `selector.py`）
+
+- **公式编译**：三段正则替换 + 占位符（长占位符优先展开，避免短名前缀误替换）→
+  受限 `eval`；globals 白名单 `{"__builtins__": {}, "pd", "np", "abs"}`，
+  局部变量只有 `_self` / `_deps`。字段依赖顺序由 `topo_sort_fields` 拓扑排定。
+- **依赖对齐**：`_resolve_prev_trade_date` 用 `darwin_calendar` 把 lag1 映射到前一交易日；
+  `_align_deps` 按 symbol 对齐 lag0/lag1，symbol 级缺失 → NaN + `is_first` 标记。
+- **异常语义（对齐 old-fetch，实测修正）**：
+  - `FormulaError(FetchError)` → **exit 1**（业务失败，可重跑）；
+  - `DeriveSkipError(SkipError)` → **exit 5**（无可用基表，跳过）；
+  - 对照 old-fetch：SelectorConfigError→2、DataNotFound→5、OutputExists→6、
+    CacheUnavailable→7、其他→1。
+- **`DeriveResult`** 返回 `formula_map` / `expect_zero_map` / `first_row_policy` /
+  `on_prev_missing`，供 manifest 与诊断使用。
+- **`selector._run_derive`**（引擎内部分支，对外统一称 derive）：`--check` 输出
+  `{"is_derived": true, ...}` 的契约 JSON；正常路径 derive() → 排序 → manifest →
+  输出抑制（--overwrite 下字节相同不重写）→ 打印 `SELECT_RESULT ... {"stage": 2, ...}`；
+  select check JSON 加 `"is_derived": false`。
+
+### 13.3 derive done 契约（`scripts/lib/derive_done.sh` + 两个 scan）
+
+- 路径 `data/done/derive/{date}/{prefix}{ct}.json`，四前缀 done./empty./skip./fail.，
+  镜像 `select_done.sh`；记录中 `"stage": "derive"`。
+- **freshness 基准是 deps 的 max mtime（不是 clean 输入 mtime）**，字段名仍为
+  `input_latest_mtime`，由 `derive_deps_scan.py` 提供。
+- `derive_deps_scan.py` 输出 `{ct}\t{exchange}\t{dep_ct}\t{lags}\t{source}`；
+  实测 `stk_close SSE stk_adj 0,1 0` + `stk_close SSE stk_ohlcv 0,1 1`。
+- `derive_done_scan.py`：fail.→0、skip.→SKIP_MTIME 哨兵（253402300799）、done.→记录值；
+  date DESC + ct ASC。
+
+### 13.4 Shell 编排（`derive_batch.sh` + `derive_wrapper.sh` + `derive_task_scan.py`）
+
+- `derive_task_scan.py`：derive 差异集。候选日期 = **source 基表的 select-done 日期覆盖**
+  （派生 ct 的 domain 由基表定义）；`max_dep_mtime` = 所有 `(dep_ct, lag)` 的 select-done
+  mtime 最大值（lag1 经 `darwin_calendar` prev-trade-date 映射，首交易日无 lag1 则该项
+  不贡献 mtime）；对比 derive-done 记录，无记录或 deps 更新则列入差异集。
+  注意：必须先 `fetcher_config.load_config()` 才有依赖配置。
+- **derive 串行执行**：派生 ct 的依赖可能是另一个派生 ct 的输出，存在 DAG 依赖；
+  `derive_batch.sh` 的 ct-ASC 任务扫描是一级 DAG 的弱拓扑序，因此 derive 不用全局并行
+  池，按 diff 顺序逐个跑；单个 fail 继续、累计到 130 中断。
+- `derive_wrapper.sh`：镜像 `select_wrapper.sh`，门禁变量换成
+  `DEPS_LATEST_MTIME`（对比 done 的 `input_latest_mtime`，相等 → fresh，exit 6）；
+  共用 `DARWIN_SELECT_BIN`。
+- **`select_batch.sh` 与 `derive_batch.sh` 各自独立**（2026-12-06 重构）：select batch
+  只做多源合并，derive batch 单独调度；去掉 `--no-derive` / `--derive-only`。
+  SUMMARY 分别为 `SUMMARY (select)` / `SUMMARY (derive)`；`--check` 各自输出 diff set。
+
+### 13.5 测试与验证
+
+- `tests/unit/test_derive.py`（18 用例）：`TestCompileFormula`（6）+ `TestEvaluateFormula`（4）
+  + `TestTopoSort`（2）+ `TestDeriveEndToEnd`（6），全绿。
+- `tests/integration/test_select_batch.py` 含 `TestDeriveBatch` 4 用例：
+  derive 落盘 / 幂等 / deps 移动重跑 / fail 路径；select 7 用例 + derive 4 用例共 11 项，
+  分别调用 `select_batch.sh` / `derive_batch.sh`。
+- 真实数据冒烟：`stk_adj` 缺失时 exit 1（FormulaError），无基表 exit 5；合成数据验证
+  11-30 fail（lag1 的 11-27 缺）、12-01/12-02 done，重跑被 done 门禁拦住（exit 6）；
+  wrapper fresh/mismatch 语义正确；真实 derive 输出 5225 行。
+- **分批离线回归 410 项全绿**（Windows 全量会超时，按批跑）：
+  unit+contract+select_batch=284、clean_batch+clean_consumer=18、
+  clean_event_consumer=6、clean_scripts=17、test_scripts=64（9m22s）、
+  fetch_pipeline+三个 collect 测试=21；`test_live_baostock` 带 live 标记未跑。
+
+### 13.6 踩坑（保留，勿踩第二遍）
+
+- **空 dep 与文档不符**：old-fetch `_align_deps` 对整文件缺失的依赖返回**无列** DataFrame
+  （不是"全 NaN"），formula 引用该列必然 KeyError → FormulaError（exit 1）。
+  `on_prev_missing` 文档写"均为 NaN"与实现不符；symbol 级缺失才是 NaN + `is_first`。
+  单元测试据此拆成两个用例：整 t-1 目录缺失 → FormulaError（消息含 `stk_ohlcv@lag1`）；
+  部分 symbol 缺失 → NaN + is_first。
+- **fixture 必须构造恒等式**：`stk_close(t0) = close_prev * adj0 / adj1`，不是
+  `close(t0) * adj(t0)`；早期 fixture 数学写错导致"正确代码测出错误结果"。
+- `config.load_config()` 不接受 root 参数；`derive_task_scan.py` 的 `main()` 内必须先加载
+  配置，否则依赖表为空。
+- `deps_fingerprint` 由公开名改为私有 `_deps_fingerprint` 时须同步从 `__all__` 移除。
+- Windows safe-delete 钩子会拦 `mktemp` 生成的临时路径，测试改用项目相对路径
+  （`.tmp_dtest/`）。
+- SUMMARY 文案：`SUMMARY (select) total=...` / `SUMMARY (derive) total=...`，
+  与旧 `SUMMARY total=...` 不同，断言需同步。
+
+---
+
+## 14. 清洗契约补全与快照日期补列（2026-12-06，权威）
+
+> 详细调研与字段矩阵：`docs/derived-and-clean-contracts-proposal.md`。
+
+### 14.1 用户拍板的两个原则
+
+1. **衍生字段不剥离**：derive 从客观字段**独立计算**同一指标，用现有 `expect_zero`
+   与源字段做差值对比确认（双算校验），不删 clean output 的源字段。
+2. **量比 lag2-5 暂缓**：滚动窗口更适合入库后用 SQL
+   `AVG(volume) OVER (... ROWS BETWEEN 5 PRECEDING AND 1 PRECEDING)` 计算；
+   `darwin-fetcher` 无入库阶段（`marketdb` 只是 fuyao 调研工具），不扩展 derive 引擎。
+
+### 14.2 新增 6 个 clean.d 契约（覆盖 7 个此前无映射的 fetch type）
+
+| 契约 | fetch type | 字段依据 |
+|---|---|---|
+| `stk_us_profile` | finzdata.stock_us_profile + yfinance.stock_us_info | 真实 189 列 parquet 取稳定子集 |
+| `stk_us_fundamentals` | finzdata.stock_us_fundamentals | SEC XBRL 长表 |
+| `stk_us_code_meta` | massive.stock_us_code_meta | Polygon tickers 字段（fetch 中 disabled） |
+| `stk_1m_us` | yfinance.stock_us_1m | 仿 stk_5m（fetch 中 disabled） |
+| `stk_us_actions` | yfinance.stock_us_actions | Date/Dividends/Stock Splits/Capital Gains |
+| `stk_us_financials` | yfinance.stock_us_financials | 年报三表长表 |
+
+3 个 `cleaners/*.json` 同步加 `outputs`/`mapping`/`context`；所有配置的 fetch type
+现在都有清洗映射。字段用规范 snake_case，源字段名由 cleaner 映射
+（`longName→name`、`T→symbol`、`Dividends→dividend` 等）。
+
+### 14.3 快照类 trade_date 补列（用户确认的小机制扩展）
+
+快照 parquet 无 `trade_date` 列，run day 在 done 记录 `data_path` 的日期目录里。
+- `_common.py` 新增 `unit_fill_trade_date`（通用，仿 `unit_fill_symbol`），
+  最初追加到 `SOURCE_MIDDLEWARES` 末尾（**不改既有注册顺序**）——该位置已在 §14.5 调整；
+- `cleaner.resolve_context` 支持特殊来源 `data_path_run_day`，从 data_path /
+  manifest_path 提取 8 位 YYYYMMDD 段；
+- 4 个快照类型声明 `context.trade_date = data_path_run_day`。
+
+真实数据验证：`stock_us_info/AAPL.parquet`（189 列）`--check` 输出
+`stk_us_profile` 1 行 14 列，trade_date=20261204，`degraded=false`。
+公式字段（change/change_pct/amplitude）因 base 继承产生 6 条 warning（缺 close 等列），
+不影响输出正确性。
+
+### 14.4 验证与踩坑
+
+- `tests/unit` + `tests/contract` + `tests/integration/test_select_batch.py`：284 passed；
+- clean 集成：clean_batch+clean_consumer 18、clean_event_consumer+clean_scripts 23；
+- 测试预期同步：`test_clean_scripts.py::test_no_mapping_writes_skip` 与
+  `test_cleaner.py::test_run_clean_skips_unmapped_type` 原用 `stock_us_profile` 测无映射，
+  现改用一个**故意不存在的 type**（如 `stock_us_unmapped_type`），因为所有配置 type 都有映射了。
+
+### 14.5 trade_date 填充合并（消除重复，用户确认「最干净方案」）
+
+审查发现 `unit_fill_trade_date` 与两个源专属 filler 重复：
+`fuyao_fill_trade_date` 与其逻辑完全相同且排在它**之后**（order=16 组内按注册先后），
+是死代码；`ftshare_fill_trade_date` 的「从 unit 取日期」分支也由通用 filler 覆盖。
+按用户确认的最干净方案合并（本次**改了注册顺序**，属用户明确授权的机制调整）：
+
+- `unit_fill_trade_date` 成为**唯一的 unit 常量入口**，与 `unit_fill_symbol` 一起
+  注册在 order=16 组**最前**，声明 unit 日期的来源（fuyao/ftshare 的 `unit`、
+  yfinance/finzdata 快照的 `data_path_run_day`）全部由它填；
+- `ftshare_fill_trade_date` 只保留 `ts_millis`（UTC+8）派生，hist 类型用；列已存在即
+  no-op，于是 snapshot 的 unit 日期（而非采集时刻 ts_millis）胜出；
+- **删除整个 `middlewares/fuyao.py`**（文件里仅那一个冗余 filler）；
+  `fuyao.json` 的 `context.trade_date = unit` 保留，由通用 filler 消费；
+- `__init__.py` 文档/注册/`__all__`/`EXTRA_READ_COLUMNS` 同步；`cleaner.py` 的注释同步。
+
+执行顺序（实测 registry）：`unit_fill_symbol` → `unit_fill_trade_date` →
+`ftshare_fill_trade_date` → `massive_fill_trade_date` → `yfinance_fill_trade_date`，
+`yfinance_flatten_columns`(order=8) 仍最先。验证：`test_cleaner.py` 31 passed。

@@ -1,6 +1,6 @@
 {
   "mount": "adapter.yfinance",
-  "help": "Yahoo Finance fetch type -> clean type mapping. Only types with an existing contract are mapped; actions/financials/info have no clean contract and are skipped. stock_us_daily has MultiIndex column labels flattened by yfinance_flatten_columns middleware.",
+  "help": "Yahoo Finance fetch type -> clean type mapping. All fetch types mapped (2026-12-06); stock_us_daily/hist have MultiIndex columns flattened by yfinance_flatten_columns middleware.",
   "clean": {
     "field": {
       "mapping": {
@@ -14,13 +14,82 @@
     },
     "types": {
       "stock_us_daily": {
-        "outputs": ["stk_ohlcv_us"],
-        "mapping": { "merge": "${this.clean.field.mapping}" }
+        "outputs": [
+          "stk_ohlcv_us"
+        ],
+        "mapping": {
+          "merge": "${this.clean.field.mapping}"
+        }
       },
       "stock_us_hist": {
-        "outputs": ["stk_ohlcv_us"],
-        "context": { "symbol": "unit" },
-        "mapping": { "merge": "${this.clean.field.mapping}" }
+        "outputs": [
+          "stk_ohlcv_us"
+        ],
+        "context": {
+          "symbol": "unit"
+        },
+        "mapping": {
+          "merge": "${this.clean.field.mapping}"
+        }
+      },
+      "stock_us_1m": {
+        "outputs": [
+          "stk_1m_us"
+        ],
+        "context": {
+          "symbol": "unit"
+        },
+        "mapping": {
+          "merge": "${this.clean.field.mapping}"
+        }
+      },
+      "stock_us_actions": {
+        "outputs": [
+          "stk_us_actions"
+        ],
+        "context": {
+          "symbol": "unit"
+        },
+        "mapping": {
+          "Date": "ex_date",
+          "Dividends": "dividend",
+          "Stock Splits": "split_ratio",
+          "Capital Gains": "capital_gain"
+        }
+      },
+      "stock_us_financials": {
+        "outputs": [
+          "stk_us_financials"
+        ],
+        "context": {
+          "symbol": "unit",
+          "trade_date": "data_path_run_day"
+        },
+        "mapping": {
+          "merge": "${this.clean.field.mapping}"
+        }
+      },
+      "stock_us_info": {
+        "outputs": [
+          "stk_us_profile"
+        ],
+        "mapping": {
+          "longName": "name",
+          "shortName": "short_name",
+          "sector": "sector",
+          "industry": "industry",
+          "country": "country",
+          "state": "state",
+          "exchange": "exchange",
+          "currency": "currency",
+          "website": "website",
+          "fullTimeEmployees": "employees",
+          "marketCap": "market_cap",
+          "longBusinessSummary": "description"
+        },
+        "context": {
+          "trade_date": "data_path_run_day"
+        }
       }
     }
   }

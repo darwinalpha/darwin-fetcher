@@ -1,10 +1,12 @@
 {
   "mount": "adapter.massive",
-  "help": "Massive (Polygon.io) fetch type -> clean type mapping. Only types with an existing contract are mapped; stock_us_code_meta is disabled in fetch and has no clean contract.",
+  "help": "Massive (Polygon.io) fetch type -> clean type mapping. All enabled fetch types mapped (2026-12-06); stock_us_code_meta is superseded by darwin-symbols and disabled in fetch.",
   "clean": {
     "types": {
       "stock_us_daily": {
-        "outputs": ["stk_ohlcv_us"],
+        "outputs": [
+          "stk_ohlcv_us"
+        ],
         "mapping": {
           "T": "symbol",
           "o": "open",
@@ -16,8 +18,12 @@
         }
       },
       "stock_us_hist": {
-        "outputs": ["stk_ohlcv_us"],
-        "context": { "symbol": "unit" },
+        "outputs": [
+          "stk_ohlcv_us"
+        ],
+        "context": {
+          "symbol": "unit"
+        },
         "mapping": {
           "o": "open",
           "h": "high",
@@ -25,6 +31,15 @@
           "c": "close",
           "v": "volume",
           "vw": "amount"
+        }
+      },
+      "stock_us_code_meta": {
+        "outputs": [
+          "stk_us_code_meta"
+        ],
+        "mapping": {
+          "ticker": "symbol",
+          "currency_name": "currency"
         }
       }
     }

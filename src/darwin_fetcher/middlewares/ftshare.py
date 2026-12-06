@@ -15,20 +15,18 @@ EXTRA_READ_COLUMNS: Tuple[str, ...] = ("ts_millis",)
 def ftshare_fill_trade_date(
     df: pd.DataFrame, ctx: CleanContext, params: Mapping[str, Any]
 ) -> pd.DataFrame:
-    """Fill ``trade_date`` when the raw frame has no such column.
+    """Derive ``trade_date`` from ``ts_millis`` (行情时间戳, UTC+8) for hist types.
 
-    - ``params["trade_date"]`` (from the fetch unit) is the trading day for
-      snapshot types: their ``ts_millis`` is the *capture* instant, not the
-      session day (verified: 20261127 snapshot -> ts_millis = 20261201).
-    - otherwise derive from ``ts_millis`` (行情时间戳, UTC+8), as old-fetch did
-      for hist types.
+    Unit-keyed snapshots declare ``context.trade_date = unit`` and are filled
+    by the source-agnostic ``unit_fill_trade_date``, which runs first: their
+    ``ts_millis`` is the *capture* instant, not the session day (verified:
+    20261127 snapshot -> ts_millis = 20261201). By the time this runs the column
+    is already set, so the guard keeps the unit value. All that remains here is
+    the vendor-specific timestamp conversion old-fetch did for hist types.
     """
     if params.get("source") != "ftshare" or "trade_date" in df.columns:
         return df
-    unit_date = params.get("trade_date")
-    if unit_date is not None:
-        df["trade_date"] = unit_date
-    elif "ts_millis" in df.columns:
+    if "ts_millis" in df.columns:
         df["trade_date"] = (
             pd.to_datetime(df["ts_millis"], unit="ms", utc=True)
             .dt.tz_convert("Asia/Shanghai")

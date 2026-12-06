@@ -1,0 +1,43 @@
+{
+  "help": "美股公司档案清洗契约（yfinance.info / finzdata.profile 共用）",
+  "stk_us_profile": {
+    "enabled": true,
+    "help": "美股公司档案快照。规范字段名，源字段名由各 cleaner 映射（yfinance.longName → name、finzdata.name → name）。快照以 run day (datex_c) 作为 trade_date。字段依据 yfinance Ticker.info 实测 189 列取的稳定子集。",
+    "output": [
+      "symbol",
+      "trade_date",
+      "name",
+      "short_name",
+      "sector",
+      "industry",
+      "country",
+      "state",
+      "exchange",
+      "currency",
+      "website",
+      "employees",
+      "market_cap",
+      "description"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "name": { "type": "str", "help": "公司全称" },
+      "short_name": { "type": "str", "help": "公司简称" },
+      "sector": { "type": "str", "help": "板块" },
+      "industry": { "type": "str", "help": "行业" },
+      "country": { "type": "str", "help": "国家" },
+      "state": { "type": "str", "help": "州/省" },
+      "exchange": { "type": "str", "help": "交易所代码" },
+      "currency": { "type": "str", "help": "计价货币" },
+      "website": { "type": "str", "help": "公司官网" },
+      "employees": { "type": "int", "help": "全职员工数" },
+      "market_cap": { "type": "float", "help": "总市值（源端快照，供派生契约校验）" },
+      "description": { "type": "str", "help": "公司简介" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

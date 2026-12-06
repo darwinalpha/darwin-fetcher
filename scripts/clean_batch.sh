@@ -5,9 +5,10 @@
 # Scans the fetch done tree (data/done/fetch) with a stat-only mtime join
 # (find -printf '%T@' + awk, no JSON parsing — scales to hundreds of
 # thousands of records) and selects units that NEED cleaning (no clean
-# checkpoint, or the checkpoint is older than the fetch record). Groups
-# them by source and runs each group through the unified worker: sources
-# in parallel, units within one source strictly serial.
+# checkpoint, or the checkpoint is older than the fetch record). The flat
+# unit list runs through the unified worker with GLOBAL bounded concurrency
+# (old-fetch semantics): --jobs is the total number of parallel units, not
+# a number of per-source serial groups.
 # Contract/rule changes are NOT detected by freshness (hash-only gate) or
 # by the mtime scan — re-drive them with --all — see lib/clean_done.sh.
 #
@@ -103,79 +104,89 @@ done < "$TASKS_FILE"
 
 # shellcheck disable=SC2206  # word splitting is intentional here
 SOURCES=($(cut -d'|' -f2 "$TASKS_FILE" | sort -u))
-GROUP_COUNT=${#SOURCES[@]}
-dfx::log "CLEAN-BATCH sources=[${SOURCES[*]}]: $UNITS units in $GROUP_COUNT group(s), jobs=$JOBS, mode=$([ "$ALL" -eq 1 ] && echo all || echo stale)"
+dfx::log "CLEAN-BATCH sources=[${SOURCES[*]}]: $UNITS units, flat jobs=$JOBS, mode=$([ "$ALL" -eq 1 ] && echo all || echo stale)"
 [ "$UNITS" -eq 0 ] && { dfx::log "nothing to do"; exit 0; }
 
-# ---- 2. one serial group per source, groups run through worker_run ----
+# ---- 2. flat global worker: all units share one bounded pool (old-fetch) ----
 # skip codes 5 (no mapping / skipped) and 6 (fresh at wrapper time) are not
 # failures; no max-failures so one broken unit cannot abort the sweep.
 clean_unit_handler() {  # <task_id> <task_line>
   local task_id="$1" line="$2"
-  local src rel extra_args=()
-  IFS='|' read -r _ src rel <<< "$line"
+  local unit src rel extra_args=()
+  IFS='|' read -r unit src rel <<< "$line"
 
   [ "$ALL" -eq 1 ]     && extra_args+=(--overwrite)
   [ "$DRY_RUN" -eq 1 ] && extra_args+=(--dry-run)
   [ "$CSV" -eq 1 ]     && extra_args+=(--csv)
 
-  local out="$RESULTS_DIR/group.${src}.${task_id}.out"
+  # Per-unit output + metadata sidecar: no shared aggregate file, so parallel
+  # workers can never interleave results. The main tier aggregates after wait.
+  local out="$RESULTS_DIR/unit.${task_id}.out"
+  printf '%s|%s\n' "$src" "$unit" > "$RESULTS_DIR/unit.${task_id}.meta"
   bash "$WRAPPER" --fetch-done "$rel" --root "$ROOT" \
     "${extra_args[@]}" > "$out" 2>&1
-  local rc=$?
-
-  if ! grep -a '^WRAPPER_RESULT' "$out" | tail -1 >> "$RESULTS_DIR/$src.agg"; then
-    printf 'WRAPPER_RESULT\t-\t-\t%s\n' "$task_id" >> "$RESULTS_DIR/$src.agg"
-  fi
-  return "$rc"
+  return $?
 }
 export -f clean_unit_handler
 export WRAPPER ROOT RESULTS_DIR ALL DRY_RUN CSV
 
-run_group() {  # <source>
-  local src="$1" group_file="$RESULTS_DIR/$src.tasks"
-  : > "$RESULTS_DIR/$src.agg"
-  grep -F "|$src|" "$TASKS_FILE" > "$group_file"
-  declare -A STATS=()
-  dfx::worker::run "$group_file" clean_unit_handler 1 STATS "5,6"
-  local rc=$?
-  dfx::log "WORKER source=$src total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$rc"
-}
-
-GPID=0
-for src in "${SOURCES[@]}"; do
-  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do
-    sleep 0.2
-  done
-  run_group "$src" &
-done
-wait
+declare -A STATS=()
+dfx::worker::run "$TASKS_FILE" clean_unit_handler "$JOBS" STATS "5,6"
+WORKER_RC=$?
+dfx::log "WORKER total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$WORKER_RC"
 
 # ---- 3. aggregate: prefix buckets per source and overall ----
 FAILS=0; DONE=0; EMPTY=0; SKIP=0; OTHER=0
 declare -a FAILED_UNITS=()
+declare -A S_DONE=() S_EMPTY=() S_SKIP=() S_FAIL=() S_OTHER=()
+
+for meta in "$RESULTS_DIR"/unit.*.meta; do
+  [ -f "$meta" ] || continue
+  unit_src="" unit_tag="" code="" prefix=""
+  IFS='|' read -r unit_src unit_tag < "$meta"
+  [ -n "$unit_src" ] || continue
+  out="${meta%.meta}.out"
+  # Capture the grep output first, then parse; a unit that crashed without a
+  # WRAPPER_RESULT line still counts as `other` instead of disappearing.
+  wres="$(grep -a '^WRAPPER_RESULT' "$out" | tail -1 || true)"
+  if [ -n "$wres" ]; then
+    IFS=$'\t' read -r _wr code prefix wr_tag <<< "$wres"
+    [ -n "$wr_tag" ] && [ "$wr_tag" != "-" ] && unit_tag="$wr_tag"
+  fi
+  case "$prefix" in
+    done.)
+      DONE=$((DONE + 1))
+      S_DONE["$unit_src"]=$(( ${S_DONE["$unit_src"]:-0} + 1 ))
+      ;;
+    empty.)
+      EMPTY=$((EMPTY + 1))
+      S_EMPTY["$unit_src"]=$(( ${S_EMPTY["$unit_src"]:-0} + 1 ))
+      ;;
+    skip.|processed)
+      SKIP=$((SKIP + 1))
+      S_SKIP["$unit_src"]=$(( ${S_SKIP["$unit_src"]:-0} + 1 ))
+      ;;
+    fail.)
+      FAILS=$((FAILS + 1))
+      S_FAIL["$unit_src"]=$(( ${S_FAIL["$unit_src"]:-0} + 1 ))
+      FAILED_UNITS+=("$unit_tag"); dfx::log::error "FAIL $unit_tag"
+      ;;
+    *)
+      OTHER=$((OTHER + 1))
+      S_OTHER["$unit_src"]=$(( ${S_OTHER["$unit_src"]:-0} + 1 ))
+      FAILED_UNITS+=("$unit_tag"); dfx::log::error "NO-RESULT $unit_tag (exit=$code)"
+      ;;
+  esac
+done
 
 for src in "${SOURCES[@]}"; do
-  s_done=0; s_empty=0; s_skip=0; s_fail=0; s_other=0
-  agg="$RESULTS_DIR/$src.agg"
-  [ -f "$agg" ] || agg="/dev/null"
-  while IFS=$'\t' read -r _ code prefix unit; do
-    [ -n "$prefix" ] || { s_other=$((s_other + 1)); continue; }
-    case "$prefix" in
-      done.) s_done=$((s_done + 1)) ;;
-      empty.) s_empty=$((s_empty + 1)) ;;
-      skip.|processed) s_skip=$((s_skip + 1)) ;;
-      fail.) s_fail=$((s_fail + 1)); FAILED_UNITS+=("$unit"); dfx::log::error "FAIL $unit" ;;
-      *) s_other=$((s_other + 1)); FAILED_UNITS+=("$unit"); dfx::log::error "NO-RESULT $unit (exit=$code)" ;;
-    esac
-  done < "$agg"
-  dfx::log "SUMMARY source=$src total=$((s_done + s_empty + s_skip + s_fail + s_other)) done=$s_done empty=$s_empty skip=$s_skip fail=$s_fail other=$s_other"
-  DONE=$((DONE + s_done)); EMPTY=$((EMPTY + s_empty)); SKIP=$((SKIP + s_skip))
-  FAILS=$((FAILS + s_fail)); OTHER=$((OTHER + s_other))
+  d=${S_DONE["$src"]:-0}; e=${S_EMPTY["$src"]:-0}; s=${S_SKIP["$src"]:-0}
+  f=${S_FAIL["$src"]:-0}; o=${S_OTHER["$src"]:-0}
+  dfx::log "SUMMARY source=$src total=$((d + e + s + f + o)) done=$d empty=$e skip=$s fail=$f other=$o"
 done
 
 dfx::log "SUMMARY total=$UNITS done=$DONE empty=$EMPTY skip=$SKIP fail=$FAILS other=$OTHER"
-if [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
+if [ "$WORKER_RC" -ne 0 ] || [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
   dfx::log::error "FAILED UNITS: ${FAILED_UNITS[*]}"
   exit 1
 fi

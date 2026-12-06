@@ -12,8 +12,10 @@ field_mapping (order=10).
 Only genuinely vendor-shaped rules live here: a timestamp column that must be
 converted with the vendor's own unit/timezone (``ts_millis``, Polygon ``t``,
 yfinance ``Date``) or MultiIndex labels.  Filling a column straight from the
-unit (``symbol``, or a date the rows cannot carry) is source-agnostic and is
-served by ``unit_fill_symbol`` / the source's ``trade_date`` filler.
+unit (``symbol`` or ``trade_date``) is source-agnostic and is served by
+``unit_fill_symbol`` / ``unit_fill_trade_date``.  These two unit-constant
+fillers register *before* the derivation fillers so the declared unit value
+wins; a source filler then no-ops on the already-present column.
 
 ``CleanContext`` carries no business identifiers, so the unit context
 (source + resolved columns) is passed as declarative ``MiddlewareSpec.params``
@@ -35,22 +37,23 @@ from typing import Any, Dict, Mapping, Tuple
 
 from darwin_cleaner import MiddlewareOverride, ReadOptions
 
-from . import ftshare, fuyao, massive, yfinance
-from ._common import unit_fill_symbol
+from . import ftshare, massive, yfinance
+from ._common import unit_fill_symbol, unit_fill_trade_date
 from .ftshare import ftshare_fill_trade_date
 from .massive import massive_fill_trade_date
-from .fuyao import fuyao_fill_trade_date
 from .yfinance import yfinance_fill_trade_date, yfinance_flatten_columns
 
 # Fixed registration order -- see module docstring. The engine executes
-# middlewares in this order; append new sources at the end.
+# middlewares in this order; append new sources at the end. The two unit-constant
+# fillers stay ahead of every derivation filler: a declared unit value wins, and
+# a derivation filler no-ops on the already-present column.
 SOURCE_MIDDLEWARES = (
-    ftshare_fill_trade_date,
     unit_fill_symbol,
+    unit_fill_trade_date,
+    ftshare_fill_trade_date,
     massive_fill_trade_date,
     yfinance_flatten_columns,
     yfinance_fill_trade_date,
-    fuyao_fill_trade_date,
 )
 
 # Columns read directly by middleware rather than by a contract/rule. The
@@ -59,7 +62,7 @@ SOURCE_MIDDLEWARES = (
 EXTRA_READ_COLUMNS: Tuple[str, ...] = tuple(
     dict.fromkeys(
         column
-        for module in (ftshare, massive, yfinance, fuyao)
+        for module in (ftshare, massive, yfinance)
         for column in module.EXTRA_READ_COLUMNS
     )
 )
@@ -108,15 +111,14 @@ __all__ = [
     "READ_ALL_SOURCES",
     "SOURCE_MIDDLEWARES",
     "ftshare",
-    "fuyao",
     "massive",
     "yfinance",
     "ftshare_fill_trade_date",
     "unit_fill_symbol",
+    "unit_fill_trade_date",
     "massive_fill_trade_date",
     "yfinance_flatten_columns",
     "yfinance_fill_trade_date",
-    "fuyao_fill_trade_date",
     "middleware_overrides",
     "read_options_for",
 ]

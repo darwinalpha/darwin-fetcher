@@ -1,0 +1,31 @@
+{
+  "help": "美股年度财务报表清洗契约（yfinance.financials）",
+  "stk_us_financials": {
+    "enabled": true,
+    "help": "美股年报三表（income/balance/cashflow）长表：一个 (报告期, 科目) 一行。yfinance financials 返回列为报告期、行为科目；source 中间件转长表后按本契约字段落地。快照以 run day (datex_c) 作为 trade_date。",
+    "output": [
+      "symbol",
+      "trade_date",
+      "report_date",
+      "statement",
+      "concept",
+      "value",
+      "currency"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending",
+      "report_date": "descending",
+      "concept": "ascending"
+    },
+    "fields": {
+      "report_date": { "type": "date", "help": "财报覆盖期（YYYYMMDD）" },
+      "statement": { "type": "str", "help": "报表类型（income / balance / cashflow）" },
+      "concept": { "type": "str", "help": "科目名" },
+      "value": { "type": "float", "help": "科目数值" },
+      "currency": { "type": "str", "help": "报表货币" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -117,7 +118,7 @@ class TestCleanBatch:
         assert r.returncode == 0 and r.stdout.strip() == ""
 
     def test_batch_cleans_and_aggregates(self, tmp_path, env):
-        # Two baostock dates + one tushare unit, two parallel groups.
+        # Two baostock dates + one tushare unit, one flat global worker pool.
         write_fixture(tmp_path, date_key="20261126")
         write_fixture(tmp_path, date_key="20261127")
         write_tushare_fixture(tmp_path)
@@ -131,6 +132,56 @@ class TestCleanBatch:
         r = run("--root", tmp_path.as_posix(), env=env)
         assert r.returncode == 0
         assert "nothing to do" in r.stderr
+
+    def test_batch_runs_units_in_flat_global_pool(self, tmp_path, env):
+        # Global flat scheduling: --jobs N is the total number of parallel
+        # units, not N per-source serial groups. Prove it with a copied
+        # scripts tree whose clean_wrapper records a start/end timeline.
+        scripts = tmp_path / "scripts"
+        scripts.mkdir()
+        shutil.copytree(SCRIPTS / "lib", scripts / "lib")
+        shutil.copy(BATCH, scripts / BATCH.name)
+        timeline = tmp_path / "timeline.txt"
+        (scripts / "clean_wrapper.sh").write_text(
+            "#!/usr/bin/env bash\n"
+            "set -u\n"
+            'fetch_done=""; while [ $# -gt 0 ]; do\n'
+            '  case "$1" in --fetch-done) fetch_done="$2"; shift 2 ;; *) shift ;; esac\n'
+            "done\n"
+            'tag="$(basename "$fetch_done")"\n'
+            'printf "start %s %s\\n" "$tag" "$(date +%s%N)" >> "$STUB_TIMELINE"\n'
+            "sleep 0.6\n"
+            'printf "end %s %s\\n" "$tag" "$(date +%s%N)" >> "$STUB_TIMELINE"\n'
+            'printf "WRAPPER_RESULT\\t0\\tdone.\\t%s\\n" "$tag"\n'
+            "exit 0\n",
+            encoding="utf-8", newline="\n",
+        )
+        root = tmp_path / "root"; root.mkdir()
+        for day in ("20261125", "20261126", "20261127"):
+            write_fixture(root, date_key=day)
+        e = env.copy()
+        e["STUB_TIMELINE"] = timeline.as_posix()
+        e["DFX_PROJECT_DIR"] = REPO.as_posix()
+        r = subprocess.run(
+            ["bash", (scripts / BATCH.name).as_posix(),
+             "--root", root.as_posix(), "--jobs", "3"],
+            env=e, cwd=str(REPO), capture_output=True, text=True, timeout=600,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "flat jobs=3" in r.stderr
+        assert "SUMMARY total=3 done=3" in r.stderr
+
+        rows: dict[str, dict[str, int]] = {}
+        for line in timeline.read_text(encoding="utf-8").splitlines():
+            mode, tag, ts = line.split()
+            rows.setdefault(tag, {})[mode] = int(ts)
+        assert len(rows) == 3
+        overlap = any(
+            a["start"] < b["end"] and b["start"] < a["end"]
+            for i, a in enumerate(rows.values())
+            for b in list(rows.values())[i + 1:]
+        )
+        assert overlap, f"no parallel overlap: {rows}"
 
     def test_batch_all_ignores_freshness(self, tmp_path, env):
         write_fixture(tmp_path)

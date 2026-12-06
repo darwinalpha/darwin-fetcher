@@ -1,0 +1,36 @@
+{
+  "help": "美股 SEC XBRL 基本面清洗契约（finzdata.fundamentals）",
+  "stk_us_fundamentals": {
+    "enabled": true,
+    "help": "美股基本面长表（一个 concept 一行，按 as_of 快照快照日）；快照以 run day (datex_c) 作为 trade_date，报告期字段保留源语义。不做宽表透视。",
+    "output": [
+      "symbol",
+      "trade_date",
+      "cik",
+      "concept",
+      "value",
+      "unit",
+      "form",
+      "fiscal_year",
+      "fiscal_period",
+      "filed_date"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending",
+      "concept": "ascending"
+    },
+    "fields": {
+      "cik": { "type": "str", "help": "SEC CIK 编号" },
+      "concept": { "type": "str", "help": "XBRL 概念名（如 Revenues）" },
+      "value": { "type": "float", "help": "概念数值" },
+      "unit": { "type": "str", "help": "计量单位（USD / shares / pure）" },
+      "form": { "type": "str", "help": "报表类型（10-K / 10-Q）" },
+      "fiscal_year": { "type": "int", "help": "财年" },
+      "fiscal_period": { "type": "str", "help": "财报期（FY / Q1..Q4）" },
+      "filed_date": { "type": "str", "help": "报送日期（源格式，待实抓确认是否 date）" }
+    }
+  },
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_base.json"]
+}

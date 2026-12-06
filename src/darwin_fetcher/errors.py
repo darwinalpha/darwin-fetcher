@@ -14,6 +14,7 @@ from .constants import (
     EXIT_EXISTS,
     EXIT_RETRYABLE,
     EXIT_SKIP,
+    EXIT_UNSUPPORTED,
 )
 
 
@@ -41,6 +42,21 @@ class ExistsError(FetchError):
     exit_code = EXIT_EXISTS
 
 
+class UnsupportedError(FetchError):
+    """The input exists but is not in a state this stage can consume.
+
+    Select's case: a multi-file clean directory has no usable time-slice cache.
+    Not a data absence -- the input for that date has simply not been prepared,
+    and reading it would fall back to N per-symbol files (terabytes of I/O over
+    a full history range). Select therefore fails hard and the caller runs
+    ``scripts/utils/slice_hist.sh`` first. The numeric code is the shared
+    protocol's 7 (unsupported/unprepared) slot, which the batch treats as
+    "skip this clean type for the rest of the sweep", not as a data error.
+    """
+
+    exit_code = EXIT_UNSUPPORTED
+
+
 def exit_code_for_exception(exc: BaseException) -> int:
     """Map an exception to a fetch-stage exit code.
 
@@ -66,5 +82,6 @@ __all__ = [
     "ConfigError",
     "SkipError",
     "ExistsError",
+    "UnsupportedError",
     "exit_code_for_exception",
 ]

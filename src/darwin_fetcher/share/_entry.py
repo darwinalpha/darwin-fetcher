@@ -1,11 +1,11 @@
 #src/darwin_fetcher/share/_entry.py
-"""Shared plumbing for the two console-script entry points.
+"""Shared plumbing for the console-script entry points.
 
-``darwin-fetch`` and ``darwin-clean`` are the same shape: load the layered
-config, let darwin-cli parse/validate, point business logging at the resolved
-root, then hand the parsed args to the python tier and return its exit code.
-Keeping that order in one place means a new tier (or a change to the logging
-seam) cannot drift between the two entry points.
+``darwin-fetch``, ``darwin-clean`` and ``darwin-select`` are the same shape:
+load the layered config, let darwin-cli parse/validate, point business logging
+at the resolved root, then hand the parsed args to the python tier and return
+its exit code. Keeping that order in one place means a new tier (or a change
+to the logging seam) cannot drift between the entry points.
 """
 
 from __future__ import annotations
