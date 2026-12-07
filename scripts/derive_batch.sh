@@ -38,6 +38,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/worker.sh"
 # shellcheck source=lib/stats.sh
 . "$SCRIPT_DIR/lib/stats.sh"
+# Interrupt/terminate must still reach the operator (a killed cron run that
+# says nothing is indistinguishable from a silent failure).
+trap 'dfx::stats::on_signal INT' INT
+trap 'dfx::stats::on_signal TERM' TERM
 # shellcheck source=lib/notify.sh
 . "$SCRIPT_DIR/lib/notify.sh"
 

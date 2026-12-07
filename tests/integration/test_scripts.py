@@ -1830,3 +1830,39 @@ class TestPrefilter:
         )
         assert r.returncode == 0, r.stderr
         assert sorted(r.stdout.split()) == ["AAA", "BBB"]
+
+
+class TestInterruptNotify:
+    """A killed batch must still tell the operator (old-fetch's stats cleanup)."""
+
+    def test_on_signal_notifies_and_exits_130(self, tmp_path):
+        marker = tmp_path / "sent.txt"
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "notify.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "stats.sh"}"; '
+            'dfx::notify::send_result() { echo sent > "%s"; }; '
+            'NOTIFY=1; dfx::stats::on_signal INT'
+        ) % marker.as_posix()
+        r = subprocess.run(["bash", "-c", script], capture_output=True,
+                           text=True, timeout=120)
+        assert r.returncode == 130, r.stderr
+        assert marker.read_text(encoding="utf-8").strip() == "sent"
+
+    def test_on_signal_is_silent_without_notify(self, tmp_path):
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "notify.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "stats.sh"}"; '
+            'dfx::notify::send_result() { exit 9; }; '
+            'NOTIFY=0; dfx::stats::on_signal TERM'
+        )
+        r = subprocess.run(["bash", "-c", script], capture_output=True,
+                           text=True, timeout=120)
+        assert r.returncode == 130, r.stderr   # notify stub must not run
+
+    def test_every_batch_registers_the_trap(self):
+        for name in ("fetch_batch.sh", "clean_batch.sh", "select_batch.sh", "derive_batch.sh"):
+            text = (SCRIPTS / name).read_text(encoding="utf-8")
+            assert "dfx::stats::on_signal INT" in text, name
+            assert "dfx::stats::on_signal TERM" in text, name

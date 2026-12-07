@@ -2194,3 +2194,38 @@ clean 侧——每个成功单元都要付一次 2.18s 的 consumer 启动 + 一
 
 验证：新增 4 个测试（sleep 生效+非法值 rc=2、max-failures 只跑 2 个单元、
 skip-non-trading-day 周六跳过/不加 flag 照跑、proxy 导出到子进程）。
+
+### 14.17 retry 配置（source/type 两级）+ 中断通知 + uv.lock 更新
+
+**retry：配置在 fetch.rate_limit，执行在 python 层（不学 old-fetch 的 shell 重试）**
+- old-fetch 的做法是 `run_task` 在 **shell** 里重跑整个 wrapper（rc=3 才重试，
+  `retry_interval * backoff^n` 退避），配置按 type → source → 通用 → 兜底 逐字段回落。
+- 我们有更好的位置：`darwin-collector` 的 `RetryPolicy(max_attempts, base_delay_ms,
+  backoff, reauth_once)` 就在请求上下文里，能看异常类型、能退避、能重认证一次。
+  shell 层再重跑一遍会**乘法放大**（3×3=9 次）并每次重新登录。所以：
+  - 配置面沿用 old-fetch 的形态（`adapter.<source>.fetch.rate_limit` /
+    type 级 `rate_limit`），新增三个键：`max_retries`、`retry_interval`(秒)、
+    `retry_backoff`；`interval` 保持原义。
+  - `config.rate_limit(source, type_config)` 做**逐字段**回落（type → source →
+    adapter.json 通用 → 库默认）。逐字段是重点：源配置文件是整块替换，
+    某个 type 只写 `interval` 时若按整块回落，会丢掉源的 `max_retries`。
+  - `build_request` 映射成 `Policies(rate_limit=..., retry=RetryPolicy(...))`；
+    顺手修了 `interval` 的 `int()` 截断（`0.5` 曾变成 0ms）。
+  - 取舍：**不做** shell 级整单元重试（避免与进程内重试重复计数）；若将来确需
+    "换一次登录再试"，应加显式 `--retry-units N`，而不是复用 max_retries。
+
+**中断通知**
+- `dfx::stats::on_signal <SIG>`：记日志 + `NOTIFY=1` 时发一条（部分）结果 + `exit 130`；
+  四个 batch（fetch/clean/select/derive）都注册 `trap ... INT/TERM`。
+- 与 EXIT trap 不冲突：`exit 130` 仍会触发临时文件清理。
+- 3 个测试：发送/退出码、NOTIFY=0 不发送、四个脚本都已注册。
+
+**uv.lock**
+- 本机 uv 就在 `darwin-fetcher/.venv/Scripts/uv.exe`（0.13.13）。执行 `uv lock`：
+  darwin-calendar 0.1.0 → 0.1.1、darwin-cleaner 0.5.0 → 0.5.1、补上 darwin-merger
+  与 duckdb（pyproject 早就声明了 path source，只是 lock 落后）。
+
+**发布（blocked）**
+- `uv build` 已产出 `darwin_calendar-0.1.1-py3-none-any.whl`；`uv publish` 报
+  `Missing credentials for https://upload.pypi.org/legacy/`（也没有 OIDC/受信发布环境）。
+  需要 `UV_PUBLISH_TOKEN`（PyPI API token）或先在 CI 里配 trusted publishing。

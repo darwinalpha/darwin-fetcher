@@ -510,3 +510,40 @@ def test_fuyao_hot_snapshot_keeps_filename_date_c():
     assert cfg["cli_args"] == ["date"]
     assert "loop" not in cfg
     assert cfg["kwargs"] == {"period": "day", "limit": 100}
+
+
+def test_rate_limit_resolves_per_key_across_type_source_and_common(monkeypatch):
+    """A type that sets only `interval` must inherit the source's retry knobs.
+
+    Per-source files replace the whole rate_limit block, so block-level
+    precedence would drop every field the type does not repeat.
+    """
+    blocks = {
+        "adapter.baostock.fetch.rate_limit": {"interval": 6, "max_retries": 5},
+        "adapter.fetch.rate_limit": {"interval": 0, "retry_interval": 1.5},
+    }
+    monkeypatch.setattr(config, "get_config", lambda path, default=None: blocks.get(path, default))
+    resolved = config.rate_limit("baostock", {"rate_limit": {"interval": 2}})
+    assert resolved["interval"] == 2.0          # type wins
+    assert resolved["max_retries"] == 5         # from the source
+    assert resolved["retry_interval"] == 1.5    # from the common block
+    assert resolved["retry_backoff"] == 2.0     # fallback
+
+
+def test_rate_limit_falls_back_when_nothing_is_configured(monkeypatch):
+    monkeypatch.setattr(config, "get_config", lambda path, default=None: default)
+    resolved = config.rate_limit("unknown_source", None)
+    assert resolved == {
+        "interval": 0.0,
+        "max_retries": 3,
+        "retry_interval": 0.5,
+        "retry_backoff": 2.0,
+    }
+
+
+def test_rate_limit_ignores_junk_values(monkeypatch):
+    blocks = {"adapter.x.fetch.rate_limit": {"max_retries": "many", "interval": "1.5"}}
+    monkeypatch.setattr(config, "get_config", lambda path, default=None: blocks.get(path, default))
+    resolved = config.rate_limit("x", None)
+    assert resolved["max_retries"] == 3   # unparseable -> fallback
+    assert resolved["interval"] == 1.5    # numeric string still works

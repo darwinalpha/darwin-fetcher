@@ -288,7 +288,7 @@ def build_request(
     stay free of it (one process per fetch unit).
     """
     from darwin_collector import CollectRequest, Policies
-    from darwin_collector.policies import RateLimitPolicy
+    from darwin_collector.policies import RateLimitPolicy, RetryPolicy
 
     params = normalize_params(
         cli_args,
@@ -298,13 +298,24 @@ def build_request(
     )
 
     kwargs = render_template(type_config.get("kwargs", {}), params)
-    # Type-level rate_limit wins over the source default: some endpoints
-    # (ftshare global-index) throttle much harder than the rest of a source,
-    # and a source-wide interval big enough for them would slow every type.
+    # Throttling/retry: the caller (fetcher.run_fetch) already resolved the
+    # per-key fallback chain (type -> source -> common -> default); a partial
+    # dict here just means "use the library defaults for what is missing".
+    # Retrying belongs in this tier, not in the shell: the policy can see the
+    # exception type, back off, and re-authenticate once -- re-running the whole
+    # unit from bash would multiply attempts and pay a fresh login each time.
     rate_limit = type_config.get("rate_limit") or rate_limit or {}
-    interval = rate_limit.get("interval")
+    interval = float(rate_limit.get("interval") or 0)
+    max_retries = int(rate_limit.get("max_retries") or 3)
+    retry_interval = float(rate_limit.get("retry_interval") or 0.5)
+    retry_backoff = float(rate_limit.get("retry_backoff") or 2.0)
     policies = Policies(
-        rate_limit=RateLimitPolicy(interval_ms=int(interval) * 1000) if interval else RateLimitPolicy()
+        rate_limit=RateLimitPolicy(interval_ms=int(interval * 1000)),
+        retry=RetryPolicy(
+            max_attempts=max_retries,
+            base_delay_ms=int(retry_interval * 1000),
+            backoff=retry_backoff,
+        ),
     )
 
     return CollectRequest(

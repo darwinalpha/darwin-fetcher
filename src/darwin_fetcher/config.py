@@ -118,6 +118,67 @@ def setting(path: str, default: Any = None) -> Any:
     return get_config(path, default)
 
 
+#: Throttling/retry knobs, in the shape darwin-collector consumes.
+#: ``interval`` and ``retry_interval`` are seconds; ``max_retries`` counts
+#: attempts after the first one; ``retry_backoff`` multiplies the delay.
+_RATE_LIMIT_KEYS = ("interval", "max_retries", "retry_interval", "retry_backoff")
+
+#: Library-compatible fallback (matches darwin-collector's RetryPolicy /
+#: RateLimitPolicy defaults) so an unconfigured source behaves as before.
+_RATE_LIMIT_FALLBACK: Dict[str, Any] = {
+    "interval": 0.0,
+    "max_retries": 3,
+    "retry_interval": 0.5,
+    "retry_backoff": 2.0,
+}
+
+
+def rate_limit(source: str, type_config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Resolve one fetch unit's throttling and retry settings.
+
+    Resolution is **per key**, with four levels (mirroring old-fetch's
+    ``resolve_rate_limit``):
+
+        1. type   ``adapter.<source>.fetch.types.<type>.rate_limit.<key>``
+        2. source ``adapter.<source>.fetch.rate_limit.<key>``
+        3. common ``adapter.fetch.rate_limit.<key>``
+        4. fallback (this module)
+
+    Per-key matters: the per-source files replace the whole ``rate_limit``
+    block rather than deep-merging it, so resolving block-by-block would drop a
+    source's ``max_retries`` the moment one type sets only ``interval``.
+
+    逐字段回落（type → source → 通用 → 兜底）。按"整块"回落会丢字段：源配置是
+    整块替换而不是深合并，某个 type 只写了 interval 就会把源的 max_retries 冲掉。
+    """
+    type_block = (type_config or {}).get("rate_limit") or {}
+    if not isinstance(type_block, dict):
+        type_block = {}
+    source_block = get_config(f"adapter.{source.lower()}.fetch.rate_limit") or {}
+    if not isinstance(source_block, dict):
+        source_block = {}
+    common_block = get_config("adapter.fetch.rate_limit") or {}
+    if not isinstance(common_block, dict):
+        common_block = {}
+
+    resolved: Dict[str, Any] = {}
+    for key in _RATE_LIMIT_KEYS:
+        value: Any = None
+        for block in (type_block, source_block, common_block):
+            if key in block and block[key] is not None:
+                value = block[key]
+                break
+        if value is None:
+            value = _RATE_LIMIT_FALLBACK[key]
+        try:
+            resolved[key] = (
+                int(value) if key == "max_retries" else float(value)
+            )
+        except (TypeError, ValueError):
+            resolved[key] = _RATE_LIMIT_FALLBACK[key]
+    return resolved
+
+
 def auth_config(source: str) -> Dict[str, Any]:
     """Return the auth declaration for a source (empty dict if none)."""
     value = get_config(f"adapter.{source.lower()}.auth") or {}

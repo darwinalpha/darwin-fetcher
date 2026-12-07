@@ -192,6 +192,30 @@ def test_build_request_method_and_params():
     assert request.policies.rate_limit.interval_ms == 6000
 
 
+def test_build_request_maps_retry_knobs_to_the_policy():
+    """Retry lives in this tier: the policy sees the error type and backs off.
+
+    Re-running the unit from bash would multiply attempts and pay a fresh
+    adapter login on every attempt.
+    """
+    request = build_request(
+        source="baostock",
+        type_config={"method": "m", "kwargs": {}},
+        cli_args={"date": "2026-11-27"},
+        rate_limit={
+            "interval": 0.5,
+            "max_retries": 5,
+            "retry_interval": 2,
+            "retry_backoff": 1.5,
+        },
+    )
+    policy = request.policies.retry
+    assert policy.max_attempts == 5
+    assert policy.base_delay_ms == 2000
+    assert policy.backoff == 1.5
+    assert request.policies.rate_limit.interval_ms == 500
+
+
 def test_build_request_renders_hist_params():
     request = build_request(
         source="baostock",

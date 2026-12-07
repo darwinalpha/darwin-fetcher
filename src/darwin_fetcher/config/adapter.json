@@ -6,7 +6,10 @@
   },
   "fetch": {
     "rate_limit": {
-      "interval": 0
+      "interval": 0,
+      "max_retries": 3,
+      "retry_interval": 0.5,
+      "retry_backoff": 2.0
     },
     "defaults": {
       "daily": {

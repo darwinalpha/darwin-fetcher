@@ -50,6 +50,20 @@ dfx::stats::record_only() {
   return 0
 }
 
+# Interrupt handler shared by the batch tiers: report what ran so far, then
+# exit 130. Without it an interrupted cron run is silent (old-fetch registered
+# a stats cleanup for exactly this reason). The EXIT trap still runs, so temp
+# files are cleaned either way.
+# Usage: trap 'dfx::stats::on_signal INT' INT
+dfx::stats::on_signal() {  # <signal-name>
+  local sig="${1:-INT}"
+  dfx::log::warn "INTERRUPTED by SIG${sig}: notifying partial result"
+  if [ "${NOTIFY:-0}" = "1" ]; then
+    dfx::notify::send_result || true
+  fi
+  exit 130
+}
+
 dfx::stats::summary() {
   local label="$1" total="$2" done_n="$3" empty_n="$4" skip_n="$5" fail_n="$6" other_n="$7"
   local config_skip="${8:-}"

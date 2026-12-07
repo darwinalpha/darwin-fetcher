@@ -267,10 +267,9 @@ def run_fetch(args: Dict[str, Any]) -> int:
             args, type_config=type_config, source=source, fetch_type=fetch_type
         )
 
-        rate_limit_cfg = {}
-        source_cfg = config.setting(f"adapter.{source}.fetch", {}) or {}
-        if isinstance(source_cfg, dict):
-            rate_limit_cfg = source_cfg.get("rate_limit") or {}
+        # Per-key fallback chain: type -> source -> common -> default
+        # (old-fetch's resolve_rate_limit, with the knobs the collector takes).
+        rate_limit_cfg = config.rate_limit(source, type_config)
 
         credentials = _resolve_credentials(source)
         auth_cfg = config.auth_config(source)
