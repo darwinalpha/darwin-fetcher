@@ -358,6 +358,18 @@ def run_fetch(
         result = manager.collect(request)
         frame = result.to_dataframe()
 
+        # Make retry visible: a `fail.` record used to be indistinguishable
+        # between "one clean network error" and "exhausted N attempts with
+        # backoff", which is exactly what an operator needs to know before
+        # deciding whether to raise the rate-limit budget or fix the request.
+        attempts = int(getattr(result, "attempts", 1) or 1)
+        fetch_params["attempts"] = attempts
+        LOG.info(
+            "ATTEMPTS %s/%s: %d (max_retries=%s)",
+            source, fetch_type, attempts,
+            (type_config.get("rate_limit") or {}).get("max_retries", "default"),
+        )
+
         write = writer.write(
             frame,
             data_path=data_path,

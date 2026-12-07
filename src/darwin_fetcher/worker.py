@@ -67,9 +67,12 @@ def _args_from(fields: list[str]) -> Dict[str, Any]:
         if value:
             args[name] = value
     flags = fields[len(_FIELDS):]
+    # Always pass the three booleans, even when false: the CLI includes them
+    # in fetch_args, and fetch_params -> manifest["params"] must be identical
+    # between the worker and the one-shot path (values are False here, absent
+    # there would be a silent audit difference).
     for name, value in zip(("overwrite", "csv", "dry-run"), flags):
-        if value == "1":
-            args[name] = True
+        args[name] = value == "1"
     return args
 
 
@@ -96,3 +99,19 @@ def handle(payload: str) -> str:
         return str(fetcher.run_fetch(args, manager=manager))
 
     raise ValueError(f"fetch worker: unknown op {op!r}")
+
+
+def shutdown() -> None:
+    """Called once when the resident worker exits.
+
+    Closing the shared manager logs out SDK sessions (baostock's logout takes
+    ~1.7 s). That cost belongs at worker teardown -- once per batch, not once
+    per unit -- and must never fail the worker's exit.
+    """
+    global _MANAGER
+    manager, _MANAGER = _MANAGER, None
+    if manager is not None:
+        try:
+            manager.close()
+        except Exception:  # noqa: BLE001 - best-effort teardown
+            pass

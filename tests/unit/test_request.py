@@ -210,7 +210,8 @@ def test_build_request_maps_retry_knobs_to_the_policy():
         },
     )
     policy = request.policies.retry
-    assert policy.max_attempts == 5
+    # max_retries=5 means 5 retries after the first -> 6 total attempts.
+    assert policy.max_attempts == 6
     assert policy.base_delay_ms == 2000
     assert policy.backoff == 1.5
     assert request.policies.rate_limit.interval_ms == 500

@@ -312,7 +312,9 @@ def build_request(
     policies = Policies(
         rate_limit=RateLimitPolicy(interval_ms=int(interval * 1000)),
         retry=RetryPolicy(
-            max_attempts=max_retries,
+            # max_retries means retries AFTER the first call (see config.py),
+            # while RetryPolicy counts total attempts -- hence +1.
+            max_attempts=max_retries + 1,
             base_delay_ms=int(retry_interval * 1000),
             backoff=retry_backoff,
         ),

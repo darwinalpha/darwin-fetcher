@@ -390,6 +390,14 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
   # emitting one (signal / hard error) still surfaces as a synthetic record
   # so the aggregation sees every executed unit. (A pipe exit code is tail's,
   # so capture the grep output first instead of testing the pipeline.)
+  # SUSPICIOUS-EMPTY is a log-only warning from run_fetch (0 rows can be a
+  # holiday, but it is also how a wrong request looks). Surface its count in
+  # the batch summary so it cannot be missed just because nobody read per-unit
+  # logs -- see §15.8 of HANDOFF.
+  if grep -aq 'SUSPICIOUS-EMPTY' "$out"; then
+    printf '%s\t%s\n' "$src" "$task_id" >> "$RESULTS_DIR/suspicious_empty.tsv"
+  fi
+
   local wres
   wres="$(grep -a '^WRAPPER_RESULT' "$out" | tail -1 || true)"
   if [ -n "$wres" ]; then
@@ -614,7 +622,7 @@ worker_start_group() {  # <src>
   # Handler is overridable so a stage (or a test) can point the same server at
   # a different payload contract.
   local handler="$WORKER_HANDLER"
-  local cmd="$DARWIN_FETCHER_PYTHON -m darwin_shell.worker_server --handler $handler"
+  local cmd="$DARWIN_FETCHER_PYTHON -m darwin_shell.worker_server --handler $handler --on-exit darwin_fetcher.worker:shutdown"
   if dsh::worker::start "$1" --dir "$WORKER_DIR" --cmd "$cmd" \
       --max-units "$WORKER_MAX_UNITS" --max-age "$WORKER_MAX_AGE"; then
     export DFX_WORKER_DIR="$WORKER_DIR" DFX_WORKER_NAME="$1"
@@ -666,6 +674,7 @@ fi
 
 # ---- 3. aggregate: prefix buckets per source and overall ----
 FAILS=0; DONE=0; EMPTY=0; SKIP=0; OTHER=0; PREFILTERED=0
+SUSPECT=0
 declare -a FAILED_UNITS=()
 
 for src in "${SOURCES[@]}"; do
@@ -688,11 +697,20 @@ for src in "${SOURCES[@]}"; do
   [ -f "$RESULTS_DIR/$src.prefilter" ] &&
     s_pre="$(awk '{sum += $1} END {print sum + 0}' "$RESULTS_DIR/$src.prefilter")"
   PREFILTERED=$((PREFILTERED + s_pre))
-  dfx::log "SUMMARY source=$src total=$((s_done + s_empty + s_skip + s_fail + s_other)) done=$s_done empty=$s_empty skip=$s_skip fail=$s_fail other=$s_other prefilter=$s_pre"
+  # Empty results that run_fetch flagged as suspicious (counted from the
+  # machine-readable log line, not re-executed, so no extra requests).
+  local suspect=0
+  [ -f "$RESULTS_DIR/suspicious_empty.tsv" ] &&
+    suspect="$(awk -F'\t' -v s="$src" '$1 == s {n++} END {print n + 0}' "$RESULTS_DIR/suspicious_empty.tsv")"
+  SUSPECT=$((SUSPECT + suspect))
+  dfx::log "SUMMARY source=$src total=$((s_done + s_empty + s_skip + s_fail + s_other)) done=$s_done empty=$s_empty skip=$s_skip fail=$s_fail other=$s_other prefilter=$s_pre suspicious_empty=$suspect"
   DONE=$((DONE + s_done)); EMPTY=$((EMPTY + s_empty)); SKIP=$((SKIP + s_skip))
   FAILS=$((FAILS + s_fail)); OTHER=$((OTHER + s_other))
 done
 
+if [ "$SUSPECT" -gt 0 ]; then
+  dfx::log::warn "SUSPICIOUS-EMPTY: ${SUSPECT} unit(s) returned 0 rows -- check the per-unit logs for the params (a holiday and a mistyped symbol both look like this)"
+fi
 dfx::stats::summary "" "$((DONE + EMPTY + SKIP + FAILS + OTHER))" \
   "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER" "$CONFIG_SKIPS"
 [ "$PREFILTERED" -gt 0 ] &&
