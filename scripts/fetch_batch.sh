@@ -699,7 +699,7 @@ for src in "${SOURCES[@]}"; do
   PREFILTERED=$((PREFILTERED + s_pre))
   # Empty results that run_fetch flagged as suspicious (counted from the
   # machine-readable log line, not re-executed, so no extra requests).
-  local suspect=0
+  suspect=0
   [ -f "$RESULTS_DIR/suspicious_empty.tsv" ] &&
     suspect="$(awk -F'\t' -v s="$src" '$1 == s {n++} END {print n + 0}' "$RESULTS_DIR/suspicious_empty.tsv")"
   SUSPECT=$((SUSPECT + suspect))
