@@ -376,6 +376,19 @@ def run_fetch(
             write.empty,
             data_path,
         )
+        # An empty frame is a legitimate outcome (holiday, no listing yet), but
+        # it is also how a *wrong* request looks: a bad symbol, a mistyped
+        # parameter, a date outside the listing. Those must not pass silently
+        # as "no data today". Log only -- the exit code and the record keep
+        # their meaning; a human (or the run summary) decides.
+        if write.empty and not dry_run:
+            LOG.warning(
+                "SUSPICIOUS-EMPTY %s/%s: 0 rows for params=%s -- confirm the "
+                "date/symbol are inside the source's coverage",
+                source,
+                fetch_type,
+                {k: v for k, v in fetch_params.items() if k not in ("root",)},
+            )
         return EXIT_OK
 
     except KeyboardInterrupt:

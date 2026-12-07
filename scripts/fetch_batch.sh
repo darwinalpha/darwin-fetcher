@@ -477,9 +477,19 @@ fetch_unit_handler() {  # <task_id> <task_line>
     [ -n "$spec" ] || continue
     if [ "$cat" = "hist" ]; then
       unit_date_args="$spec"
-      local __s="${spec#*--start-date }"; __s="${__s%% *}"
-      local __e="${spec##*--end-date }"; __e="${__e%% *}"
-      unit_date_label="${__s}..${__e}"
+      case "$spec" in
+        *--start-date*)
+          local __s="${spec#*--start-date }"; __s="${__s%% *}"
+          local __e="${spec##*--end-date }"; __e="${__e%% *}"
+          unit_date_label="${__s}..${__e}"
+          ;;
+        *)
+          # A hist row may pin one day (--date D); the unit label is that day
+          # and the date_key is D_D, exactly like a one-day range.
+          local __d="${spec#--date }"; __d="${__d%% *}"
+          unit_date_label="$__d"
+          ;;
+      esac
     else
       unit_date_args="--date $spec"
       unit_date_label="$spec"
@@ -545,6 +555,27 @@ fetch_unit_handler() {  # <task_id> <task_line>
     if [ "$date_hit" -gt 0 ]; then
       outer_cnt=$((outer_cnt + 1))
     fi
+    # Loop rows: one completeness marker per date dimension, written only when
+    # every symbol of that group reached a terminal state. slice_hist.sh gates
+    # on it -- a slice built on 120 of 300 symbols looks like valid data.
+    if [ "${#items[@]}" -gt 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+      local marker_dk
+      if [ "$cat" = "hist" ]; then
+        # hist writes into {start_date_c}_{end_date_c}, so a one-day hist unit
+        # keys its directory D_D just like a one-day range does.
+        marker_dk="${unit_date_label//../_}"
+        case "$marker_dk" in
+          *_*) : ;;
+          *) marker_dk="${marker_dk}_${marker_dk}" ;;
+        esac
+      else
+        marker_dk="$unit_date_label"
+      fi
+      marker_dk="${marker_dk//-/}"
+      dfx::batch::write_complete_marker "$ROOT" "$src" "$ftype" "$marker_dk" \
+        "${#items[@]}" "$RESULTS_DIR/$src.agg" "$unit_date_label"
+    fi
+
     # One drain per date covers every unit that just emitted an event; --max
     # bounds it to this date's units plus the final sweep's leftovers.
     if [ "$CLEAN" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && [ "$date_hit" -gt 0 ]; then

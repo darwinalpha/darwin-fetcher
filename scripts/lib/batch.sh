@@ -417,6 +417,63 @@ dfx::batch::item_arg_for_type() {  # <loop_name>
   printf '%s' "$__item"
 }
 
+# Completeness marker for one (source, type, date_key) fetch unit group.
+#
+# Why: a hist backfill writes one file per symbol, and the clean/slice step that
+# follows must not run while symbols are still missing -- a slice built on 120
+# of 300 symbols looks like valid data and silently under-reports the market.
+# The batch is the only layer that knows the full item list, so it writes this
+# marker once the last symbol of the group reached a terminal state, and
+# slice_hist.sh refuses to slice a directory without it.
+#
+# Rule: ok == expected, where ok counts done./empty./skip. (terminal, no
+# retry needed). Any fail. leaves the group unmarked -- data is genuinely
+# incomplete and the next run will pick the failed symbols up.
+dfx::batch::write_complete_marker() {  # <root> <src> <ftype> <date_key> <expected> <agg_file> <label>
+  local root="$1" src="$2" ftype="$3" date_key="$4" expected="$5" agg="$6" label="$7"
+  [ -n "$date_key" ] || return 0
+  [ -f "$agg" ] || return 0
+
+  local counts
+  counts="$(awk -F'\t' -v pre="${src}/${ftype}@${label}" '
+    $1 == "WRAPPER_RESULT" && index($4, pre) == 1 {
+      p = $3
+      if (p == "done." || p == "empty." || p == "skip.") ok++
+      else if (p == "fail.") fail++
+      else other++
+    }
+    END { printf "%d %d %d", ok + 0, fail + 0, other + 0 }
+  ' "$agg")"
+  local ok fail other
+  ok="${counts%% *}"; counts="${counts#* }"
+  fail="${counts%% *}"; other="${counts##* }"
+
+  local base; base="$(dfx::done::base_path "$root" "$src" "$ftype" "$date_key")"
+  local target="$base/_complete.json"
+  local jq; jq="$(dfx::done::jq_bin)"
+
+  # Incomplete: leave no marker, and remove a stale one from an earlier run so
+  # a half-filled directory cannot be sliced on the strength of old evidence.
+  if [ "$ok" -ne "$expected" ] || [ "$fail" -ne 0 ] || [ "$other" -ne 0 ]; then
+    [ -f "$target" ] && rm -f "$target"
+    dfx::log::warn "INCOMPLETE ${src}/${ftype}@${label}: ok=${ok} fail=${fail} other=${other} of ${expected} -- slice will skip this directory"
+    return 0
+  fi
+
+  mkdir -p "$base" || return 0
+  local tmp="$target.tmp.$$"
+  "$jq" -cn \
+    --arg source "$src" --arg type "$ftype" --arg date_key "$date_key" \
+    --argjson expected "$expected" --argjson done_ok "$ok" \
+    --arg finished_at "$(dfx::now_iso)" \
+    '{marker_version: 1, stage: "fetch", source: $source, type: $type,
+      date_key: $date_key, expected: $expected, completed: $done_ok,
+      finished_at: $finished_at}' > "$tmp" 2>/dev/null \
+    && mv -f "$tmp" "$target" \
+    || { rm -f "$tmp"; return 0; }
+  dfx::log "COMPLETE ${src}/${ftype}@${label}: ${ok}/${expected} symbols marked for slicing"
+}
+
 # Expand one row's inner dimension (loop items) for a (source, type) row.
 # The loop function name rides the task row, so this never re-reads the adapter
 # config: a config lookup per row was one more python spawn per type.

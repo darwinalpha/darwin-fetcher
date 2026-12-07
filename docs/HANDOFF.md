@@ -2397,3 +2397,34 @@ fetch 的 KPI 是完成率/可恢复/不静默少数据，不是秒数）。
    `scripts/utils/slice_hist.sh`，否则 select 直接报 "no usable time-slice cache"。
 2. 派生 `stk_close` 需要 `stk_adj`（复权因子）在 t 与 t-1 的 select 结果；
    只抓 `stock_hist` 会在 derive 阶段失败（FormulaError: adj_factor），失败是显式的。
+
+### 14.23 完整性标记（fetch → slice 的闸门）+ 空结果告警（2026-12-07）
+
+**问题**：hist 回补是"一天抓 300 个单元"，在这 300 个 symbol 抓完之前，clean 目录里
+只有一部分标的。此时 slice 出来的"当日全市场"文件看起来完全合法，但少了 symbol——
+下游无法察觉。这是比慢更危险的失败模式。
+
+**做法**
+- `fetch_batch.sh` 在每个 (source, type, date_key) 的单元组跑完后写
+  `data/done/fetch/<src>/<ftype>/<date_key>/_complete.json`
+  （`expected` / `completed` / `finished_at`）。
+  规则：`ok == expected` 且 `fail == 0`，其中 ok = `done.`+`empty.`+`skip.`（终态）。
+  有 `fail.` 就不写标记，并把上一轮可能残留的标记删掉——数据确实不完整，下次跑会
+  自然补上失败符号。
+- `slice_hist.sh` 默认**只切有标记的目录**（`--no-require-complete` 可关）。
+  跳过时打 WARN 并列出前 5 个 `clean_type/source/date_key`，并且**即使本轮无可切目录
+  也会先打这条 WARN**（早期实现放在 `exit 0` 之后，等于哑巴）。
+- 判定由 `darwin_fetcher.share.slice_gate` 完成（一次 python 进程判全部候选，
+  不是每目录一次）：只对**本轮真正跑过**的 producer 要求标记——`stk_ohlcv` 有两个
+  producer（`stock_daily` / `stock_hist`），若要求全部，hist-only 回补将永远不可切。
+  没有 done 目录的（fixture、手工 clean）不判。
+
+**空结果告警**：`run_fetch` 在非 dry-run 且 rows=0 时打
+`SUSPICIOUS-EMPTY <src>/<type>: 0 rows for params=...`。只写日志：exit code、记录、
+重试语义一概不变——"这天真的没数据"与"参数/路径配错了"都会是 0 行，让人和 SUMMARY
+自己判断（本次真源跑里 payload 路径 bug 就是以 empty. 形态出现的）。
+
+**验证**：`tests/unit/test_slice_gate.py` 5 项（无标记→拦、标记齐→放、完成数不足→拦、
+未参与的 producer 不拦、无 fetch 记录→不判）；手工端到端：无标记时 slice 报
+"skipped 1 directory(ies): fetch group incomplete"，补标记后 `ok: 1 failed: 0`。
+TestBatch + TestSlice 25 项通过。

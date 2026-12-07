@@ -159,6 +159,12 @@ NO_CLEAN_TYPE="${SLICE_SKIP_TYPES-stk_xm}"
 AUTO_SKIP_INTRADAY=0
 DATE_KEY=""
 MODE="hist"
+# A hist directory is only sliceable once its fetch group is complete: the
+# fetch batch drops _complete.json when the last symbol of (source, type,
+# date_key) lands. Slicing a partial group yields a day file that looks valid
+# but silently misses symbols -- exactly the failure mode we cannot detect
+# downstream. Opt out with --no-require-complete (manual backfills, fixtures).
+REQUIRE_COMPLETE=1
 MAX_PARALLEL="${SLICE_MAX_PARALLEL:-1}"
 MEMORY_LIMIT="${SLICE_MEMORY_LIMIT:-1GB}"
 THREADS="${SLICE_THREADS:-2}"
@@ -230,6 +236,8 @@ parse_args() {
       --scan | --base_dir) _save_arg "$@"; CLEAN_BASE_DIR="$2"; shift 2 ;;
       --cache) _save_arg "$@"; CACHE_BASE_DIR="$2"; shift 2 ;;
       --mode) _save_arg "$@"; MODE="$2"; shift 2 ;;
+      --no-require-complete) _save_arg "$@"; REQUIRE_COMPLETE=0; shift ;;
+      --require-complete) _save_arg "$@"; REQUIRE_COMPLETE=1; shift ;;
       --limit) _save_arg "$@"; LIMIT="$2"; shift 2 ;;
       --max-parallel) _save_arg "$@"; MAX_PARALLEL="$2"; shift 2 ;;
       --memory_limit | --memory-limit) _save_arg "$@"; MEMORY_LIMIT="$2"; shift 2 ;;
@@ -410,6 +418,52 @@ list_slice_dirs() {
 }
 
 # ============================================================ staleness test
+
+# Drop candidates whose fetch group is not marked complete.
+#
+# One python process for the whole run (slice is a bulk step): it prints
+# "incomplete<TAB>clean_type<TAB>source<TAB>date_key" for every directory whose
+# producing fetch type has no _complete.json yet.
+# gate_incomplete runs inside a process substitution (a subshell), so the
+# skipped candidates are collected in a file rather than a variable.
+gate_incomplete() {
+  local line dir dk ct src key
+  local -A skip=()
+  if [ "$REQUIRE_COMPLETE" -eq 1 ] && [ "$MODE" = "hist" ]; then
+    local listing rc=0
+    # dfx::py resolves the project interpreter (venv/bin) the same way the
+    # slicer itself is launched; plain `python` may not have darwin_fetcher.
+    # The script cd's into --root, so "." is the project root here.
+    listing="$(dfx::py -m darwin_fetcher.share.slice_gate --root . --mode hist \
+      ${CLEAN_TYPE:+--clean-type "$CLEAN_TYPE"} 2>/dev/null)" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      dfx::log::warn "completeness gate unavailable (rc=$rc): slicing without it"
+      listing=""
+    fi
+    if [ -n "$listing" ]; then
+      while IFS=$'\t' read -r _tag ict isrc idk; do
+        [ "$_tag" = "incomplete" ] || continue
+        skip["${ict}|${isrc}|${idk}"]=1
+      done <<< "$listing"
+    fi
+  fi
+
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if [ "${#skip[@]}" -gt 0 ]; then
+      dir="${line%%$'\t'*}"
+      dk="$(printf '%s' "$line" | cut -f2)"
+      # layout: <base>/<clean_type>/<source>/<date_key>
+      src="$(basename "$(dirname "$dir")")"
+      ct="$(basename "$(dirname "$(dirname "$dir")")")"
+      if [ -n "${skip["${ct}|${src}|${dk}"]:-}" ]; then
+        [ -n "${GATE_SKIP_FILE:-}" ] && printf '%s/%s/%s\n' "$ct" "$src" "$dk" >> "$GATE_SKIP_FILE"
+        continue
+      fi
+    fi
+    printf '%s\n' "$line"
+  done
+}
 
 # Input : "dir\tdate_key\tT+sec+ns\tcount" (column 3 from list_slice_dirs)
 # Output: the rows that need slicing (same format)
@@ -716,10 +770,21 @@ main() {
   : >"$SLICE_SKIP_FILE"
 
   local tasks=()
-  mapfile -t tasks < <(list_slice_dirs | filter_stale_dirs)
+  GATE_SKIP_FILE="${SLICE_SCRATCH_DIR}/slice_hist.incomplete.$$"
+  : > "$GATE_SKIP_FILE"
+  mapfile -t tasks < <(list_slice_dirs | filter_stale_dirs | gate_incomplete)
 
   local skipped=0
   skipped=$(wc -l <"$SLICE_SKIP_FILE" | tr -d ' ')
+
+  local incomplete_n=0
+  [ -f "$GATE_SKIP_FILE" ] && incomplete_n=$(wc -l < "$GATE_SKIP_FILE" | tr -d ' ')
+  if [ "${incomplete_n:-0}" -gt 0 ]; then
+    dfx::log::warn "skipped ${incomplete_n} directory(ies): fetch group incomplete (no _complete.json) -- ${incomplete_n} group(s) still running or with failures"
+    head -n 5 "$GATE_SKIP_FILE" | while IFS= read -r item; do
+      dfx::log::warn "  incomplete: ${item}"
+    done
+  fi
 
   if [ "${#tasks[@]}" -eq 0 ]; then
     dfx::log::info "nothing to slice (${skipped:-0} already up to date)"
