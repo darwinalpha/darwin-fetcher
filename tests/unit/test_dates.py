@@ -87,6 +87,25 @@ def test_millis_to_iso_returns_utc_date_or_none():
     assert millis_to_iso(None) is None
 
 
+def test_single_date_normalizer_is_the_library_one():
+    """No local shell may shadow ``darwin_calendar.normalize_date``.
+
+    ``dates`` used to re-export ``normalize_date_input`` as a *single-value*
+    normalizer while darwin-calendar exports a different function under that
+    name (a date-range resolver). Deleting the forwarding shell means the two
+    semantics can never be confused again: one date -> ``normalize_date``,
+    a range -> ``normalize_date_input``.
+    """
+    import darwin_calendar
+
+    from darwin_fetcher import dates
+
+    assert not hasattr(dates, "normalize_date_input")
+    assert "normalize_date_input" not in dates.__all__
+    # ...and the two library names really are different things.
+    assert darwin_calendar.normalize_date_input is not darwin_calendar.normalize_date
+
+
 def test_date_window_kwargs_maps_and_respects_explicit_sdk_keys():
     # Framework chunk keys land on the SDK's start/end; str dates pass through,
     # millisecond bounds are converted.

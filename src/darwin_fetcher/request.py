@@ -13,12 +13,13 @@ from darwin_calendar import (
     compact_date,
     date_to_millis_end,
     date_to_millis_start,
+    normalize_date,
 )
 from darwin_collector import CollectRequest, Policies
 from darwin_collector.policies import RateLimitPolicy
 
 from .constants import DATEX_ENV
-from .dates import last_trading_day, normalize_date_input, run_date_params
+from .dates import last_trading_day, run_date_params
 from .errors import ConfigError
 
 _PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
@@ -105,7 +106,7 @@ def normalize_dates_in_params(params: Dict[str, Any]) -> Dict[str, Any]:
         value = result.get(key)
         if isinstance(value, str) and value:
             try:
-                result[key] = normalize_date_input(value)
+                result[key] = normalize_date(value)
             except ValueError:
                 # Partial dates such as year="2026" or month="2026-11" are
                 # legitimate path variables; keep them verbatim.

@@ -150,8 +150,12 @@ dfx::cli::flag  fetch_batch notify --into NOTIFY_FLAG --help 'Send WeCom notific
 dfx::cli::finish fetch_batch usage \
   NOTIFY_FLAG CLEAN_ON CLEAN_OFF LAST_MONTH_FLAG OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG \
   -- "$@" || exit $?
-[ "$CLEAN_ON" = true ] && CLEAN=1
-[ "$CLEAN_OFF" = true ] && CLEAN=0
+# dfx::cli::finish folds every listed flag var from the dsh literal `true` to
+# `1` (in place when the name has no `_FLAG` suffix), so the folded value --
+# not `true` -- is what the tier must compare against. Comparing to `true`
+# here silently ignored --no-clean and --clean alike.
+[ "$CLEAN_ON" = 1 ] && CLEAN=1
+[ "$CLEAN_OFF" = 1 ] && CLEAN=0
 [ -n "$CALENDAR" ] && EXPLICIT_CALENDAR=1
 
 # --month / --last_month resolve to a concrete [start, end] range before the

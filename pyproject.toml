@@ -17,7 +17,7 @@ classifiers = [
     "Topic :: Office/Business :: Financial :: Investment",
 ]
 dependencies = [
-    "darwin-calendar>=0.1.0,<0.2",
+    "darwin-calendar>=0.1.1,<0.2",
     "darwin-cli>=0.3.2,<0.4",
     "darwin-config>=0.3.3,<0.4",
     "darwin-logger>=0.1.4,<0.2",
@@ -66,6 +66,9 @@ module-root = "src"
 # fixes there (e.g. symbol dedup) are picked up without waiting for a PyPI
 # release. Extend this mapping to other darwin-* libs as needed.
 [tool.uv.sources]
+# 0.1.1 adds the ``tz`` argument on the millis helpers and ``millis_to_date``;
+# co-develop it from the sibling checkout like the libraries below.
+darwin-calendar = { path = "../darwin-calendar", editable = true }
 darwin-symbols = { path = "../darwin-symbols", editable = true }
 darwin-shell = { path = "../darwin-shell", editable = true }
 darwin-cleaner = { path = "../darwin-cleaner", editable = true }

@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -79,7 +78,7 @@ from .errors import (
     exit_code_for_exception,
 )
 from .logconfig import ensure_business_logging, get_logger
-from .writer import atomic_write_json, hash_data_file
+from .writer import atomic_write_json, hash_data_file, write_parquet_atomic
 
 LOG = get_logger(__name__)
 
@@ -733,18 +732,6 @@ def _df_equal(old: pd.DataFrame, new: pd.DataFrame) -> bool:
 # ============================================================== write
 
 
-def _write_parquet_atomic(frame: pd.DataFrame, path: Path) -> None:
-    """Write parquet through a sibling temp file, then rename."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-    try:
-        frame.to_parquet(tmp, compression="zstd", index=False)
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
-
-
 def _sort_for_output(frame: pd.DataFrame, sort_spec: Dict[str, str]) -> pd.DataFrame:
     """Sort by the contract's sort spec, skipping columns not in the frame."""
     by = [name for name in sort_spec if name in frame.columns]
@@ -879,7 +866,7 @@ def _run_derive(
             "output unchanged (update suppressed): %s", _relative_to_root(output_path)
         )
     else:
-        _write_parquet_atomic(frame, output_path)
+        write_parquet_atomic(frame, output_path)
         atomic_write_json(manifest_path, manifest)
 
     data_hash, data_size = (
@@ -1110,7 +1097,7 @@ def run_select(args: Dict[str, Any]) -> int:
             changed = False
             LOG.info("output unchanged (update suppressed): %s", _relative_to_root(output_path))
         else:
-            _write_parquet_atomic(merged, output_path)
+            write_parquet_atomic(merged, output_path)
             atomic_write_json(manifest_path, manifest)
 
         data_hash, data_size = (

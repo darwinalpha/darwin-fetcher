@@ -1965,3 +1965,51 @@ batch 里须检查 `NOTIFY` 而非 `NOTIFY_FLAG`；条件末尾加 `|| true` 防
 影响脚本退出码。
 
 验证：新增 TestStatsLib(3) + TestNotifyLib(3) + TestBatchNotify(3) 共 9 个测试。
+
+### 14.9 三处小重复清理（P1/P2/P3，含 darwin-calendar 0.1.1）
+
+来源：`docs/perf-audit-2026-12.cn.md` 的 Python 重复轮子小节（P1–P3）。
+
+**P1 删除单值转发壳**：`dates.normalize_date_input` 是 `darwin_calendar.normalize_date`
+的一行转发，而库里**同名函数是区间解析器**（`start/end/ms -> (start_c, end_c)`），
+单值/区间两种语义共用一个名字极易误读。删掉本地壳，`request.normalize_dates_in_params`
+直接调库的 `normalize_date`；测试 `test_single_date_normalizer_is_the_library_one`
+把"不得再出现该本地名"钉住（同时断言库里两名不是同一对象）。
+`dates.date_to_compact` 保留（无命名冲突，作为 compact 动词别名）。
+
+**P2 库加 `tz` 参数 + `millis_to_date`（darwin-calendar 0.1.0 → 0.1.1）**：
+- `date_to_millis_start(date_c, tz=CST)` / `date_to_millis_end(date_c, tz=CST)`：
+  原来硬编码 UTC+8，现按传入时区解释当天。默认值保持旧行为，库内 `chunks.py` 调用不变。
+- 新增 `millis_to_date(value, tz=UTC) -> Optional[str]`：`date_to_millis_*` 的反向
+  （epoch ms → 日期），无法解析返回 `None`。fetch 的 `dates.millis_to_iso` 改为委托它。
+- fetcher 侧 `_millis_for_day` 删除，`run_date_params` 直接调库；
+  `tests/unit/test_dates.py` 里钉死的 NYSE `1796360400000` 与「NYSE−SSE=13h」断言原样通过，
+  即等价性证明。
+- **接线**：`pyproject.toml` 依赖下限提到 `darwin-calendar>=0.1.1,<0.2`，并把
+  `darwin-calendar` 加进 `[tool.uv.sources]`（editable path）——此前它只是
+  site-packages 的拷贝，改库不会生效。本机无 uv，用
+  `pip install -e ../darwin-calendar --no-deps` 落地；`uv.lock` 待有 uv 的环境再 `uv lock`。
+- 发版顺序：darwin-calendar 0.1.1 需先发布，fetcher 才能从 PyPI 装到。
+
+**P3 原子写收敛到一处**：`writer.write_parquet_atomic(frame, path, *, csv, mkdir, compression)`
+成为唯一 parquet 落盘点；`Writer.write` 与 `selector`（原 `_write_parquet_atomic`，两处调用）
+共用它。`selector` 因此不再 `import os`。
+CSV 临时文件从 `<stem>.csv.tmp` 改为 `<stem>.csv.tmp.<pid>`（同目录、仍原子）。
+
+验证：unit 271 passed（含新增 test_writer 3 个、test_dates 1 个）；
+darwin-calendar 自身 63 passed（含新增 tz / millis_to_date 3 个）。
+
+### 14.10 连带修复：`fetch_batch.sh --no-clean` 从未生效（既有 bug）
+
+§14.9 全量回归时 `test_clean_consumer::test_batch_no_clean_skips_consumer` 失败，
+在**未带本次改动**的 HEAD 上复现，故为既有缺陷。
+
+根因：`dfx::cli::finish` 把列出的 flag 变量从 dsh 字面量 `true` 折叠为 `1`
+（名字无 `_FLAG` 后缀时**原地**改写），而 `fetch_batch.sh` 折叠后仍比较
+`[ "$CLEAN_ON" = true ]` / `[ "$CLEAN_OFF" = true ]`，两个判断恒假
+→ `CLEAN` 保持默认 1：`--no-clean` 被静默忽略（`--clean` 因默认即为真，看不出差别）。
+这与 §14.8 notify 踩的坑同源（折叠后名字变了 / 值变了），已改成比较 `= 1`。
+
+影响面：仅 fetch 阶段；修复后 clean-as-you-fetch 才能真正关闭，`--no-clean` +
+后续 `clean_batch.sh` 的用法恢复预期。其他脚本都按 `X_FLAG → X=1` 的约定写，未受影响
+（`grep -rn '= true \]' scripts/` 已确认只剩 common.sh 内部对折叠前值的检查）。

@@ -42,6 +42,50 @@ def atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
             tmp.unlink()
 
 
+def write_parquet_atomic(
+    frame: pd.DataFrame,
+    path: Path,
+    *,
+    csv: bool = False,
+    mkdir: bool = True,
+    compression: str = "zstd",
+) -> Path:
+    """Write ``frame`` to ``path`` through a sibling temp file, then rename.
+
+    The one place the pipeline lands parquet: the fetch writer (raw) and the
+    select/derive tiers (merged output) share it, so a half-written file can
+    never be observed by a reader -- a reader either sees the previous file
+    or the complete new one.
+
+    Args:
+        frame: data to persist.
+        path: target parquet path.
+        csv: also write ``<stem>.csv`` beside it (both renamed atomically).
+        mkdir: create ``path.parent`` (select owns its directory and passes
+            False to surface a bad root instead of silently inventing a tree).
+        compression: parquet codec; zstd is the pipeline default.
+    """
+    path = Path(path)
+    if mkdir:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        frame.to_parquet(tmp, compression=compression, index=False)
+        if csv:
+            tmp_csv = path.with_name(f"{path.stem}.csv.tmp.{os.getpid()}")
+            try:
+                frame.to_csv(tmp_csv, index=False, encoding="utf-8")
+                os.replace(tmp_csv, path.with_suffix(".csv"))
+            finally:
+                if tmp_csv.exists():
+                    tmp_csv.unlink()
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return path
+
+
 def hash_data_file(path: Path) -> tuple[str, int]:
     """Return ``(sha256:digest, byte_size)`` for a data file on disk.
 
@@ -153,18 +197,7 @@ class Writer:
             # Caller normally pre-checks; keep this guard for direct use.
             raise FileExistsError(str(data_path))
 
-        # Atomic parquet write via a temporary file in the same directory.
-        tmp = data_path.with_name(f"{data_path.name}.tmp.{os.getpid()}")
-        try:
-            frame.to_parquet(tmp, compression="zstd", index=False)
-            if csv:
-                tmp_csv = data_path.with_suffix(".csv.tmp")
-                frame.to_csv(tmp_csv, index=False, encoding="utf-8")
-                os.replace(tmp_csv, data_path.with_suffix(".csv"))
-            os.replace(tmp, data_path)
-        finally:
-            if tmp.exists():
-                tmp.unlink()
+        write_parquet_atomic(frame, data_path, csv=csv, mkdir=False)
 
         data_hash, data_size_bytes = hash_data_file(data_path)
         payload = self.manifest(

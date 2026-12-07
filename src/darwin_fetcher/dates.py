@@ -40,19 +40,16 @@ from darwin_calendar import (
     DEFAULT_EXCHANGE,
     UnknownExchangeError,
     compact_date,
+    date_to_millis_end,
+    date_to_millis_start,
     get_calendar,
     get_last_trading_day,
-    normalize_date,
+    millis_to_date,
 )
 
 
-def normalize_date_input(value: str) -> str:
-    """Normalize a single date string to ISO form (YYYY-MM-DD)."""
-    return normalize_date(value)
-
-
 def date_to_compact(value: str) -> str:
-    """Convert a date to compact YYYYMMDD form."""
+    """Convert a date to compact YYYYMMDD form (darwin-calendar's alias)."""
     return compact_date(value)
 
 
@@ -82,12 +79,12 @@ def iso_date(value: Any) -> str:
 
 
 def millis_to_iso(value: Any) -> Optional[str]:
-    """Format epoch milliseconds as a UTC ``YYYY-MM-DD`` string, or None."""
-    try:
-        moment = datetime.fromtimestamp(int(value) / 1000.0, tz=timezone.utc)
-    except (TypeError, ValueError, OSError, OverflowError):
-        return None
-    return moment.date().isoformat()
+    """Format epoch milliseconds as a UTC ``YYYY-MM-DD`` string, or None.
+
+    Delegates to ``darwin_calendar.millis_to_date``; the local name is kept
+    because vendor adapters read chunk bounds as "millis -> ISO date".
+    """
+    return millis_to_date(value, tz=timezone.utc)
 
 
 def date_window_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
@@ -174,18 +171,6 @@ def run_date(
     return moment.astimezone(tz).strftime("%Y-%m-%d")
 
 
-def _millis_for_day(day_compact: str, tz: tzinfo, *, end: bool) -> int:
-    """Return the epoch-millisecond bound of a day in the given timezone."""
-    parsed = datetime.strptime(day_compact, "%Y%m%d")
-    if end:
-        local = parsed.replace(
-            hour=23, minute=59, second=59, microsecond=999000, tzinfo=tz
-        )
-    else:
-        local = parsed.replace(tzinfo=tz)
-    return int(local.timestamp() * 1000)
-
-
 def run_date_params(
     exchange: Optional[str] = None,
     *,
@@ -215,13 +200,12 @@ def run_date_params(
     return {
         "datex": f"{compact[:4]}-{compact[4:6]}-{compact[6:]}",
         "datex_c": compact,
-        "datex_ms": _millis_for_day(compact, tz, end=False),
-        "datex_ms_end": _millis_for_day(compact, tz, end=True),
+        "datex_ms": date_to_millis_start(compact, tz=tz),
+        "datex_ms_end": date_to_millis_end(compact, tz=tz),
     }
 
 
 __all__ = [
-    "normalize_date_input",
     "date_to_compact",
     "iso_date",
     "millis_to_iso",

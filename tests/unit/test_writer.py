@@ -137,3 +137,42 @@ def test_write_manifest_only(tmp_path):
     assert manifest["params"] == {"source": "tushare", "type": "stock_daily"}
     assert manifest["data_hash"] == ""
     assert manifest["data_size_bytes"] == 0
+
+
+def test_write_parquet_atomic_creates_parent_and_replaces(tmp_path):
+    """The shared helper is what writer.write and selector both use.
+
+    It must create the parent chain, leave no ``*.tmp*`` sibling behind, and
+    overwrite an existing file (selector rewrites a unit in place).
+    """
+    from darwin_fetcher.writer import write_parquet_atomic
+
+    path = tmp_path / "clean" / "stk_daily" / "20261204.parquet"
+    write_parquet_atomic(pd.DataFrame({"a": [1, 2]}), path)
+    assert path.is_file()
+    assert pd.read_parquet(path)["a"].tolist() == [1, 2]
+    assert list(path.parent.glob("*.tmp*")) == []
+
+    write_parquet_atomic(pd.DataFrame({"a": [3]}), path)
+    assert pd.read_parquet(path)["a"].tolist() == [3]
+    assert list(path.parent.glob("*.tmp*")) == []
+
+
+def test_write_parquet_atomic_csv_sidecar(tmp_path):
+    from darwin_fetcher.writer import write_parquet_atomic
+
+    path = tmp_path / "unit.parquet"
+    write_parquet_atomic(pd.DataFrame({"a": [1]}), path, csv=True)
+    assert path.with_suffix(".csv").is_file()
+    assert path.with_suffix(".csv").read_text(encoding="utf-8").strip() == "a\n1"
+
+
+def test_write_parquet_atomic_no_mkdir_fails_on_missing_parent(tmp_path):
+    """A caller that owns the directory can ask the helper not to create it."""
+    import pytest
+
+    from darwin_fetcher.writer import write_parquet_atomic
+
+    path = tmp_path / "missing" / "unit.parquet"
+    with pytest.raises(OSError):
+        write_parquet_atomic(pd.DataFrame({"a": [1]}), path, mkdir=False)
