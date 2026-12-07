@@ -72,7 +72,14 @@ mistake a sibling unit's checkpoint for this unit's):
 | 5 | below mindate | `skip.` |
 | 6 | target exists (parquet present, checkpoint missing) | `done.` (idempotent backfill) |
 | 1 / 2 / 3 / 4 / 7 | data / config / network / auth / unsupported | `fail.` |
+| 8 | **locked**: a concurrent run owns this unit (wrapper-level, before the gate) | **none** (the other process owns the outcome; nothing is written) |
 | 130 | KeyboardInterrupt | **none** (neither success nor retryable failure) |
+
+Exit 8 is produced by the wrapper tier only, from the per-unit lock taken
+before the checkpoint gate: two batches (cron + a manual rerun) must not both
+resolve, both miss the checkpoint and both fetch. The batch treats 8 like 5/6
+(not a real run, counted as `skip=`), so a locked unit never looks like a
+failure.
 
 ## 4. Responsibility split (done belongs to the wrapper, manifest to Python)
 

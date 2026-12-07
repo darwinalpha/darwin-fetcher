@@ -353,6 +353,52 @@ class TestWrapper:
             "--date", date, "--root", root.as_posix(),
         ] + (extra or [])
 
+    def test_busy_unit_lock_skips_without_writing(self, tmp_path, stub_bin, env):
+        """Another process owns the unit: exit 8, nothing recorded, no fetch."""
+        root = tmp_path / "root"; root.mkdir()
+        locker = tmp_path / "lock_busy.sh"
+        locker.write_text("#!/usr/bin/env bash\nexit 7\n", encoding="utf-8", newline="\n")
+        locker.chmod(0o755)
+        env["DFX_LOCK_ACQUIRE"] = locker.as_posix()
+        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        assert r.returncode == 8, r.stderr + r.stdout
+        assert "WRAPPER_RESULT\t8\tprocessed\tbaostock/stock_daily@2026-11-27" in r.stdout
+        assert "LOCKED baostock/stock_daily@2026-11-27" in r.stderr
+        # Neither the fetch nor a checkpoint happened.
+        assert not (root / ".stub_calls").exists()
+        assert not (root / "data/done").exists()
+
+    def test_acquired_lock_runs_the_unit(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        locker = tmp_path / "lock_ok.sh"
+        # The lock name must be the unit's identity, so two processes agree.
+        locker.write_text(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$1\" >> \"$LOCK_LOG\"\nexit 0\n",
+            encoding="utf-8", newline="\n",
+        )
+        locker.chmod(0o755)
+        names = tmp_path / "names.txt"
+        env["DFX_LOCK_ACQUIRE"] = locker.as_posix()
+        env["LOCK_LOG"] = names.as_posix()
+        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        assert r.returncode == 0, r.stderr
+        assert "WRAPPER_RESULT\t0\tdone." in r.stdout
+        assert names.read_text(encoding="utf-8").strip() == (
+            "baostock.stock_daily.20261127.20261127"
+        )
+
+    def test_unavailable_lock_degrades_to_unlocked(self, tmp_path, stub_bin, env):
+        """No flock (Git Bash): warn and fetch, never fail the unit."""
+        root = tmp_path / "root"; root.mkdir()
+        locker = tmp_path / "lock_meta.sh"
+        locker.write_text("#!/usr/bin/env bash\nexit 3\n", encoding="utf-8", newline="\n")
+        locker.chmod(0o755)
+        env["DFX_LOCK_ACQUIRE"] = locker.as_posix()
+        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        assert r.returncode == 0, r.stderr
+        assert "LOCK baostock/stock_daily@2026-11-27: unavailable" in r.stderr
+        assert "WRAPPER_RESULT\t0\tdone." in r.stdout
+
     def test_date_plus_symbol_is_legal_for_single_type(self, tmp_path, stub_bin, env):
         # D27: single types (stock_index_single) require cli_args=[date, symbol];
         # the wrapper must not log a false "mutually exclusive" ERROR.
@@ -636,6 +682,22 @@ class TestBatch:
         assert len(calls) == 1, calls
         assert "PREFILTER" not in r.stderr
 
+    def test_locked_units_are_skips_not_failures(self, tmp_path, stub_bin, env):
+        """A concurrent run owning every unit must not fail the batch."""
+        root = tmp_path / "root"; root.mkdir()
+        locker = tmp_path / "lock_busy.sh"
+        locker.write_text("#!/usr/bin/env bash\nexit 7\n", encoding="utf-8", newline="\n")
+        locker.chmod(0o755)
+        env["DFX_LOCK_ACQUIRE"] = locker.as_posix()
+        r = run(
+            self.BATCH, "--source", "baostock", "--types", "stock_daily",
+            "--date", "2026-11-27", "--root", root.as_posix(), "--no-clean",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "SUMMARY source=baostock total=1 done=0 empty=0 skip=1 fail=0" in r.stderr
+        assert not (root / ".stub_calls").exists(), "locked unit must not fetch"
+
     def test_month_expands_to_date_range(self, tmp_path, env):
         """--month YYYY-MM expands to the full month via dsh::datetime."""
         root = tmp_path / "root"; root.mkdir()
@@ -888,6 +950,47 @@ class TestExpansion:
             "tushare|hist|stock_index_hist|--date 2026-11-27|--symbol|SSE|loop_index_code",
         ]
 
+    def test_default_end_follows_each_rows_calendar(self, tmp_path, stub_bin, env):
+        """The range end is each market's own previous session (B7).
+
+        With the run day pinned to 2026-10-05 (CN National Day, US open) the
+        Shanghai row must stop at 2026-09-30 while the New York row still
+        reaches 2026-10-02 -- the old code applied one SSE-derived end to all.
+        """
+        root = tmp_path / "root"; root.mkdir()
+        env["DFX_DATEX"] = "2026-10-05"
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--types", "stock_daily,stock_us_daily",
+            "--start", "2026-09-28",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        rows = {line.split("|")[2]: line.split("|")[3] for line in r.stdout.splitlines()}
+        assert rows["stock_daily"] == (
+            "--date 2026-09-30,2026-09-29,2026-09-28"
+        )
+        assert rows["stock_us_daily"] == (
+            "--date 2026-10-02,2026-10-01,2026-09-30,2026-09-29,2026-09-28"
+        )
+
+    def test_explicit_end_applies_to_every_calendar(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        env["DFX_DATEX"] = "2026-10-05"
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--types", "stock_daily,stock_us_daily",
+            "--start", "2026-09-28", "--end", "2026-09-30",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        for line in r.stdout.splitlines():
+            date_args = line.split("|")[3]
+            assert date_args.startswith("--date 2026-09-30"), line
+            assert "2026-10" not in date_args
+
     def test_print_tasks_carries_configured_exchange(self, tmp_path, stub_bin, env):
         # The 6th column comes from adapter config (not the type name), so the
         # executor can expand hist ranges with the right calendar without any
@@ -965,7 +1068,9 @@ class TestExpansionHelpers:
             f'. "{SCRIPTS / "lib" / "common.sh"}"; '
             f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
             f'dfx::py() {{ echo "$*" >> "{log.as_posix()}"; '
-            'printf "SSE\\t2026-11-27,2026-11-30\\nHKEX\\t2026-11-27\\n"; }; '
+            # cal <TAB> resolved end <TAB> comma-separated days
+            'printf "SSE\\t2026-11-30\\t2026-11-27,2026-11-30\\n"; '
+            'printf "HKEX\\t2026-11-30\\t2026-11-27\\n"; }; '
             'dfx::batch::days_prefetch 2026-11-01 2026-11-30 SSE HKEX; '
             'dfx::batch::trading_days_into a 2026-11-01 2026-11-30 SSE; '
             'dfx::batch::trading_days_into b 2026-11-01 2026-11-30 HKEX; '

@@ -208,8 +208,9 @@ if [ -n "$DATE_SPEC" ]; then
   END="$DATE_SPEC"
 else
   [ -z "$START" ] && START="1990-12-19"
-  [ -z "$END" ] && END="$(dfx::batch::last_trading_day default)"
-  [ -n "$START" ] && [ -n "$END" ] || { usage; exit 2; }
+  # --end stays empty on purpose: its default is per exchange (each market's
+  # own previous session), so expansion resolves it per row calendar.
+  [ -n "$START" ] || { usage; exit 2; }
 fi
 
 # --limit maps to the primary dimension per cat (§11.24), unless the explicit
@@ -270,7 +271,7 @@ done < "$TASKS_FILE"
 # shellcheck disable=SC2206  # word splitting is intentional here
 SOURCES=($(cut -d'|' -f1 "$TASKS_FILE" | sort -u))
 GROUP_COUNT=${#SOURCES[@]}
-dfx::log "BATCH sources=[${SOURCES[*]}] $START..$END: $UNITS units in $GROUP_COUNT group(s), jobs=$JOBS, config_skips=$CONFIG_SKIPS"
+dfx::log "BATCH sources=[${SOURCES[*]}] $START..${END:-<per-calendar>}: $UNITS units in $GROUP_COUNT group(s), jobs=$JOBS, config_skips=$CONFIG_SKIPS"
 [ "$UNITS" -eq 0 ] && { dfx::log "nothing to do"; exit 0; }
 
 # ---- 2. one serial group per source, groups run through worker_run ----
@@ -383,7 +384,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
       fetch_run_unit "$src" "$ftype" "--date" "$date"
       rc=$?
       case "$rc" in
-        5|6) : ;;                       # skip/processed: not a real run
+        5|6|8) : ;;                     # skip/processed/locked: not a real run
         *) date_hit=1 ;;
       esac
     else
@@ -400,7 +401,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
         fetch_run_unit "$src" "$ftype" "--date" "$date" "--${item_args#--}" "$item"
         rc=$?
         case "$rc" in
-          5|6) : ;;                     # skip/processed: not a real run
+          5|6|8) : ;;                   # skip/processed/locked: not a real run
           *)
             inner_cnt=$((inner_cnt + 1))
             date_hit=1
@@ -427,10 +428,11 @@ run_group() {  # <source>
   local src="$1" group_file="$RESULTS_DIR/$src.tasks"
   : > "$RESULTS_DIR/$src.agg"
   awk -F'|' -v s="$src" '$1 == s' "$TASKS_FILE" > "$group_file"
-  # fetch: max-parallel=1 (per-source serial). skip-codes 5(skip)/6(processed)
-  # are not failures; no max-failures so one flaky source cannot abort all.
+  # fetch: max-parallel=1 (per-source serial). skip-codes 5(skip)/6(processed)/
+  # 8(locked by a concurrent run) are not failures; no max-failures so one
+  # flaky source cannot abort all.
   declare -A STATS=()
-  dfx::worker::run "$group_file" fetch_unit_handler 1 STATS "5,6"
+  dfx::worker::run "$group_file" fetch_unit_handler 1 STATS "5,6,8"
   local rc=$?
   dfx::log "WORKER source=$src total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$rc"
 }

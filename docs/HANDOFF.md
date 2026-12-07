@@ -2100,3 +2100,33 @@ fetch 3.9s + bash 2.2s）才拿到 exit 6 跳过。全市场 1.7 万标的时这
   derive_batch / clean_consumer / clean_event_consumer 六处同步。
 - 新增 `TestHelp`（2 个测试）：`--help` 退出 0、只打印头部、不出现 `set -uo pipefail`
   之类的实现细节、Usage 只出现一次。
+
+### 14.14 B7（--end 默认按各自日历）+ B8（单元级锁）
+
+**B7：`--end` 的默认值是分市场的**
+旧逻辑在 `fetch_batch.sh` 里用 SSE 的上一交易日算出**一个** END 应用到所有行，于是
+美/港股类型的区间末端由上海日历决定：2026-10-05（A 股国庆休市、美股照常）时，
+美股行会被截到 09-30，静默漏掉 10-01、10-02 两个 session。
+- 新增 `dfx::batch::last_trading_day_into <var> <calendar>`（按日历缓存），
+  "今天"取交易所本地 run day，`DFX_DATEX` 可钉住（测试与 wrapper 共用同一语义）。
+- `days_prefetch` 现在同时算出每个日历的 row_end（输出 `cal<TAB>end<TAB>csv`），
+  写进 `_DFX_BATCH_END_CACHE`；`expand` 的 hist/非 hist 分支都按行日历取 end。
+- `--end` 显式给出时依旧一视同仁（`test_explicit_end_applies_to_every_calendar`）。
+- 踩坑：bash 的 `local a="$1" b="$a"` 会**先展开所有词再赋值**，`b` 拿到调用方的空值；
+  必须拆成两行（`last_trading_day_into` 里踩了一次，表现为 key 为空 + bad array subscript）。
+
+**B8：单元级互斥锁**
+old-fetch 有"同参数正在运行"的单元锁（rc=7）并在批头清理陈旧锁；新管线没有，
+cron 与手工重跑撞车时会各自 resolve、各自发现无断点、各自抓一遍。
+- `dfx::lock::acquire_unit <root> <stage> <name>`：包装 darwin-shell 的
+  `dsh::lock::acquire`（flock，进程退出内核自动释放，崩溃不会留死锁），
+  锁目录 `$ROOT/data/locks/<stage>`。返回 0 拿到 / 8 被占 / 3 锁不可用。
+- `fetch_wrapper.sh` 在**断点 gate 之前**拿锁，锁名 `source.type.date_key.filename`
+  （非法字符替换为 `_`）；被占则写 `WRAPPER_RESULT\t8\tprocessed` 并 exit 8，
+  不写任何断点、不抓数据。
+- 新增退出码 **8 = locked**（口径写进 `docs/done-contract.md` §3）：与前缀 `none`
+  对应，batch 把 8 当"没真跑"（`5|6|8`），worker skip 码也加上 8，因此并发撞车
+  计为 `skip=` 而不是失败。
+- 锁不可用（Git Bash 没有 flock、锁目录不可写）→ 打 WARN 后按原样继续，不失败。
+- 测试用 `DFX_LOCK_ACQUIRE` 桩（同 notify 的 `DARWIN_NOTIFY_CURL` 模式）覆盖
+  0/7/3 三种返回：正常跑、exit 8 且无断点、降级继续。

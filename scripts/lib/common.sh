@@ -114,6 +114,41 @@ dfx::dsh::use() {
 }
 
 # ---------------------------------------------------------------------------
+# Per-unit mutual exclusion (B8).
+#
+# Two batches -- cron plus a manual rerun -- can target the same unit at the
+# same moment: without a lock both resolve the paths, both miss the checkpoint
+# and both fetch, so the second write and the second checkpoint race. The
+# mechanism belongs to darwin-shell (flock; the kernel drops it when the
+# process exits, so a crash cannot strand a unit).
+#
+# Returns 0 acquired, 8 busy, 3 when locking is unavailable (no flock) -- the
+# caller then degrades to the old unlocked behaviour instead of failing work.
+dfx::lock::acquire_unit() {  # <root> <stage> <name>
+  local root="$1" stage="$2" name="$3"
+  # Test seam: tests cannot rely on flock being present (Git Bash lacks it),
+  # so the busy path is exercised with a stub command, like notify's curl stub.
+  if [ -n "${DFX_LOCK_ACQUIRE:-}" ]; then
+    # Word list on purpose: tests pass a stub plus its own arguments.
+    $DFX_LOCK_ACQUIRE "$name" >/dev/null 2>&1
+    local stub_rc=$?
+    [ "$stub_rc" -eq 0 ] && return 0
+    [ "$stub_rc" -eq 7 ] && return 8      # busy, in this project's vocabulary
+    return 3
+  fi
+  if ! declare -F dsh::lock::acquire >/dev/null 2>&1; then
+    dfx::dsh::use lock >/dev/null 2>&1 || return 3
+  fi
+  local rc=0
+  dsh::lock::acquire "$name" --dir "$root/data/locks/$stage" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    7) return 8 ;;                        # DSH_RC_LOCK_BUSY -> our EXIT_LOCKED
+    *) return 3 ;;                        # no flock / unwritable lock dir
+  esac
+}
+
+# ---------------------------------------------------------------------------
 # Declarative CLI helper (dfx::cli) -- the shared template every stage script
 # used to hand-copy: help interception, old-fetch underscore aliases, run,
 # unknown-argument rejection, and flag folding. Scripts declare options with

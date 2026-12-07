@@ -220,19 +220,56 @@ PYEOF
 # Last trading day before today (the --end default, §11.24). The default
 # calendar is SSE -- the dominant market for the CN sources; per-type
 # exchange calendars still apply at execution time.
-dfx::batch::last_trading_day() {  # <ignored calendar label>
-  dfx::py - <<'PYEOF'
+# Previous trading day of ONE calendar, as the --end default.
+#
+# The default used to be computed once from SSE and applied to every row, so a
+# US/HK type got a range end that belonged to the Shanghai calendar: on a day
+# when only one of the two markets traded (e.g. Thanksgiving), the range either
+# missed a session or asked for one that had not closed yet.
+#
+# "Today" is the exchange-local run day, or DFX_DATEX when the caller pinned it
+# (the shell wrapper pins the run day so path resolution and fetching agree).
+declare -A _DFX_BATCH_LAST_DAY_CACHE=()
+dfx::batch::last_trading_day_into() {  # <var> <calendar>
+  # Bash expands every word of a `local` statement before assigning any of
+  # them, so `key="$cal"` on the same line would capture the caller's (empty)
+  # value. Assign in two steps.
+  local __var="$1" cal="${2:-SSE}"
+  local key="$cal"
+  if [ -n "${_DFX_BATCH_LAST_DAY_CACHE[$key]+set}" ]; then
+    printf -v "$__var" '%s' "${_DFX_BATCH_LAST_DAY_CACHE[$key]}"
+    return 0
+  fi
+  local day
+  day="$(dfx::py - "$cal" <<'PYEOF'
+import os
 import sys
 
 sys.stdout.reconfigure(newline="\n")
 
-from darwin_calendar import previous_trading_days
-from darwin_calendar.format import normalize_date
+from datetime import datetime, timezone
 
-today = __import__("datetime").date.today().isoformat()
-day = previous_trading_days(today, 1, "SSE") or [None]
-print(normalize_date(day[0]) if day[0] else "")
+from darwin_calendar import exchange_timezone, normalize_date, previous_trading_days
+
+cal = sys.argv[1]
+pinned = os.environ.get("DFX_DATEX", "").strip()
+if pinned:
+    today = normalize_date(pinned)
+else:
+    today = datetime.now(timezone.utc).astimezone(exchange_timezone(cal)).date().isoformat()
+days = previous_trading_days(today, 1, cal) or []
+# previous_trading_days answers in compact form; the row contract is ISO.
+print(normalize_date(days[0]) if days else "")
 PYEOF
+)" || return 2
+  _DFX_BATCH_LAST_DAY_CACHE[$key]="$day"
+  printf -v "$__var" '%s' "$day"
+}
+
+dfx::batch::last_trading_day() {  # <calendar> (default SSE)
+  local day
+  dfx::batch::last_trading_day_into day "${1:-SSE}"
+  printf '%s' "$day"
 }
 
 # Trading days for a cross-section type, formatted YYYY-MM-DD, NEWEST FIRST
@@ -243,6 +280,9 @@ PYEOF
 # that loads darwin-calendar (~2.5s). Re-computing the same range per row cost
 # ~85s of a 95s expansion.
 declare -A _DFX_BATCH_DAYS_CACHE=()
+# cal -> the resolved range end, filled by days_prefetch when the batch has no
+# explicit --end: every row then uses its own market's previous session.
+declare -A _DFX_BATCH_END_CACHE=()
 
 # Assign the day list to <var> without forking. The no-fork form matters: the
 # cache lives in this shell, so a `$(...)` capture would run in a subshell and
@@ -288,24 +328,48 @@ dfx::batch::trading_days() {  # <start> <end> <calendar>
 dfx::batch::days_prefetch() {
   local start="$1" end="$2"; shift 2
   [ "$#" -gt 0 ] || return 0
-  local cal csv out
+  local cal row_end csv out
   out="$(dfx::py - "$start" "$end" "$@" <<'PYEOF'
+import os
 import sys
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 
+from datetime import datetime, timezone
+
+from darwin_calendar import exchange_timezone, normalize_date, previous_trading_days
 from darwin_calendar import trading_days_in_range
 
 start, end, *cals = sys.argv[1:]
+pinned = os.environ.get("DFX_DATEX", "").strip()
 for cal in cals:
-    days = trading_days_in_range(start, end, cal)
-    print(cal + "\t" + ",".join(f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in days))
+    row_end = end
+    if not row_end:
+        # No explicit --end: this market's own previous session, so a US row is
+        # not trimmed to the Shanghai calendar (and vice versa).
+        if pinned:
+            today = normalize_date(pinned)
+        else:
+            today = datetime.now(timezone.utc).astimezone(
+                exchange_timezone(cal)
+            ).date().isoformat()
+        days = previous_trading_days(today, 1, cal) or []
+        row_end = normalize_date(days[0]) if days else today
+    days = trading_days_in_range(start, row_end, cal)
+    print(
+        cal
+        + "\t"
+        + row_end
+        + "\t"
+        + ",".join(f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in days)
+    )
 PYEOF
 )" || return 2
-  while IFS=$'\t' read -r cal csv; do
+  while IFS=$'\t' read -r cal row_end csv; do
     [ -n "$cal" ] || continue
     # Store in the same newline-separated shape a cache miss produces.
-    _DFX_BATCH_DAYS_CACHE["$start|$end|$cal"]="${csv//,/$'\n'}"
+    _DFX_BATCH_DAYS_CACHE["$start|$row_end|$cal"]="${csv//,/$'\n'}"
+    _DFX_BATCH_END_CACHE["$cal"]="$row_end"
   done <<< "$out"
 }
 
@@ -478,10 +542,14 @@ dfx::batch::expand() {
     if [ -n "$date_spec" ]; then
       date_args="--date $date_spec"
     elif [ "$category" = "hist" ]; then
-      date_args="--start-date $start --end-date $end"
+      local row_end="${end:-${_DFX_BATCH_END_CACHE[$cal]:-}}"
+      [ -n "$row_end" ] || dfx::batch::last_trading_day_into row_end "$cal"
+      date_args="--start-date $start --end-date $row_end"
     else
       # No-fork capture keeps the calendar memo alive across rows.
-      dfx::batch::trading_days_into days "$start" "$end" "$cal" || return 2
+      local row_end="${end:-${_DFX_BATCH_END_CACHE[$cal]:-}}"
+      [ -n "$row_end" ] || dfx::batch::last_trading_day_into row_end "$cal"
+      dfx::batch::trading_days_into days "$start" "$row_end" "$cal" || return 2
       # Pure-bash join: a `paste` per row is two more forks on a hot loop.
       date_args="--date ${days//$'\n'/,}"
     fi

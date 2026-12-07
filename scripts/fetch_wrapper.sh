@@ -21,6 +21,7 @@
 # Exit codes (python protocol passthrough):
 #   0 ok | 5 skipped | 6 already processed (checkpoint hit or idempotent
 #   backfill) | 1/2/3/4/7 failures | 130 interrupted
+#   8 locked: another process owns this unit (nothing written, retry later)
 #
 # The last stdout line is a machine-readable summary:
 #   WRAPPER_RESULT <tab> <exit_code> <tab> <prefix-or-none> <tab> <unit_tag>
@@ -129,7 +130,28 @@ MANIFEST_ABS="$ROOT/$MANIFEST_REL"
 CMD_JSON="$(dfx::done::command_json "$ORIG_SCRIPT" "${ORIG_ARGS[@]}")"
 CMD_JSON="${CMD_JSON:-[]}"
 
-# ---- 2. checkpoint gate ----
+# ---- 2. per-unit lock (B8) ----
+# Taken BEFORE the gate so two concurrent batches cannot both miss the
+# checkpoint and both fetch. Busy is not a failure: nothing is recorded and the
+# unit is reported as processed, so the other process owns the outcome.
+LOCK_NAME="${SOURCE}.${FTYPE}.${DATE_KEY}.${FILENAME}"
+LOCK_NAME="${LOCK_NAME//[^A-Za-z0-9_.-]/_}"
+# Capture the status with `||`, not `if ! ...`: inside the branch `$?` is the
+# status of the negation, which is always 0.
+LOCK_RC=0
+dfx::lock::acquire_unit "$ROOT" fetch "$LOCK_NAME" || LOCK_RC=$?
+if [ "$LOCK_RC" -ne 0 ]; then
+  if [ "$LOCK_RC" -eq 8 ]; then
+    dfx::log "LOCKED ${UNIT_TAG}: another process owns this unit"
+    echo -e "WRAPPER_RESULT\t8\tprocessed\t${UNIT_TAG}"
+    exit 8
+  fi
+  # Locking unavailable (no flock on Git Bash, unwritable lock dir): degrade to
+  # the pre-lock behaviour rather than failing the unit.
+  dfx::log::warn "LOCK ${UNIT_TAG}: unavailable (rc=$LOCK_RC); continuing unlocked"
+fi
+
+# ---- 3. checkpoint gate ----
 if [ "$OVERWRITE" -eq 1 ]; then
   dfx::done::clear "$DONE_BASE" "$FILENAME"
 elif dfx::done::is_processed "$DONE_BASE" "$FILENAME" "$MANIFEST_ABS"; then
@@ -138,7 +160,7 @@ elif dfx::done::is_processed "$DONE_BASE" "$FILENAME" "$MANIFEST_ABS"; then
   exit 6
 fi
 
-# ---- 3. invoke the python tier ----
+# ---- 4. invoke the python tier ----
 fetch_args=(--source "$SOURCE" --type "$FTYPE" --root "$ROOT")
 [ -n "$DATE" ]   && fetch_args+=(--date "$DATE")
 [ -n "$SYMBOL" ] && fetch_args+=(--symbol "$SYMBOL")
@@ -157,7 +179,7 @@ EXIT_CODE=$?
 set -e
 FINISHED_AT="$(dfx::now_iso)"
 
-# ---- 4. write the checkpoint: pure function of (exit code, manifest) ----
+# ---- 5. write the checkpoint: pure function of (exit code, manifest) ----
 PREFIX=""
 REBUILT=0
 case "$EXIT_CODE" in

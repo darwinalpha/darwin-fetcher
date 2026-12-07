@@ -11,7 +11,10 @@
 > **B5 已完成**（`HANDOFF` §14.12）：inner 层 done 预过滤，
 > 20 symbol（19 已终态）实测 63.8s → 16.2s；顺带修复 index 类 loop 的
 > `--index` 槽位（CLI 只认 `--symbol`，此前 index 类型跑不起来）。
-> B1 / B6 / B7 / B8 仍待排期。
+> **B7 已完成**：`--end` 默认按每行的交易所日历解析（`HANDOFF` §14.14）。
+> **B8 已完成（锁）**：单元级 flock，被占 exit 8 / 计为 skip，锁不可用时降级继续；
+> `--max-failures`/`--skip-non-trading-day`/`--sleep`/`--proxy` 未做。
+> B1 / B6 仍待排期。
 > 回归时另外发现一个**既有 bug**：`fetch_batch.sh` 的 `--no-clean` 从未生效
 > （`dfx::cli::finish` 把 flag 折叠成 `1`，脚本却比较 `= true`），已一并修复。
 
