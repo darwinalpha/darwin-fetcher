@@ -429,49 +429,86 @@ dfx::batch::item_arg_for_type() {  # <loop_name>
 # Rule: ok == expected, where ok counts done./empty./skip. (terminal, no
 # retry needed). Any fail. leaves the group unmarked -- data is genuinely
 # incomplete and the next run will pick the failed symbols up.
-dfx::batch::write_complete_marker() {  # <root> <src> <ftype> <date_key> <expected> <agg_file> <label>
-  local root="$1" src="$2" ftype="$3" date_key="$4" expected="$5" agg="$6" label="$7"
+dfx::batch::write_complete_marker() {
+  # Tail watermark, not a completeness proof.
+  #
+  # Requiring "every symbol has a terminal record and nothing failed" sounds
+  # right and is unusable in practice: delisted symbols never return rows,
+  # --limit caps a group on purpose, and a couple of permanent failures would
+  # block slicing forever. What we actually need to know is "did the loop get
+  # to the end of the list it was asked to walk" -- a run that reached its last
+  # two symbols has, to any practical standard, covered the group.
+  #
+  # So: if at least one of the last two items of this run's item list left any
+  # record (done./empty./skip./fail. -- all mean "the unit was attempted"), the
+  # group is marked complete. A later correction adds a newer file, and
+  # slice_hist.sh's freshness test re-slices that directory on its own.
+  #
+  # Never deletes an existing marker: another shard may have written it.
+  #
+  # <root> <src> <ftype> <date_key> <label> <agg_file> <items...>
+  local root="$1" src="$2" ftype="$3" date_key="$4" label="$5" agg="$6"
+  shift 6
+  local planned="$#"
   [ -n "$date_key" ] || return 0
-  [ -f "$agg" ] || return 0
 
-  local counts
+  local base; base="$(dfx::done::base_path "$root" "$src" "$ftype" "$date_key")"
+  local target="$base/_complete.json"
+  [ -f "$target" ] && return 0        # already marked: nothing to add
+
+  # Last two items of the FULL list. A --limit run is a shard and never gets
+  # here (its loop stops early), which is the point: shards must not mark, or
+  # the first shard would slice a partial market and force every downstream
+  # stage to recompute as more files land.
+  local -a tail_items=()
+  local item
+  for item in "$@"; do
+    tail_items+=("$item")
+    [ "${#tail_items[@]}" -gt 2 ] && tail_items=("${tail_items[@]:1}")
+  done
+  [ "${#tail_items[@]}" -gt 0 ] || return 0
+
+  local reached="" seen
+  for item in "${tail_items[@]}"; do
+    # Any record for this unit counts as "attempted", whatever its verdict.
+    for seen in "$base"/*"$item".json; do
+      if [ -e "$seen" ]; then
+        reached="$item"
+        break 2
+      fi
+    done
+  done
+
+  if [ -z "$reached" ]; then
+    dfx::log "TAIL-PENDING ${src}/${ftype}@${label}: neither of the last two items of the ${planned}-item list has a record -- slice stays blocked (a --limit shard never marks)"
+    return 0
+  fi
+
+  # Counts are for the log/observability only; they do not gate anything.
+  local counts ok fail
   counts="$(awk -F'\t' -v pre="${src}/${ftype}@${label}" '
     $1 == "WRAPPER_RESULT" && index($4, pre) == 1 {
       p = $3
       if (p == "done." || p == "empty." || p == "skip.") ok++
       else if (p == "fail.") fail++
-      else other++
     }
-    END { printf "%d %d %d", ok + 0, fail + 0, other + 0 }
-  ' "$agg")"
-  local ok fail other
-  ok="${counts%% *}"; counts="${counts#* }"
-  fail="${counts%% *}"; other="${counts##* }"
+    END { printf "%d %d", ok + 0, fail + 0 }
+  ' "$agg" 2>/dev/null)"
+  ok="${counts%% *}"; fail="${counts##* }"
 
-  local base; base="$(dfx::done::base_path "$root" "$src" "$ftype" "$date_key")"
-  local target="$base/_complete.json"
   local jq; jq="$(dfx::done::jq_bin)"
-
-  # Incomplete: leave no marker, and remove a stale one from an earlier run so
-  # a half-filled directory cannot be sliced on the strength of old evidence.
-  if [ "$ok" -ne "$expected" ] || [ "$fail" -ne 0 ] || [ "$other" -ne 0 ]; then
-    [ -f "$target" ] && rm -f "$target"
-    dfx::log::warn "INCOMPLETE ${src}/${ftype}@${label}: ok=${ok} fail=${fail} other=${other} of ${expected} -- slice will skip this directory"
-    return 0
-  fi
-
   mkdir -p "$base" || return 0
   local tmp="$target.tmp.$$"
   "$jq" -cn \
     --arg source "$src" --arg type "$ftype" --arg date_key "$date_key" \
-    --argjson expected "$expected" --argjson done_ok "$ok" \
-    --arg finished_at "$(dfx::now_iso)" \
-    '{marker_version: 1, stage: "fetch", source: $source, type: $type,
-      date_key: $date_key, expected: $expected, completed: $done_ok,
-      finished_at: $finished_at}' > "$tmp" 2>/dev/null \
+    --argjson planned "$planned" --argjson ok "${ok:-0}" --argjson fail "${fail:-0}" \
+    --arg tail_item "$reached" --arg finished_at "$(dfx::now_iso)" \
+    '{marker_version: 2, stage: "fetch", source: $source, type: $type,
+      date_key: $date_key, scope: "tail", planned: $planned, ok: $ok, fail: $fail,
+      tail_item: $tail_item, finished_at: $finished_at}' > "$tmp" 2>/dev/null \
     && mv -f "$tmp" "$target" \
     || { rm -f "$tmp"; return 0; }
-  dfx::log "COMPLETE ${src}/${ftype}@${label}: ${ok}/${expected} symbols marked for slicing"
+  dfx::log "COMPLETE ${src}/${ftype}@${label}: tail reached (${reached}), ok=${ok:-0} fail=${fail:-0} of ${planned} planned -- slice may start"
 }
 
 # Expand one row's inner dimension (loop items) for a (source, type) row.

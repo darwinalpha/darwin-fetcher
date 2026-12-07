@@ -68,6 +68,17 @@ def test_untouched_producers_do_not_block(root: Path):
     assert slice_gate.incomplete(root, "hist") == []
 
 
+def test_tail_marker_counts_as_complete_whatever_the_verdicts(root: Path):
+    """v2 marker: the walk reached the tail, even if some units failed."""
+    path = _done_dir(root, "tushare", "stock_hist", "20241204_20241204")
+    (path / "_complete.json").write_text(
+        json.dumps({"marker_version": 2, "scope": "tail", "planned": 300, "ok": 297,
+                    "fail": 3, "tail_item": "600015.SH"}),
+        encoding="utf-8",
+    )
+    assert slice_gate.incomplete(root, "hist") == []
+
+
 def test_no_fetch_bookkeeping_passes_through(root: Path):
     """Fixtures / manual clean runs have no done tree: judge nothing."""
     assert slice_gate.incomplete(root, "hist") == []

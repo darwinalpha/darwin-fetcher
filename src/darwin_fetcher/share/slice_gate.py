@@ -82,6 +82,14 @@ def is_complete(root: Path, source: str, fetch_type: str, date_key: str) -> bool
         payload = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
+    # v2 ("tail"): written when the loop reached its last two items -- any
+    # verdict counts (done/empty/skip/fail), because the point is "the walk is
+    # over", not "everything succeeded". Delisted symbols never return rows and
+    # a permanent failure would otherwise block slicing forever; a later
+    # correction adds a newer file and slice_hist's freshness test re-slices.
+    if payload.get("marker_version", 1) >= 2 or payload.get("scope") == "tail":
+        return True
+    # v1 (count based, retired): keep reading it so old markers stay valid.
     return int(payload.get("expected") or 0) > 0 and payload.get("completed") == payload.get(
         "expected"
     )

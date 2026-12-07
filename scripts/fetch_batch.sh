@@ -572,8 +572,13 @@ fetch_unit_handler() {  # <task_id> <task_line>
         marker_dk="$unit_date_label"
       fi
       marker_dk="${marker_dk//-/}"
+      # The FULL item list, not the --limit-trimmed one. A limited run is a
+      # shard: it stops at item N and never reaches the tail, so it must not
+      # mark the group complete -- otherwise the first shard would start
+      # slicing a partial market and every later stage would keep recomputing
+      # on each new file (mtime-driven). Only a run that walks to the end marks.
       dfx::batch::write_complete_marker "$ROOT" "$src" "$ftype" "$marker_dk" \
-        "${#items[@]}" "$RESULTS_DIR/$src.agg" "$unit_date_label"
+        "$unit_date_label" "$RESULTS_DIR/$src.agg" "${items[@]}"
     fi
 
     # One drain per date covers every unit that just emitted an event; --max
