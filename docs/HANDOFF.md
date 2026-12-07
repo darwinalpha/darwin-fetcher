@@ -2272,3 +2272,32 @@ skip-non-trading-day 周六跳过/不加 flag 照跑、proxy 导出到子进程�
   批量意义不大，若要覆盖需要把 `--fetch-batch` 的粒度从"日期"提到"类型"。
 - 合批（一个 HTTP 请求带多个标的）属于 adapter 层（`collect_many`），需要逐源验证。
 - 常驻 daemon（方案 B）暂不做：`--fetch-batch` 已经覆盖 loop 类的主要收益。
+
+### 14.19 hist 的区间不再按交易日展开（修正单元粒度，2026-12-07 用户拍板）
+
+**问题**：配置声明 `path_dir = {source}/{type}/{start_date_c}_{end_date_c}`、
+`filename = {symbol}`，即"一个区间 × 一个 symbol 一个文件"；但执行器（§11.24 决策 3
+的伪码）把 `--start-date/--end-date` 按交易日拆成单元。结果：
+`--start 12-01 --end 12-04 --symbols 2 个` 实际执行 **8 个单元**（2 × 4），
+落盘成 8 个 `D_D/` 目录，且请求数被放大 N 天倍。§11.24 决策 4（hist 的 `--limit`
+映射到 inner）本来就假设 hist 没有日期维——决策 3 与决策 4 自相矛盾，代码照了决策 3。
+
+**修正**
+- 执行器按任务行的 `cat` 分支：`hist` 行**只产生一个"日期维度"**，其值就是区间
+  argv（`--start-date S --end-date E`），单元标签写成 `S..E`；
+  daily/single/meta/snapshot 仍按日展开（单日或日期列表）。
+- `fetch_run_unit <src> <ftype> <date_label> <date_args> [unit args...]`：日期维
+  以"标签 + argv"显式传入，不再从 argv 反解，所以 unit tag / plan 文件名 / 日志
+  都读得出是区间还是单日。
+- `dfx::batch::pending_items` 增加 `label` 参数，date 维改为 argv（`$date_spec`）。
+- `--fetch-batch` 协议行扩成 `id|type|date|symbol|start|end`（hist 的 date 为空，
+  区间在 start/end）；`_run_fetch_batch` 据此组装 `--date` 或区间参数。
+- `--skip-non-trading-day` 对 hist 不适用（没有单日可判），显式跳过。
+
+**实测（baostock stock_hist，2 symbol，2026-12-01..04）**
+- 修正前：`total=8`，落盘 `.../20261204_20261204/600000.SH.parquet`（按日 × 8）
+- 修正后：`total=2`，落盘 `.../20261201_20261204/600000.SH.parquet`（区间 × 2）
+- 单 symbol 6 年区间一次请求返回 1678 行（已验证无服务端截断，日线量级）。
+
+**数据**：开发期数据不可信，已按用户要求清空 `data/{raw,done,clean,select,cache,queue}`
+（`data/logs` 保留），旧 `D_D` 目录不再存在，无需迁移。

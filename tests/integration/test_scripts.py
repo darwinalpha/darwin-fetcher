@@ -26,13 +26,15 @@ STUB = r"""#!/usr/bin/env bash
 # The resolve-paths TSV mirrors the real contract: data_rel, manifest_rel,
 # date_key, filename, datex, resolved date.
 set -u
-MODE=""; DATE=""; ROOT="."; SYMBOL=""; ITEMS=0
+MODE=""; DATE=""; ROOT="."; SYMBOL=""; ITEMS=0; START_D=""; END_D=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --resolve-paths) MODE="paths" ;;
     --date) DATE="$2" ;;
     --root) ROOT="$2" ;;
     --symbol) SYMBOL="$2" ;;
+    --start-date) START_D="$2" ;;
+    --end-date) END_D="$2" ;;
     --items-stdin) ITEMS=1 ;;
     --fetch-batch) MODE="batch" ;;
   esac
@@ -45,9 +47,13 @@ if [ "$MODE" = "batch" ]; then
   mkdir -p "$ROOT"
   mkdir -p "$ROOT"
   echo "batch ${ROOT}" >> "$ROOT/.stub_batches"
-  while IFS='|' read -r __id __type __date __sym; do
+  while IFS='|' read -r __id __type __date __sym __start __end; do
     [ -n "$__id" ] || continue
-    __d="${__date//-/}"
+    if [ -n "$__start" ]; then
+      __d="${__start//-/}_${__end//-/}"
+    else
+      __d="${__date//-/}"
+    fi
     __rel="data/raw/baostock/${__type}/${__d}/${__id}.parquet"
     mkdir -p "$ROOT/$(dirname "$__rel")"
     printf '{"schema_version": "1", "status": "success", "exit_code": 0, "rows": 5, "params": {}, "data_hash": "sha256:stub-%s", "error": ""}\n' \
@@ -65,6 +71,14 @@ if [ -z "$DATE" ]; then
   RESOLVED_DATE="2026-12-04"
 fi
 DATE_C="${RESOLVED_DATE//-/}"
+# hist units carry a range: the path contract is start_date_c_end_date_c.
+if [ -n "$START_D" ] && [ -n "$END_D" ]; then
+  DATE_C="${START_D//-/}_${END_D//-/}"
+fi
+# hist units carry a range: the path contract is start_date_c_end_date_c.
+if [ -n "$START_D" ] && [ -n "$END_D" ]; then
+  DATE_C="${START_D//-/}_${END_D//-/}"
+fi
 # Loop units are named by their symbol (filename={symbol}); cross-section units
 # by the date. The batch pre-filter reads this back, so the stub must mirror it.
 FILENAME="${SYMBOL:-$DATE_C}"
@@ -845,7 +859,7 @@ class TestBatch:
         strict.write_text(
             "#!/usr/bin/env bash\n"
             'if [ "$1" = "--fetch-batch" ] || printf "%s " "$@" | grep -q -- "--fetch-batch"; then\n'
-            '  while IFS="|" read -r id type date sym; do\n'
+            '  while IFS="|" read -r id type date sym start end; do\n'
             '    [ -n "$id" ] || continue\n'
             '    printf "%s|1|||20261204|%s|7|S|F|pboom\\n" "$id" "$id"\n'
             "  done\n"
@@ -904,7 +918,7 @@ class TestBatch:
         strict.write_text(
             "#!/usr/bin/env bash\n"
             'if [ "$1" = "--fetch-batch" ] || printf "%s " "$@" | grep -q -- "--fetch-batch"; then\n'
-            '  while IFS="|" read -r id type date sym; do\n'
+            '  while IFS="|" read -r id type date sym start end; do\n'
             '    [ -n "$id" ] || continue\n'
             '    printf "%s|1|||20261204|%s|7|S|F|pboom\\n" "$id" "$id"\n'
             "  done\n"
@@ -1003,21 +1017,40 @@ class TestBatch:
         assert (done_root / "20261127/done.20261127.json").is_file()
         assert (done_root / "20261130/done.20261130.json").is_file()
 
-    def test_batch_expands_hist_dates_by_row_exchange(self, tmp_path, stub_bin, env):
-        # 2026-11-26 is a NYSE holiday (Thanksgiving) but a trading day on
-        # SSE/HKEX. The task row's 6th column must drive the executor's date
-        # expansion; type-name guessing would (wrongly) produce 3 units.
+    def test_hist_range_is_one_unit_per_symbol(self, tmp_path, stub_bin, env):
+        """hist: the range is the date dimension, not a per-session loop.
+
+        2 symbols over 4 sessions used to be 8 units (and 8 files); the path
+        contract is {start_date_c}_{end_date_c}/{symbol}, so it must be 2.
+        """
         root = tmp_path / "root"; root.mkdir()
         r = run(
             self.BATCH,
-            "--source", "massive", "--types", "stock_us_hist",
-            "--start", "2026-11-25", "--end", "2026-11-27",
-            "--symbols", "AAPL", "--root", root.as_posix(),
-            env=env,
+            "--source", "baostock", "--types", "stock_hist",
+            "--start", "2026-12-01", "--end", "2026-12-04",
+            "--symbols", "600000.SH,000001.SZ",
+            "--root", root.as_posix(), "--no-clean", env=env,
         )
         assert r.returncode == 0, r.stderr + r.stdout
-        assert "SUMMARY total=2 done=2" in r.stderr
-        assert len((root / ".stub_calls").read_text(encoding="utf-8").splitlines()) == 2
+        assert "SUMMARY source=baostock total=2 done=2" in r.stderr
+        assert "PREFILTER baostock/stock_hist@2026-12-01..2026-12-04 total=2" in r.stderr
+        base = root / "data/done/fetch/baostock/stock_hist/20261201_20261204"
+        assert sorted(p.name for p in base.glob("done.*.json")) == [
+            "done.000001.SZ.json", "done.600000.SH.json"
+        ]
+
+    def test_hist_respects_the_row_exchange_for_the_range_default(self, tmp_path, stub_bin, env):
+        """No --end: hist takes each market's own previous session as the end."""
+        root = tmp_path / "root"; root.mkdir()
+        env["DFX_DATEX"] = "2026-10-05"          # CN holiday, US open
+        r = run(
+            self.BATCH,
+            "--source", "massive", "--types", "stock_us_hist",
+            "--start", "2026-09-28", "--symbols", "AAPL",
+            "--root", root.as_posix(), "--print-tasks", env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "--end-date 2026-10-02" in r.stdout    # NYSE, not SSE's 09-30
 
     def test_batch_fails_when_a_unit_fails(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -1900,7 +1933,7 @@ class TestPrefilter:
             f'. "{SCRIPTS / "lib" / "done.sh"}"; '
             f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
             f'dfx::batch::pending_items "{root.as_posix()}" {overwrite} '
-            f'baostock stock_hist 2026-12-04 {items}'
+            f'baostock stock_hist "--date 2026-12-04" 2026-12-04 {items}'
         )
 
     def _done_dir(self, root: Path) -> Path:

@@ -112,9 +112,12 @@ def _run_fetch_batch(
     Protocol is TSV, mirroring ``--resolve-paths --items-stdin`` (a shell
     helper, no JSON dependency on the caller side):
 
-        stdin   id | type | date | symbol
+        stdin   id | type | date | symbol | start | end
         stdout  id | exit_code | data_rel | manifest_rel | date_key |
                 filename | elapsed_ms | started_at | finished_at | error
+
+    ``date`` is empty for range units (hist): the range IS their date
+    dimension, so it rides in ``start``/``end``.
 
     Why ``|`` and not TAB: bash's ``read`` treats TAB as IFS whitespace and
     collapses runs of it, so an empty field would shift every later field.
@@ -164,9 +167,9 @@ def _run_fetch_batch(
         if not line.strip():
             continue
         fields = line.split("|")
-        while len(fields) < 4:
+        while len(fields) < 6:
             fields.append("")
-        unit_id, fetch_type, unit_date, unit_symbol = fields[:4]
+        unit_id, fetch_type, unit_date, unit_symbol, unit_start, unit_end = fields[:6]
 
         unit_args: Dict[str, Any] = {
             "source": source,
@@ -176,6 +179,10 @@ def _run_fetch_batch(
         }
         if unit_date:
             unit_args["date"] = unit_date
+        if unit_start:
+            unit_args["start-date"] = unit_start
+        if unit_end:
+            unit_args["end-date"] = unit_end
         if unit_symbol:
             unit_args["symbol"] = unit_symbol
 

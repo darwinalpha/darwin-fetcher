@@ -346,24 +346,14 @@ dfx::log "BATCH sources=[${SOURCES[*]}] $START..${END:-<per-calendar>}: $UNITS u
 # skips already-processed items and counts only real executions. Limits apply
 # at expansion time: limit_outer caps dates-with-work, limit_inner caps items
 # per date. Exit code classification is left to worker_run.
-fetch_run_unit() {  # <src> <ftype> <unit_args...>
-  local src="$1" ftype="$2"; shift 2
-  local unit_key="${src}_${ftype}"
+fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
+  local src="$1" ftype="$2" label="$3" date_args="$4"; shift 4
+  # The date dimension is either one day (--date D) or one range
+  # (--start-date S --end-date E, hist). It is passed in rather than parsed
+  # back out of the argv so the unit tag reads the way the path does.
+  local unit_key="${src}_${ftype}_${label//[^0-9A-Za-z]/_}"
+  local task_id="${src}/${ftype}@${label}"
   local prev=""
-  for a in "$@"; do
-    case "$prev" in
-      --date|--symbol|--index) unit_key="${unit_key}_${a}" ;;
-    esac
-    prev="$a"
-  done
-  local task_id="${src}/${ftype}"
-  prev=""
-  for a in "$@"; do
-    case "$prev" in
-      --date|--symbol|--index) task_id="${task_id}@${a}" ;;
-    esac
-    prev="$a"
-  done
   # Every executed wrapper call is one expanded unit; its WRAPPER_RESULT (or
   # a synthetic record) lands in $src.agg, which is what the SUMMARY counts.
   local out="$RESULTS_DIR/group.${src}.${unit_key}.out"
@@ -378,13 +368,16 @@ fetch_run_unit() {  # <src> <ftype> <unit_args...>
     [ "$prev_a" = "--symbol" ] && symbol_val="$a"
     prev_a="$a"
   done
+  [ -n "$symbol_val" ] && task_id="${task_id}@${symbol_val}"
   if [ -n "$symbol_val" ] && [ -n "${UNIT_PLAN:-}" ] && [ -s "$UNIT_PLAN" ]; then
     plan_file="$UNIT_PLAN"
     extra_args+=(--plan "$plan_file" --plan-item "$symbol_val")
   fi
-  # shellcheck disable=SC2086  # "$@" is an intentional word list
+  # Word splitting is intended for $date_args ("--date D" or the two range
+  # flags); it is built from ISO dates, never from user text.
+  # shellcheck disable=SC2086
   bash "$WRAPPER" --source "$src" --type "$ftype" --root "$ROOT" \
-    "${extra_args[@]}" "$@" > "$out" 2>&1
+    "${extra_args[@]}" $date_args "$@" > "$out" 2>&1
   local rc=$?
 
   # Append the wrapper's WRAPPER_RESULT line; a unit that crashed without
@@ -444,17 +437,19 @@ fetch_expand_dates() {  # <date_args> <ftype> <exchange>
 # fresh process per unit re-imports pandas (~2s) and re-runs the adapter login
 # (baostock ~6.5s measured); one process per date pays that once.
 #
-# Protocol: `darwin-fetch --fetch-batch` reads `id|type|date|symbol` and
-# answers `id|exit_code|data_rel|manifest_rel|date_key|filename|elapsed_ms|
-# started_at|finished_at|error`. Pipe, not TAB: bash read collapses runs of
-# TAB (it is IFS whitespace), which would shift every field after an empty one.
+# Protocol: `darwin-fetch --fetch-batch` reads `id|type|date|symbol|start|end`
+# and answers `id|exit_code|data_rel|manifest_rel|date_key|filename|elapsed_ms|
+# started_at|finished_at|error`. ``date`` is empty for hist units (the range is
+# the date dimension, carried by start/end). Pipe, not TAB: bash read collapses
+# runs of TAB (it is IFS whitespace) and would shift every field after an empty
+# one.
 # Committing goes through dfx::done::commit_unit -- the same function the
 # wrapper uses -- so the records are byte-identical to the default path.
 #
 # Echoes "<units> <failures>" for the caller's counters.
-fetch_run_batch() {  # <src> <ftype> <date> <items...>
-  local src="$1" ftype="$2" date="$3"; shift 3
-  local slug="${date//[^0-9A-Za-z]/_}"
+fetch_run_batch() {  # <src> <ftype> <date_label> <date_args> <items...>
+  local src="$1" ftype="$2" label="$3" date_args="$4"; shift 4
+  local slug="${label//[^0-9A-Za-z]/_}"
   local in_file="$RESULTS_DIR/batch.${src}.${ftype}.${slug}.in"
   local out_file="$RESULTS_DIR/batch.${src}.${ftype}.${slug}.out"
   local log_file="$RESULTS_DIR/batch.${src}.${ftype}.${slug}.log"
@@ -465,10 +460,22 @@ fetch_run_batch() {  # <src> <ftype> <date> <items...>
     wanted=("${wanted[@]:0:$LIMIT_INNER}")
   fi
 
+  # Protocol row: id|type|date|symbol|start|end. hist units carry the range
+  # (date empty), everything else carries one day.
+  local row_date="" row_start="" row_end=""
+  case "$date_args" in
+    --date\ *) row_date="${date_args#--date }" ;;
+    *)
+      row_start="${date_args#*--start-date }"; row_start="${row_start%% *}"
+      row_end="${date_args##*--end-date }"; row_end="${row_end%% *}"
+      ;;
+  esac
+
   : > "$in_file"
   local item
   for item in "${wanted[@]}"; do
-    printf '%s|%s|%s|%s\n' "$item" "$ftype" "$date" "$item" >> "$in_file"
+    printf '%s|%s|%s|%s|%s|%s\n' "$item" "$ftype" "$row_date" "$item" \
+      "$row_start" "$row_end" >> "$in_file"
   done
 
   local -a extra_args=()
@@ -485,10 +492,10 @@ fetch_run_batch() {  # <src> <ftype> <date> <items...>
   if [ "$service_rc" -ne 0 ] || [ ! -s "$out_file" ]; then
     # The service itself died: surface every unit as retryable and write no
     # checkpoint (nothing proves a manifest exists).
-    dfx::log::error "FETCH-BATCH $src/$ftype@$date: service exit $service_rc, no results"
+    dfx::log::error "FETCH-BATCH $src/$ftype@$label: service exit $service_rc, no results"
     for item in "${wanted[@]}"; do
       printf 'WRAPPER_RESULT\t3\tnone\t%s/%s@%s@%s\n' \
-        "$src" "$ftype" "$date" "$item" >> "$RESULTS_DIR/$src.agg"
+        "$src" "$ftype" "$label" "$item" >> "$RESULTS_DIR/$src.agg"
       units=$((units + 1))
       failures=$((failures + 1))
     done
@@ -499,7 +506,7 @@ fetch_run_batch() {  # <src> <ftype> <date> <items...>
   local id brc drel mrel dkey fname ms started finished err tag base manifest_abs res rc
   while IFS='|' read -r id brc drel mrel dkey fname ms started finished err; do
     [ -n "$id" ] || continue
-    tag="${src}/${ftype}@${date}@${id}"
+    tag="${src}/${ftype}@${label}@${id}"
     base="$(dfx::done::base_path "$ROOT" "$src" "$ftype" "$dkey")"
     manifest_abs="$ROOT/$mrel"
     set +e
@@ -517,7 +524,7 @@ fetch_run_batch() {  # <src> <ftype> <date> <items...>
     esac
   done < "$out_file"
 
-  dfx::log "FETCH-BATCH $src/$ftype@$date: ${#wanted[@]} item(s), units=$units fail=$failures"
+  dfx::log "FETCH-BATCH $src/$ftype@$label: ${#wanted[@]} item(s), units=$units fail=$failures"
   echo "$units $failures"
   [ "$failures" -eq 0 ] || return 1
   return 0
@@ -531,27 +538,47 @@ fetch_unit_handler() {  # <task_id> <task_line>
   IFS='|' read -r src cat ftype date_args item_args exchange loop <<< "$line"
 
   local outer_cnt=0 date_hit inner_cnt fail_cnt item rc
-  local -a dates items
-  mapfile -t dates < <(fetch_expand_dates "$date_args" "$ftype" "$exchange")
+  local -a items date_specs
+  local unit_date_args unit_date_label
+  if [ "$cat" = "hist" ]; then
+    # hist: the RANGE is the date dimension. path_dir is
+    # {source}/{type}/{start_date_c}_{end_date_c} and filename is {symbol}, so
+    # one unit = one symbol over the whole range. Expanding the range into
+    # sessions (the old behaviour) wrote one file per day AND multiplied
+    # requests by the number of sessions.
+    date_specs=("$date_args")
+  else
+    mapfile -t date_specs < <(fetch_expand_dates "$date_args" "$ftype" "$exchange")
+  fi
   mapfile -t items < <(dfx::batch::items "$ftype" "$item_args" "$loop" "$SYMBOLS_SPEC")
 
-  for date in "${dates[@]:-}"; do
-    [ -n "$date" ] || continue
+  local spec
+  for spec in "${date_specs[@]:-}"; do
+    [ -n "$spec" ] || continue
+    if [ "$cat" = "hist" ]; then
+      unit_date_args="$spec"
+      local __s="${spec#*--start-date }"; __s="${__s%% *}"
+      local __e="${spec##*--end-date }"; __e="${__e%% *}"
+      unit_date_label="${__s}..${__e}"
+    else
+      unit_date_args="--date $spec"
+      unit_date_label="$spec"
+    fi
     # --skip-non-trading-day: an explicit --date may point at a weekend/holiday.
     # Dates that came from the calendar are trading days by construction, so
     # this only costs a check when the caller pinned dates.
-    if [ "$SKIP_NON_TD" -eq 1 ] && [ -n "$DATE_SPEC" ]; then
+    if [ "$SKIP_NON_TD" -eq 1 ] && [ -n "$DATE_SPEC" ] && [ "$cat" != "hist" ]; then
       local is_td
-      dfx::batch::is_trading_day_into is_td "$date" "$exchange"
+      dfx::batch::is_trading_day_into is_td "$spec" "$exchange"
       if [ "$is_td" != "1" ]; then
-        dfx::log "SKIP-DATE $src/$ftype@$date: not a trading day on $exchange"
+        dfx::log "SKIP-DATE $src/$ftype@$spec: not a trading day on $exchange"
         continue
       fi
     fi
     date_hit=0; inner_cnt=0; fail_cnt=0
     if [ ${#items[@]} -eq 0 ]; then
       # No inner dimension: one wrapper call per date (daily/meta/snapshot).
-      fetch_run_unit "$src" "$ftype" "--date" "$date"
+      fetch_run_unit "$src" "$ftype" "$unit_date_label" "$unit_date_args"
       rc=$?
       case "$rc" in
         5|6|8) : ;;                     # skip/processed/locked: not a real run
@@ -563,24 +590,27 @@ fetch_unit_handler() {  # <task_id> <task_line>
       local -a run_items=("${items[@]}")
       if [ "$PREFILTER" -eq 1 ]; then
         mapfile -t run_items < <(
-          dfx::batch::pending_items "$ROOT" "$OVERWRITE" "$src" "$ftype" "$date" "${items[@]}"
+          dfx::batch::pending_items "$ROOT" "$OVERWRITE" "$src" "$ftype" \
+            "$unit_date_args" "$unit_date_label" "${items[@]}"
         )
       fi
       UNIT_PLAN=""
-      if [ -n "${RESULTS_DIR:-}" ] && [ -f "$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$date")" ]; then
-        UNIT_PLAN="$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$date")"
+      if [ -n "${RESULTS_DIR:-}" ] && [ -f "$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$unit_date_label")" ]; then
+        UNIT_PLAN="$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$unit_date_label")"
       fi
       # --fetch-batch: hand the whole date to one python process (opt-in).
       if [ "$FETCH_BATCH" -eq 1 ] && [ "${#run_items[@]}" -gt 0 ]; then
         local counts
-        counts="$(fetch_run_batch "$src" "$ftype" "$date" "${run_items[@]}")" || true
+        counts="$(fetch_run_batch "$src" "$ftype" "$unit_date_label" \
+          "$unit_date_args" "${run_items[@]}")" || true
         inner_cnt="${counts%% *}"
         fail_cnt="${counts##* }"
         [ "${inner_cnt:-0}" -gt 0 ] && date_hit=1
       else
       for item in "${run_items[@]:-}"; do
         [ -n "$item" ] || continue
-        fetch_run_unit "$src" "$ftype" "--date" "$date" "--${item_args#--}" "$item"
+        fetch_run_unit "$src" "$ftype" "$unit_date_label" "$unit_date_args" \
+          "--${item_args#--}" "$item"
         rc=$?
         case "$rc" in
           5|6|8) : ;;                   # skip/processed/locked: not a real run
@@ -596,7 +626,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
         # --max-failures: stop burning this date's remaining symbols once the
         # upstream looks broken (old-fetch applied it per middle).
         if [ -n "${MAX_FAILURES:-}" ] && [ "$fail_cnt" -ge "$MAX_FAILURES" ]; then
-          dfx::log::warn "MAX-FAILURES ${src}/${ftype}@${date}: ${fail_cnt} failure(s), skipping the rest"
+          dfx::log::warn "MAX-FAILURES ${src}/${ftype}@${unit_date_label}: ${fail_cnt} failure(s), skipping the rest"
           break
         fi
       done
@@ -610,7 +640,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
     if [ "$CLEAN" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && [ "$date_hit" -gt 0 ]; then
       bash "$CONSUMER" --queue "$DFX_EVENT_QUEUE_DIR" --root "$ROOT" \
         --max "$((inner_cnt + 1))" \
-        >"$RESULTS_DIR/$src.clean.${date//[^0-9A-Za-z]/_}.log" 2>&1 || true
+        >"$RESULTS_DIR/$src.clean.${unit_date_label//[^0-9A-Za-z]/_}.log" 2>&1 || true
     fi
     if [ -n "$LIMIT_OUTER" ] && [ "$outer_cnt" -ge "$LIMIT_OUTER" ]; then
       break

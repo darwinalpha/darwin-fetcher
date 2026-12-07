@@ -79,7 +79,7 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
 | 类型形态 | 单元粒度 | 日期来源 | symbol 来源 |
 |---|---|---|---|
 | 截面（配置无 `loop` 键） | 1 类型 × 1 交易日 | `trading_days_in_range(start, end, calendar)` | 不需要 |
-| loop 型（配置带 `loop` 键） | 1 类型 × 1 symbol（整个区间一次调用） | `--start/--end` 原样传入 | `--symbols auto`（darwin-symbols，region 按 type 名前缀 cn/hk/us 推导；loop 名含 index/etf 时取 index/etf 清单）/ 文件 / 逗号清单 |
+| loop 型（配置带 `loop` 键） | 1 类型 × 1 symbol × 1 区间（hist）/ 1 日（single） | hist：`--start/--end` **原样**作为一个 date_key（`S_E`），不按交易日拆；single：单日 | `--symbols auto`（darwin-symbols，region 按 type 名前缀 cn/hk/us 推导；loop 名含 index/etf 时取 index/etf 清单）/ 文件 / 逗号清单 |
 
 日历按 type 区域自动推导：cn→SSE、hk→HKEX、us→NYSE（`--calendar` 或
 `DARWIN_FETCHER_CALENDAR` 可覆盖）。disabled 类型自动跳过（`SKIP-TYPE`），

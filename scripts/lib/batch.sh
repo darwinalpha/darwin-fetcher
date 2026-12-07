@@ -446,7 +446,9 @@ dfx::batch::items() {
 # Any resolve failure falls back to the full list: losing work is not an option.
 # Usage: dfx::batch::pending_items <root> <overwrite 0|1> <source> <type> <date> <item...>
 dfx::batch::pending_items() {
-  local root="$1" overwrite="$2" src="$3" ftype="$4" date="$5"; shift 5
+  # date_spec is the argv for the date dimension ("--date D" or the hist
+  # range); label is how it is spelled in paths/logs (D or S..E).
+  local root="$1" overwrite="$2" src="$3" ftype="$4" date_spec="$5" label="$6"; shift 6
   [ "$#" -gt 0 ] || return 0
   local -a names=("$@")
   if [ "$overwrite" -eq 1 ]; then
@@ -455,16 +457,17 @@ dfx::batch::pending_items() {
   fi
   local out
   # $DARWIN_FETCHER_BIN is a word list on purpose (it can be "uv run darwin-fetch").
+  # shellcheck disable=SC2086  # $DARWIN_FETCHER_BIN / $date_spec are word lists
   if ! out="$(printf '%s\n' "${names[@]}" | $DARWIN_FETCHER_BIN \
-        --source "$src" --type "$ftype" --date "$date" --root "$root" \
+        --source "$src" --type "$ftype" $date_spec --root "$root" \
         --resolve-paths --items-stdin 2>/dev/null)"; then
-    dfx::log::warn "PREFILTER $src/$ftype@$date: resolve failed, keeping all ${#names[@]} items"
+    dfx::log::warn "PREFILTER $src/$ftype@$label: resolve failed, keeping all ${#names[@]} items"
     printf '%s\n' "${names[@]}"
     return 0
   fi
   local plan="" item drel mrel date_key filename rest hits=0 kept=0 base
   if [ -n "${RESULTS_DIR:-}" ]; then
-    plan="$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$date")"
+    plan="$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$label")"
   fi
   while IFS=$'\t' read -r item drel mrel date_key filename rest; do
     [ -n "$item" ] || continue
@@ -482,11 +485,11 @@ dfx::batch::pending_items() {
   # A resolver that answers for fewer items than it was given would silently
   # drop work; treat that as a failure and keep the full list.
   if [ "$((hits + kept))" -ne "${#names[@]}" ]; then
-    dfx::log::warn "PREFILTER $src/$ftype@$date: resolver answered for $((hits + kept))/${#names[@]} items, keeping all"
+    dfx::log::warn "PREFILTER $src/$ftype@$label: resolver answered for $((hits + kept))/${#names[@]} items, keeping all"
     printf '%s\n' "${names[@]}"
     return 0
   fi
-  dfx::log "PREFILTER $src/$ftype@$date total=${#names[@]} done=$hits pending=$kept"
+  dfx::log "PREFILTER $src/$ftype@$label total=${#names[@]} done=$hits pending=$kept"
   # Per-source counter file: the group handler runs in a subshell, so the
   # summary reads these back from disk instead of shell variables.
   if [ -n "${RESULTS_DIR:-}" ]; then
