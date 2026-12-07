@@ -48,17 +48,13 @@ usage() {
   grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --queue) QUEUE="$2"; shift 2 ;;
-    --root) ROOT="$2"; shift 2 ;;
-    --csv) CSV=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    --max) MAX="$2"; shift 2 ;;
-    -h|--help) usage; exit 0 ;;
-    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
-  esac
-done
+dfx::cli::begin clean_consumer
+dfx::cli::value clean_consumer queue --into QUEUE --help 'Event queue directory'
+dfx::cli::value clean_consumer root --into ROOT --help 'Project root'
+dfx::cli::value clean_consumer max --into MAX --help 'Max events to consume'
+dfx::cli::flag  clean_consumer csv --into CSV_FLAG --help 'Write CSV alongside parquet'
+dfx::cli::flag  clean_consumer dry-run --into DRY_RUN_FLAG --help 'No writes'
+dfx::cli::finish clean_consumer usage CSV_FLAG DRY_RUN_FLAG -- "$@" || exit $?
 
 [ -n "$QUEUE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"

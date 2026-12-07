@@ -67,17 +67,13 @@ EOF
 
 FETCH_DONE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --fetch-done) FETCH_DONE="$2"; shift 2 ;;
-    --root) ROOT="$2"; shift 2 ;;
-    --overwrite) OVERWRITE=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    --csv) CSV=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
-  esac
-done
+dfx::cli::begin clean_wrapper
+dfx::cli::value clean_wrapper fetch-done --into FETCH_DONE --help 'Fetch done record'
+dfx::cli::value clean_wrapper root --into ROOT --help 'Project root'
+dfx::cli::flag  clean_wrapper overwrite --into OVERWRITE_FLAG --help 'Force re-clean'
+dfx::cli::flag  clean_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
+dfx::cli::flag  clean_wrapper csv --into CSV_FLAG --help 'Write CSV alongside parquet'
+dfx::cli::finish clean_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG -- "$@" || exit $?
 
 [ -n "$FETCH_DONE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"

@@ -57,17 +57,13 @@ EOF
 
 CT=""; DATE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --clean-type) CT="$2"; shift 2 ;;
-    --date) DATE="$2"; shift 2 ;;
-    --root) ROOT="$2"; shift 2 ;;
-    --overwrite) OVERWRITE=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
-  esac
-done
+dfx::cli::begin select_wrapper
+dfx::cli::value select_wrapper clean-type --into CT --help 'Clean contract'
+dfx::cli::value select_wrapper date --into DATE --help 'Run date'
+dfx::cli::value select_wrapper root --into ROOT --help 'Project root'
+dfx::cli::flag  select_wrapper overwrite --into OVERWRITE_FLAG --help 'Force reselect'
+dfx::cli::flag  select_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
+dfx::cli::finish select_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG -- "$@" || exit $?
 
 [ -n "$CT" ] && [ -n "$DATE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"

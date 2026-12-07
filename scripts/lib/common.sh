@@ -113,6 +113,89 @@ dfx::dsh::use() {
   dsh::use "$@" >/dev/null 2>&1 || return 1
 }
 
+# ---------------------------------------------------------------------------
+# Declarative CLI helper (dfx::cli) -- the shared template every stage script
+# used to hand-copy: help interception, old-fetch underscore aliases, run,
+# unknown-argument rejection, and flag folding. Scripts declare options with
+# dfx::cli::flag/value (thin wrappers over dsh::cli) and call dfx::cli::finish.
+# ---------------------------------------------------------------------------
+
+# Rewrite old-fetch's underscore spellings to the kebab names dsh::cli knows.
+# Alias table is intentionally central: adding one here fixes every script.
+dfx::cli::normalize_args() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      --last_month)    printf '%s\n' --last-month ;;
+      --no_source)     printf '%s\n' --no-source ;;
+      --no_types)      printf '%s\n' --no-types ;;
+      --no_cat)        printf '%s\n' --no-cat ;;
+      --start_date)    printf '%s\n' --start-date ;;
+      --end_date)      printf '%s\n' --end-date ;;
+      --dry_run)       printf '%s\n' --dry-run ;;
+      *)               printf '%s\n' "$arg" ;;
+    esac
+  done
+}
+
+# Initialize a spec. Usage: dfx::cli::begin <spec-name>
+dfx::cli::begin() {
+  dfx::dsh::use cli >/dev/null || return 1
+  dsh::cli::spec "$1"
+}
+
+# Declare a value / flag option on the current spec.
+dfx::cli::value() { dsh::cli::value "$@"; }
+dfx::cli::flag()  { dsh::cli::flag "$@"; }
+dfx::cli::mutex() { dsh::cli::mutex "$@"; }
+
+# Run the spec and fold results. Usage:
+#   dfx::cli::finish <spec> <usage_fn> [FLAG_VAR...] -- "$@"
+#
+# - -h/--help is intercepted first -> usage_fn with exit 0 (dsh::cli uses 2).
+# - unknown args land in DSH_CLI_REMAINING and are rejected (a typo must never
+#   degrade into an unfiltered full run).
+# - dsh::cli::flag writes the literal `true`; each listed FLAG_VAR is folded
+#   into its integer namesake (CSV_FLAG -> CSV=1). Callers list these explicitly
+#   rather than reaching into darwin-shell's private option registry.
+dfx::cli::finish() {
+  local spec="$1" usage_fn="$2"; shift 2
+  local -a flags=()
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+    flags+=("$1"); shift
+  done
+  [ "$#" -gt 0 ] && [ "$1" = "--" ] && shift
+
+  local arg cli_rc
+  for arg in "$@"; do
+    case "$arg" in
+      -h|--help) "$usage_fn"; return 0 ;;
+    esac
+  done
+
+  local -a normalized=()
+  mapfile -t normalized < <(dfx::cli::normalize_args "$@")
+  dsh::cli::run "$spec" "${normalized[@]}"
+  cli_rc=$?
+  if [ "$cli_rc" -ne 0 ]; then
+    [ "$cli_rc" -eq "${DSH_RC_USAGE:-2}" ] && "$usage_fn"
+    return "$cli_rc"
+  fi
+  if [ "${#DSH_CLI_REMAINING[@]}" -gt 0 ]; then
+    dfx::log "unknown argument: ${DSH_CLI_REMAINING[0]}"
+    "$usage_fn"
+    return 2
+  fi
+
+  local flag_var target
+  for flag_var in "${flags[@]}"; do
+    [ "${!flag_var:-}" = true ] || continue
+    target="${flag_var%_FLAG}"
+    printf -v "$target" '%s' 1
+  done
+  return 0
+}
+
 # Load darwin-shell's log module. Safe to call repeatedly; returns non-zero
 # when darwin-shell is unavailable (the caller then uses the printf fallback).
 dfx::log::load_dsh() {

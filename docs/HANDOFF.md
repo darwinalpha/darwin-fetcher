@@ -1921,3 +1921,21 @@ spec——自动生成 help、值校验、互斥组、`--` 透传。同时新增
 
 `common.sh` 新增 `dfx::dsh_dir` / `dfx::dsh::use` 统一加载入口。
 验证：`test_scripts.py` **70 passed**（含 4 个新增 RED/GREEN 测试）。
+
+### 14.7 全部 shell 脚本统一声明式 CLI（公共层）
+
+把 #2 的模板抽到 `common.sh` 的 `dfx::cli` 层，并改造剩余 9 个脚本：
+- `dfx::cli::begin/value/flag/mutex/finish` 薄封装 `dsh::cli`；
+  `finish` 统一处理 help(exit 0)、下划线别名归一化、未知参数拒绝、flag 折叠
+  （`CSV_FLAG -> CSV=1`，调用方显式列出 flag 变量，不碰库私有状态）；
+- 改造：`fetch_batch`（迁到公共层）、`clean_batch`/`select_batch`/`derive_batch`、
+  `fetch_wrapper`/`clean_wrapper`/`select_wrapper`/`derive_wrapper`、
+  `clean_consumer`/`clean_event_consumer`；
+- `slice_hist.sh` 未动（`_save_arg` 重建命令逻辑与 dsh::cli remaining 语义不同，
+  且无测试覆盖）；`common.sh` 的 while 是 .env 解析，非参数解析；
+- 公共层新增 4 个测试（TestCliHelper）：别名归一化、help exit 0、未知参数拒绝、
+  flag 折叠。
+
+验证：全量 shell 集成测试 **116 passed + 1 flaky**
+（`test_worker_run_bounded_concurrency` 在 17 分钟高负载下 overlap 窗口被调度抖没，
+单独重跑通过；worker.sh 未改，属已知时序敏感测试）。

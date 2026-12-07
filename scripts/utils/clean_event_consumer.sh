@@ -51,16 +51,12 @@ usage() {
   grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --queue) QUEUE="$2"; shift 2 ;;
-    --root) ROOT="$2"; shift 2 ;;
-    --max) MAX="$2"; shift 2 ;;
-    --rebuild) REBUILD=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
-  esac
-done
+dfx::cli::begin clean_event_consumer
+dfx::cli::value clean_event_consumer queue --into QUEUE --help 'Event queue directory'
+dfx::cli::value clean_event_consumer root --into ROOT --help 'Project root'
+dfx::cli::value clean_event_consumer max --into MAX --help 'Max events to consume'
+dfx::cli::flag  clean_event_consumer rebuild --into REBUILD_FLAG --help 'Rebuild watermark from data'
+dfx::cli::finish clean_event_consumer usage REBUILD_FLAG -- "$@" || exit $?
 
 [ "$REBUILD" -eq 1 ] || [ -n "$QUEUE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"

@@ -55,25 +55,21 @@ EOF
 SOURCE=""; FTYPE=""; DATE=""; SYMBOL=""; START=""; END=""; BOARD=""
 ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --source) SOURCE="$2"; shift 2 ;;
-    --type) FTYPE="$2"; shift 2 ;;
-    --date) DATE="$2"; shift 2 ;;
-    --symbol) SYMBOL="$2"; shift 2 ;;
-    # Enum argument that also lands in the path (filename={board_code}), so it
-    # must reach --resolve-paths, not just the fetch call.
-    --board-code) BOARD="$2"; shift 2 ;;
-    --start-date) START="$2"; shift 2 ;;
-    --end-date) END="$2"; shift 2 ;;
-    --root) ROOT="$2"; shift 2 ;;
-    --overwrite) OVERWRITE=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    --csv) CSV=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
-  esac
-done
+dfx::cli::begin fetch_wrapper
+dfx::cli::value fetch_wrapper source --into SOURCE --help 'Data source'
+dfx::cli::value fetch_wrapper type --into FTYPE --help 'Fetch type'
+dfx::cli::value fetch_wrapper date --into DATE --help 'Run date'
+dfx::cli::value fetch_wrapper symbol --into SYMBOL --help 'Instrument symbol'
+# Enum argument that also lands in the path (filename={board_code}), so it
+# must reach --resolve-paths, not just the fetch call.
+dfx::cli::value fetch_wrapper board-code --into BOARD --help 'Board code'
+dfx::cli::value fetch_wrapper start-date --into START --help 'Range start'
+dfx::cli::value fetch_wrapper end-date --into END --help 'Range end'
+dfx::cli::value fetch_wrapper root --into ROOT --help 'Project root'
+dfx::cli::flag  fetch_wrapper overwrite --into OVERWRITE_FLAG --help 'Force refetch'
+dfx::cli::flag  fetch_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
+dfx::cli::flag  fetch_wrapper csv --into CSV_FLAG --help 'Write CSV alongside parquet'
+dfx::cli::finish fetch_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG -- "$@" || exit $?
 
 if [ -z "$SOURCE" ] || [ -z "$FTYPE" ]; then
   usage; exit 2

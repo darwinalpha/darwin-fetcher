@@ -52,25 +52,21 @@ usage() {
   grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --source) SOURCE_SPEC="$2"; shift 2 ;;
-    --no-source) NO_SOURCE="$2"; shift 2 ;;
-    --types) TYPES_SPEC="$2"; shift 2 ;;
-    --no-types) NO_TYPES="$2"; shift 2 ;;
-    --date) DATES_SPEC="$2"; shift 2 ;;
-    --clean-type) CLEAN_TYPE="$2"; shift 2 ;;
-    --limit) LIMIT="$2"; shift 2 ;;
-    --jobs) JOBS="$2"; shift 2 ;;
-    --root) ROOT="$2"; shift 2 ;;
-    --all) ALL=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    --csv) CSV=1; shift ;;
-    --print-tasks) PRINT_TASKS=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
-  esac
-done
+dfx::cli::begin clean_batch
+dfx::cli::value clean_batch source --into SOURCE_SPEC --help 'Source whitelist'
+dfx::cli::value clean_batch no-source --into NO_SOURCE --help 'Source blacklist'
+dfx::cli::value clean_batch types --into TYPES_SPEC --help 'Type whitelist'
+dfx::cli::value clean_batch no-types --into NO_TYPES --help 'Type blacklist'
+dfx::cli::value clean_batch date --into DATES_SPEC --help 'Run dates'
+dfx::cli::value clean_batch clean-type --into CLEAN_TYPE --help 'Clean contract filter'
+dfx::cli::value clean_batch limit --into LIMIT --help 'Unit cap'
+dfx::cli::value clean_batch jobs --into JOBS --help 'Parallel source groups'
+dfx::cli::value clean_batch root --into ROOT --help 'Project root'
+dfx::cli::flag  clean_batch all --into ALL_FLAG --help 'Ignore freshness'
+dfx::cli::flag  clean_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
+dfx::cli::flag  clean_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
+dfx::cli::flag  clean_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
+dfx::cli::finish clean_batch usage ALL_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG -- "$@" || exit $?
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 WRAPPER="$SCRIPT_DIR/clean_wrapper.sh"

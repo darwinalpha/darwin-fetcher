@@ -1064,6 +1064,54 @@ class TestCommonLib:
         assert r.stdout.strip().replace("\\", "/") == Path(sys.executable).as_posix()
 
 
+class TestCliHelper:
+    """Shared dfx::cli helper: aliases, help, unknown args, flag folding."""
+
+    def _run(self, snippet: str, env: dict):
+        return run_bash_inline(snippet, env, libs=("common.sh",))
+
+    def test_normalize_aliases(self, env):
+        r = self._run(
+            'dfx::cli::normalize_args --last_month --no_source s --start_date 2026-01-01 '
+            '--dry-run --other x', env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.split() == [
+            "--last-month", "--no-source", "s", "--start-date", "2026-01-01",
+            "--dry-run", "--other", "x",
+        ]
+
+    def test_finish_help_returns_zero(self, env):
+        r = self._run(
+            'usage() { echo HELP; }; '
+            'dfx::cli::begin t; dfx::cli::value t root --into ROOT; '
+            'dfx::cli::finish t usage -- --help', env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.strip() == "HELP"
+
+    def test_finish_rejects_unknown(self, env):
+        r = self._run(
+            'usage() { echo HELP; }; '
+            'dfx::cli::begin t; dfx::cli::value t root --into ROOT; '
+            'dfx::cli::finish t usage -- --bogus x', env,
+        )
+        assert r.returncode != 0
+        assert "unknown argument" in r.stderr.lower()
+
+    def test_finish_folds_flags(self, env):
+        r = self._run(
+            'usage() { echo HELP; }; CSV=0; PRINT_TASKS=0; '
+            'dfx::cli::begin t; '
+            'dfx::cli::flag t csv --into CSV_FLAG; '
+            'dfx::cli::flag t print-tasks --into PRINT_TASKS_FLAG; '
+            'dfx::cli::finish t usage CSV_FLAG PRINT_TASKS_FLAG -- --csv --print-tasks; '
+            'echo "csv=$CSV print=$PRINT_TASKS"', env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "csv=1 print=1" in r.stdout
+
+
 class TestLogging:
     """Business logging: leveled, persisted, and never on stdout.
 

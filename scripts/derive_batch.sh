@@ -43,22 +43,18 @@ usage() {
   grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --clean-type) CLEAN_TYPES="$2"; shift 2 ;;
-    --date) DATES_SPEC="$2"; shift 2 ;;
-    --start-date) START_DATE="$2"; shift 2 ;;
-    --end-date) END_DATE="$2"; shift 2 ;;
-    --limit) LIMIT="$2"; shift 2 ;;
-    --root) ROOT="$2"; shift 2 ;;
-    --all) ALL=1; shift ;;
-    --dry-run) DRY_RUN=1; shift ;;
-    --print-tasks) PRINT_TASKS=1; shift ;;
-    --check) CHECK=1; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) dfx::log "unknown argument: $1"; usage; exit 2 ;;
-  esac
-done
+dfx::cli::begin derive_batch
+dfx::cli::value derive_batch clean-type --into CLEAN_TYPES --help 'Clean contract filter'
+dfx::cli::value derive_batch date --into DATES_SPEC --help 'Run dates'
+dfx::cli::value derive_batch start-date --into START_DATE --help 'Range start'
+dfx::cli::value derive_batch end-date --into END_DATE --help 'Range end'
+dfx::cli::value derive_batch limit --into LIMIT --help 'Unit cap'
+dfx::cli::value derive_batch root --into ROOT --help 'Project root'
+dfx::cli::flag  derive_batch all --into ALL_FLAG --help 'Rederive fresh units'
+dfx::cli::flag  derive_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
+dfx::cli::flag  derive_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
+dfx::cli::flag  derive_batch check --into CHECK_FLAG --help 'Print diff set only'
+dfx::cli::finish derive_batch usage ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG -- "$@" || exit $?
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 # Git Bash hands /d/... paths to Windows Python, which resolves them as
