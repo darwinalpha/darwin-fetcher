@@ -2527,3 +2527,87 @@ select/derive；等 hist 补齐、切片出现后，input fingerprint 变化会�
 
 **验证**：`tests/unit/test_selector_cache.py` 3 项（无缓存的区间目录被排除且当日仍
 可 select；有缓存则命中；标记在但日文件丢失仍算 unusable）。
+
+## §15 今日共识（2026-12-07）：管线分层、hist 单元语义、闸门与"自动修复"
+
+### 15.1 分层职责（用户定义，代码须遵守）
+
+- `*_batch.sh`：**列工作列表**（筛选、日期），起停常驻 worker；
+- `*_wrapper.sh`：**管工作记录**（做过没有、成功与否），写 done/fail、发出事件；
+- `*.py`：**做实际工作**（下载、处理限流与网络抖动、清洗、选择、派生）。
+
+任何一层的越界都算债：python 不碰 done 树，batch 不自己写记录，wrapper 不实现业务。
+
+### 15.2 数据互为验证（这是设计目的，不是冗余）
+
+多源、截面、历史三类数据互相校验，派生数据也参与交叉验证——任何遗漏都由其他来源兜住，
+降低"数据错了/丢了还不知道"的风险。因此：**hist 是验证输入，不是必需输入**（见 15.5）。
+
+### 15.3 单元粒度（A×B 必有一维为 1）
+
+| 类别 | date 维 | item 维 | 单元 |
+| --- | --- | --- | --- |
+| daily | N 个交易日 | 1（截面） | 一天一个文件 `{date_key}.parquet` |
+| hist | **1 个区间**（`S..E`，**不按日展开**） | N 个 symbol | 一 symbol 一区间一文件，`{S}_{E}/{symbol}.parquet` |
+| single | 1 天 | N 个 symbol | 一 symbol 一天一文件 |
+
+实测依据：单 symbol 6 年区间**一次请求**返回 1678 行（无服务端截断）。
+
+### 15.4 常驻 worker：只在 wrapper 与 python 之间
+
+- batch 的 A×B 循环不变，每个单元仍走一个 wrapper（断点逻辑不可绕过）；
+- wrapper 原来"起一个 python"，现在改成"问一个热着的进程"（`darwin_shell.worker_server`，
+  spool 文件传输，不需要监听端口）；失败/超时/worker 死 → 自动回落直调；
+- 关键修复：`run_fetch` 曾无条件 `manager.close()`，导致每单元 logout + 重新 login
+  （baostock 实测 1.68s + 1.46s）；现在只关"自己创建"的 manager。
+
+### 15.5 优先级：正确性 → 代码质量 → 性能（不再考虑全 python）
+
+fetch 的墙钟由**源限流**决定，继续压进程启动收益有限。fetch 的 KPI 改为：完成率、
+可恢复（按 done 续跑）、**不静默少数据**。性能优化只针对 clean / select / derive。
+
+### 15.6 slice 何时被激发，切不切由谁决定
+
+- **激发点**：`select_batch.sh` 的 Stage 0（select 之前扫一次），不是事件驱动；
+- **切不切**：`_complete.json`（末尾水位）+ freshness（`src_max_mtime_ns` vs 目录最大
+  mtime）共同决定；相等即 "already up to date"，不重复切；
+- **末尾水位**：取该组全量 item 列表的**最后两项**，任一项留下记录即标记；`--limit`
+  分片永远到不了尾部 → 不标记（分片切会让下游按 mtime 反复重算）。
+
+### 15.7 未切片不报错：走"自动修复"而不是"阻塞"
+
+`selector` 把"没有 `_slice.json`"从 exit 7 拆成 `unsliced`：排除该目录、继续 select，
+打 `EXCLUDED ...not sliced yet`；标记存在但损坏仍 exit 7。效果：
+
+1. daily 每天持续 select/derive，不被 hist 进度阻塞；
+2. hist 补齐 → slice 出现 → input fingerprint 变 → select 自动重跑；
+3. 结果不变则下游不动；补的是缺漏那天 → 结果变 → 整链自动修复。
+
+### 15.8 空结果要看得见
+
+`run_fetch` 在非 dry-run 且 rows=0 时打 `SUSPICIOUS-EMPTY ...`（仅日志）。这次真源跑
+中，payload 路径 bug 就是以 `empty.` 形态出现的——"这天没数据"与"配错了"都长这样。
+
+### 15.9 本轮真源实测（tushare `stock_hist` 2024-12-04，4 只，真网络）
+
+| 步骤 | 结果 |
+| --- | --- |
+| 分片 `--limit-inner 2` | `TAIL-PENDING`，**0 个标记** |
+| 完整跑 4 只 | `COMPLETE ... tail reached (600006.SH)`，1 个标记（同轮 prefilter=2 复用前片） |
+| clean | 4 个 parquet |
+| slice 第一次 | `to slice: 1` → `ok: 1` |
+| slice 第二次 | `nothing to slice (1 already up to date)` |
+| select | `rows=4` |
+| touch 一个 clean 文件 | 重新 `to slice: 1` → `ok: 1`（freshness 生效） |
+
+注意第二行的 `ok=2 of 4 planned`：本轮的 ok 只数了新抓的 2 个（另 2 个被 prefilter 跳过），
+**按计数规则会永远不满足**——这正是改用末尾水位的原因。
+
+### 15.10 已知遗留
+
+- `single` 类 clean 也是"一天 N 个 symbol"，回补期间同样被 `unsliced` 排除；若某天只有它
+  覆盖市场 → `SkipError`（跳过，不报错）。是否给它加"直读 N 个文件"的降级未定。
+- `quarantine` 粒度仍是 ct 级（一个 date_key 坏了，本轮该 ct 全部日期跳过）；现已在告警
+  里带上具体 `source/date_key`。
+- spool 轮询在 Git Bash 上受 `sleep` 粒度影响（~0.1s/次）；Linux 上应为 10ms。
+- 提交历史曾因重复 message 被拆成 6 段，已重整为 4 个逻辑提交（force push）。
