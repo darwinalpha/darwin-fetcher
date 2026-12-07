@@ -14,7 +14,12 @@
 > **B7 已完成**：`--end` 默认按每行的交易所日历解析（`HANDOFF` §14.14）。
 > **B8 已完成（锁）**：单元级 flock，被占 exit 8 / 计为 skip，锁不可用时降级继续；
 > `--max-failures`/`--skip-non-trading-day`/`--sleep`/`--proxy` 未做。
-> B1 / B6 仍待排期。
+> **B1 已完成（路径计划复用）**、**B6 已完成（clean 触发粒度 + 廉价预检）**，
+> 见 `HANDOFF` §14.15。实测：loop 单元 resolve 次数 N→1（0.55s/单元）、
+> clean 侧 consumer 启动 N→1（2.18s）+ 清洗层启动 N→1（1.6s/重复事件）；
+> 3 symbol 同日合计约 13s → 4.7s。daily 单元不变（无重复可省）。
+> 至此 B1–B8 的清单只剩 B8 的运维开关（--max-failures / --skip-non-trading-day /
+> --sleep / --proxy）未做。
 > 回归时另外发现一个**既有 bug**：`fetch_batch.sh` 的 `--no-clean` 从未生效
 > （`dfx::cli::finish` 把 flag 折叠成 `1`，脚本却比较 `= true`），已一并修复。
 

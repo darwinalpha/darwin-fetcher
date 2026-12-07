@@ -2130,3 +2130,45 @@ cron 与手工重跑撞车时会各自 resolve、各自发现无断点、各自�
 - 锁不可用（Git Bash 没有 flock、锁目录不可写）→ 打 WARN 后按原样继续，不失败。
 - 测试用 `DFX_LOCK_ACQUIRE` 桩（同 notify 的 `DARWIN_NOTIFY_CURL` 模式）覆盖
   0/7/3 三种返回：正常跑、exit 8 且无断点、降级继续。
+
+### 14.15 B1（路径计划复用）+ B6（clean 触发粒度）
+
+**实测先做，再改**（Git Bash，stub fetch 排除网络；每秒开销用单步计时）：
+
+| 组成 | 实测 |
+| --- | --- |
+| `--resolve-paths` 单次 | 546 ms |
+| `clean_consumer.sh` 空转启动 | 2180 ms |
+| `clean_wrapper.sh` 单次（含 python 清洗层导入） | ~1600 ms |
+| 一个 daily 单元的 wrapper 总时长（stub） | ~2.5 s |
+
+结论：**每单元两次 python 启动（resolve+fetch）里，resolve 只占 0.55s；真正的浪费在
+clean 侧——每个成功单元都要付一次 2.18s 的 consumer 启动 + 一次 1.6s 的清洗层导入，
+即使那个清洗单元已经被清过了。** 所以 B6 的收益远大于 B1。
+
+**B1：路径计划复用**
+- `dfx::batch::pending_items` 在解析 item 列表时把每行（item/data_rel/manifest_rel/
+  date_key/filename/datex/date）写进 `$RESULTS_DIR/<src>.<type>.<date>.plan`。
+- `fetch_run_unit` 对带 symbol 的单元追加 `--plan <file> --plan-item <symbol>`；
+  wrapper 用 `awk` 精确匹配取行，命中就不再启动 python 解析；未命中/无 plan 回退原路径。
+- 效果：一个日期的 N 个 symbol，resolve 进程从 N 次降到 1 次（每 symbol 省 0.55s）。
+  daily 单元（每日期 1 个）不受影响——除非改成整批一次解析，否则没有可省的重复。
+
+**B6：clean 触发粒度 + 廉价预检**
+- 之前：每个成功单元 inline `clean_consumer.sh --max 1`。现在：**每个日期一次**
+  （inner 循环结束后 drain，`--max` 取该日单元数 + 1），consumer 启动 2.18s 摊到整日。
+- `clean_consumer.sh` 增加预检：按 `clean_wrapper` 相同的投影（manifest_path 决定
+  date_key/filename）先调 `dfx::clean::is_fresh`，命中就直接 ack，不启动 python 清洗层。
+  一个 drain 里同一清洗单元重复出现 N 次时，只付 1 次 1.6s。
+- 效果（3 symbol 同日）：consumer 3→1 次、清洗层 3→1 次，合计约 **13s → 4.7s**
+  （约 2.7s/symbol）；17k symbol 的日增量按此推算省 ~11 小时。
+
+**踩坑：** `set -u` 下新增的 `--plan/--plan-item` 变量忘了初始化，`[ -n "$PLAN" ]`
+直接 `unbound variable` 退出 1；更坑的是这会让 wrapper 秒退，基准测试因此"变快"，
+差点把假数据当收益。补 `PLAN=""; PLAN_ITEM=""` 后重测：daily 单元 2.5s（before 2.6s），
+符合"B1 只对 loop 单元生效"的预期。
+
+验证：新增 `test_plan_row_skips_the_resolve_process`（stub 拒绝 resolve 仍成功）、
+`test_loop_units_reuse_the_batch_plan`（3 单元只 1 次 resolve）、
+`test_repeated_events_for_one_unit_are_acked_without_cleaning_again`
+（3 事件只启动 1 次清洗层；该测试在旧 consumer 上会失败）。

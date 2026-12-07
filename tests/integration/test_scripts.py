@@ -50,6 +50,11 @@ FILENAME="${SYMBOL:-$DATE_C}"
 DATA_REL="data/raw/baostock/stock_daily/${DATE_C}/${FILENAME}.parquet"
 MANIFEST_REL="${DATA_REL}.meta.json"
 if [ "$MODE" = "paths" ]; then
+  # Optional audit trail of resolve calls (B1 tests assert the batch does not
+  # pay one per unit).
+  if [ "${STUB_LOG_PATHS:-0}" = "1" ]; then
+    echo "paths ${SYMBOL:-}" >> "$ROOT/.stub_path_calls"
+  fi
   # --items-stdin: one line per item, item first (the shell batch helper).
   if [ "$ITEMS" = "1" ]; then
     while IFS= read -r item; do
@@ -353,6 +358,38 @@ class TestWrapper:
             "--date", date, "--root", root.as_posix(),
         ] + (extra or [])
 
+    def test_plan_row_skips_the_resolve_process(self, tmp_path, stub_bin, env):
+        """--plan/--plan-item replaces the per-unit resolve call (B1)."""
+        root = tmp_path / "root"; root.mkdir()
+        plan = tmp_path / "unit.plan"
+        plan.write_text(
+            "AAA\tdata/raw/baostock/stock_daily/20261127/AAA.parquet\t"
+            "data/raw/baostock/stock_daily/20261127/AAA.parquet.meta.json\t"
+            "20261127\tAAA\t2026-12-04\t2026-11-27\n",
+            encoding="utf-8", newline="\n",
+        )
+        # A stub that refuses to resolve: any resolve call fails the unit.
+        strict = tmp_path / "no_resolve.sh"
+        strict.write_text(
+            "#!/usr/bin/env bash\n"
+            "for a in \"$@\"; do [ \"$a\" = --resolve-paths ] && exit 2; done\n"
+            "echo '{\"status\": \"success\", \"rows\": 1}' > /dev/null\n"
+            "exit 0\n",
+            encoding="utf-8", newline="\n",
+        )
+        strict.chmod(0o755)
+        env["DARWIN_FETCHER_BIN"] = strict.as_posix()
+        r = run(
+            self.WRAPPER,
+            "--source", "baostock", "--type", "stock_daily",
+            "--date", "2026-11-27", "--symbol", "AAA",
+            "--root", root.as_posix(),
+            "--plan", plan.as_posix(), "--plan-item", "AAA",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "WRAPPER_RESULT\t0\t" in r.stdout
+
     def test_busy_unit_lock_skips_without_writing(self, tmp_path, stub_bin, env):
         """Another process owns the unit: exit 8, nothing recorded, no fetch."""
         root = tmp_path / "root"; root.mkdir()
@@ -641,6 +678,21 @@ class TestEvents:
 
 class TestBatch:
     BATCH = SCRIPTS / "fetch_batch.sh"
+
+    def test_loop_units_reuse_the_batch_plan(self, tmp_path, stub_bin, env):
+        """One resolve per (type, date); the wrapper reads its row from it (B1)."""
+        root = tmp_path / "root"; root.mkdir()
+        env["STUB_LOG_PATHS"] = "1"
+        r = run(
+            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            "--date", "2026-12-04", "--symbols", "AAA,BBB,CCC",
+            "--root", root.as_posix(), "--no-clean", env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        calls = (root / ".stub_path_calls").read_text(encoding="utf-8").splitlines()
+        # One batched resolve serves the whole item list (items-stdin).
+        assert len(calls) == 1, calls
+        assert (root / ".stub_calls").read_text(encoding="utf-8").count("fetch") == 3
 
     def test_prefilter_skips_finished_symbols(self, tmp_path, stub_bin, env):
         """A symbol whose checkpoint is terminal never reaches the wrapper."""

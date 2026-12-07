@@ -309,6 +309,17 @@ fetch_run_unit() {  # <src> <ftype> <unit_args...>
   [ "$OVERWRITE" -eq 1 ] && extra_args+=(--overwrite)
   [ "$CSV" -eq 1 ] && extra_args+=(--csv)
   [ "$DRY_RUN" -eq 1 ] && extra_args+=(--dry-run)
+  # B1: hand the wrapper its already-resolved row (item units only -- a
+  # cross-section unit has no plan row and resolves itself).
+  local symbol_val="" plan_file="" prev_a=""
+  for a in "$@"; do
+    [ "$prev_a" = "--symbol" ] && symbol_val="$a"
+    prev_a="$a"
+  done
+  if [ -n "$symbol_val" ] && [ -n "${UNIT_PLAN:-}" ] && [ -s "$UNIT_PLAN" ]; then
+    plan_file="$UNIT_PLAN"
+    extra_args+=(--plan "$plan_file" --plan-item "$symbol_val")
+  fi
   # shellcheck disable=SC2086  # "$@" is an intentional word list
   bash "$WRAPPER" --source "$src" --type "$ftype" --root "$ROOT" \
     "${extra_args[@]}" "$@" > "$out" 2>&1
@@ -326,19 +337,10 @@ fetch_run_unit() {  # <src> <ftype> <unit_args...>
     printf 'WRAPPER_RESULT\t-\t-\t%s\n' "$task_id" >> "$RESULTS_DIR/$src.agg"
   fi
 
-  # D25 default-on: a successful unit wrote a `done.` record and emitted its
-  # fetch-done event, so drain it through the consumer now. --max 1 keeps one
-  # fetch unit -> one clean unit; the final sweep picks up anything left by a
-  # concurrent group. Consumer failures are job-level (parked) and never
-  # change the fetch unit's exit code.
-  if [ "$CLEAN" -eq 1 ]; then
-    case "$rc" in
-      0|6)
-        bash "$CONSUMER" --queue "$DFX_EVENT_QUEUE_DIR" --root "$ROOT" --max 1 \
-          >"$RESULTS_DIR/$src.clean.$unit_key.log" 2>&1 || true
-        ;;
-    esac
-  fi
+  # Cleaning is drained once per DATE (see fetch_unit_handler), not per unit:
+  # a consumer start-up costs ~2.2s and a clean unit always spans the whole
+  # (source, type, date), so one drain per date is both cheaper and closer to
+  # the clean unit's granularity.
   return "$rc"
 }
 
@@ -396,6 +398,10 @@ fetch_unit_handler() {  # <task_id> <task_line>
           dfx::batch::pending_items "$ROOT" "$OVERWRITE" "$src" "$ftype" "$date" "${items[@]}"
         )
       fi
+      UNIT_PLAN=""
+      if [ -n "${RESULTS_DIR:-}" ] && [ -f "$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$date")" ]; then
+        UNIT_PLAN="$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$date")"
+      fi
       for item in "${run_items[@]:-}"; do
         [ -n "$item" ] || continue
         fetch_run_unit "$src" "$ftype" "--date" "$date" "--${item_args#--}" "$item"
@@ -414,6 +420,13 @@ fetch_unit_handler() {  # <task_id> <task_line>
     fi
     if [ "$date_hit" -gt 0 ]; then
       outer_cnt=$((outer_cnt + 1))
+    fi
+    # One drain per date covers every unit that just emitted an event; --max
+    # bounds it to this date's units plus the final sweep's leftovers.
+    if [ "$CLEAN" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && [ "$date_hit" -gt 0 ]; then
+      bash "$CONSUMER" --queue "$DFX_EVENT_QUEUE_DIR" --root "$ROOT" \
+        --max "$((inner_cnt + 1))" \
+        >"$RESULTS_DIR/$src.clean.${date//[^0-9A-Za-z]/_}.log" 2>&1 || true
     fi
     if [ -n "$LIMIT_OUTER" ] && [ "$outer_cnt" -ge "$LIMIT_OUTER" ]; then
       break

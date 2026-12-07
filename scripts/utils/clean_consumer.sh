@@ -148,6 +148,29 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
     return 1
   fi
 
+  # Cheap pre-gate (B6): a fresh clean unit is acked without starting the
+  # python clean tier. One drain can carry every event of a date and only the
+  # first of them changes anything, so paying a full clean start-up (~1.6s per
+  # event) dominated bulk runs. Same rule as the wrapper gate
+  # (dfx::clean::is_fresh), just without the interpreter.
+  local manifest_rel unit_date_key unit_filename unit_base
+  manifest_rel="$(dfx::done::record_field "$resolved" manifest_path)"
+  [ -n "$manifest_rel" ] || manifest_rel="$(dfx::done::record_field "$resolved" manifest)"
+  if [ -n "$manifest_rel" ]; then
+    # Mirror clean_wrapper's projection: the manifest path owns the clean
+    # unit's date_key and filename coordinate.
+    unit_date_key="$(basename "$(dirname "$manifest_rel")")"
+    unit_filename="$(basename "$manifest_rel")"
+    unit_filename="${unit_filename%.parquet.meta.json}"
+    unit_base="$(dfx::clean::base_path "$ROOT" \
+      "$(dfx::done::record_field "$resolved" source)" \
+      "$(dfx::done::record_field "$resolved" type)" "$unit_date_key")"
+    if dfx::clean::is_fresh "$unit_base" "$unit_filename" "$resolved"; then
+      dfx::log "CONSUMER ack $id ($task_id): clean checkpoint fresh"
+      return 0
+    fi
+  fi
+
   local extra_args=()
   [ "$CSV" -eq 1 ]     && extra_args+=(--csv)
   [ "$DRY_RUN" -eq 1 ] && extra_args+=(--dry-run)

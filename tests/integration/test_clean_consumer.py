@@ -168,6 +168,43 @@ class TestConsumer:
             assert r.returncode == 0
         assert "consumed=0 acked=0 failed=0" in r.stderr
 
+    def test_repeated_events_for_one_unit_are_acked_without_cleaning_again(
+        self, tmp_path, fetch_env
+    ):
+        """B6: one drain carries a date's events; only the first one cleans.
+
+        The cheap pre-gate acks the rest from the clean checkpoint, so a bulk
+        run does not pay a full clean start-up (~1.6s) per duplicate event.
+        """
+        queue = tmp_path / "queue" / "fetch-done"
+        queue.mkdir(parents=True)
+        write_fixture(tmp_path)
+        done_rel = "data/done/fetch/baostock/stock_daily/20261127/done.20261127.json"
+        for i in range(3):
+            push_payload(fetch_env, queue, f"dup-{i}", {
+                "event_kind": "fetch",
+                "task_id": "baostock/stock_daily@2026-11-27",
+                "done_path": done_rel,
+            })
+        # Count real clean-tier starts: the wrapper's own log lines go to the
+        # log file, not to this process's stderr.
+        calls = tmp_path / "clean_calls.txt"
+        counter = tmp_path / "clean_counted.sh"
+        counter.write_text(
+            "#!/usr/bin/env bash\n"
+            f'echo x >> "{calls.as_posix()}"\n'
+            f'exec "{Path(sys.executable).as_posix()}" -m darwin_fetcher.share.clean "$@"\n',
+            encoding="utf-8", newline="\n",
+        )
+        counter.chmod(0o755)
+        fetch_env["DARWIN_CLEAN_BIN"] = counter.as_posix()
+        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+                "--root", tmp_path.as_posix(), "--max", "3", env=fetch_env)
+        assert r.returncode == 0, r.stderr
+        assert "consumed=3 acked=3 failed=0" in r.stderr
+        assert r.stderr.count("clean checkpoint fresh") == 2, r.stderr
+        assert len(calls.read_text(encoding="utf-8").splitlines()) == 1
+
     def test_stale_lease_is_reaped_and_cleaned(self, tmp_path, fetch_env):
         """A consumer killed mid-job strands its event in leased/; the next
         sweep must reclaim it and finish the clean."""

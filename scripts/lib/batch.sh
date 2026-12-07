@@ -437,9 +437,15 @@ dfx::batch::pending_items() {
     printf '%s\n' "${names[@]}"
     return 0
   fi
-  local item drel mrel date_key filename rest hits=0 kept=0 base
+  local plan="" item drel mrel date_key filename rest hits=0 kept=0 base
+  if [ -n "${RESULTS_DIR:-}" ]; then
+    plan="$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$date")"
+  fi
   while IFS=$'\t' read -r item drel mrel date_key filename rest; do
     [ -n "$item" ] || continue
+    # Keep every resolved row (pending or not): the wrapper reads its own row
+    # from here instead of paying its own path-resolve process (B1).
+    [ -z "$plan" ] || printf '%s\n' "$item	$drel	$mrel	$date_key	$filename	$rest" >> "$plan"
     base="$(dfx::done::base_path "$root" "$src" "$ftype" "$date_key")"
     if dfx::done::is_processed_fast "$base" "$filename"; then
       hits=$((hits + 1))
@@ -461,6 +467,12 @@ dfx::batch::pending_items() {
   if [ -n "${RESULTS_DIR:-}" ]; then
     printf '%s\n' "$hits" >> "$RESULTS_DIR/$src.prefilter"
   fi
+}
+
+# Where the batch keeps one (type, date)'s resolved path rows. The name must be
+# reproducible from fetch_batch (which passes it to the wrapper).
+dfx::batch::plan_path() {  # <dir> <source> <type> <date>
+  printf '%s/%s.%s.%s.plan' "$1" "$2" "$3" "${4//[^0-9A-Za-z]/_}"
 }
 
 # Pure expansion. Reads filters/options from named arguments and writes ONLY

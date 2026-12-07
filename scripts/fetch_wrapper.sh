@@ -54,7 +54,7 @@ EOF
 }
 
 SOURCE=""; FTYPE=""; DATE=""; SYMBOL=""; START=""; END=""; BOARD=""
-ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0
+ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; PLAN=""; PLAN_ITEM=""
 
 dfx::cli::begin fetch_wrapper
 dfx::cli::value fetch_wrapper source --into SOURCE --help 'Data source'
@@ -67,6 +67,10 @@ dfx::cli::value fetch_wrapper board-code --into BOARD --help 'Board code'
 dfx::cli::value fetch_wrapper start-date --into START --help 'Range start'
 dfx::cli::value fetch_wrapper end-date --into END --help 'Range end'
 dfx::cli::value fetch_wrapper root --into ROOT --help 'Project root'
+# B1: the batch resolved this (type, date)'s paths once and wrote a plan file;
+# --plan-item selects this unit's row so the python tier is not started here.
+dfx::cli::value fetch_wrapper plan --into PLAN --help 'Batch path plan (TSV)'
+dfx::cli::value fetch_wrapper plan-item --into PLAN_ITEM --help 'Row key inside --plan'
 dfx::cli::flag  fetch_wrapper overwrite --into OVERWRITE_FLAG --help 'Force refetch'
 dfx::cli::flag  fetch_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  fetch_wrapper csv --into CSV_FLAG --help 'Write CSV alongside parquet'
@@ -100,11 +104,23 @@ resolve_args=(--source "$SOURCE" --type "$FTYPE" --resolve-paths --root "$ROOT")
 [ -n "$START" ]  && resolve_args+=(--start-date "$START")
 [ -n "$END" ]    && resolve_args+=(--end-date "$END")
 
-if ! resolved=$($DARWIN_FETCHER_BIN "${resolve_args[@]}" 2>/dev/null); then
-  echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"
-  exit 2
+# B1: reuse the batch's resolve. --resolve-paths costs ~0.5s (interpreter +
+# config) per unit; the batch already ran it once for the whole item list, so a
+# loop run reads its own row instead of starting python again. Any mismatch
+# (no plan, missing row) falls back to resolving here.
+PLAN_ROW=""
+if [ -n "$PLAN" ] && [ -f "$PLAN" ] && [ -n "$PLAN_ITEM" ]; then
+  PLAN_ROW="$(awk -F'\t' -v k="$PLAN_ITEM" '$1 == k { print; exit }' "$PLAN" 2>/dev/null)"
 fi
-IFS=$'\t' read -r DATA_REL MANIFEST_REL DATE_KEY FILENAME DATEX RESOLVED_DATE <<< "$resolved"
+if [ -n "$PLAN_ROW" ]; then
+  IFS=$'\t' read -r _plan_item DATA_REL MANIFEST_REL DATE_KEY FILENAME DATEX RESOLVED_DATE <<< "$PLAN_ROW"
+else
+  if ! resolved=$($DARWIN_FETCHER_BIN "${resolve_args[@]}" 2>/dev/null); then
+    echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"
+    exit 2
+  fi
+  IFS=$'\t' read -r DATA_REL MANIFEST_REL DATE_KEY FILENAME DATEX RESOLVED_DATE <<< "$resolved"
+fi
 [ -n "$DATE_KEY" ] || { echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"; exit 2; }
 
 # Pin the run day for the fetching process. Types whose path is keyed by
