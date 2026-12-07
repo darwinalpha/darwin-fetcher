@@ -2777,3 +2777,53 @@ worker 额外一条：handler 自身抛异常（非 SDK 错误）→ 服务器�
 **9. `marker/gate` 的归属**：`write_complete_marker` 与 `slice_gate` 都已在 `lib/`
 和 `share/slice_gate.py`，`fetch_batch.sh` 里只剩"算 date_key + 取 item 列表 + 调用"，
 属于编排职责，不再内联业务。
+
+### 15.14 重试/节流/清理的边界与可观测性（2026-12-08）
+
+**1. 两层 sleep 不是重复，但会叠加（口径写死）**
+- `rate_limit.interval`（按 type，来自 config 的 type→source→common→default 链）
+  由 `darwin-collector` 的 `RateLimitPolicy.before_call()` 在**每次 SDK 调用前**执行；
+- `fetch_batch --sleep SEC` 在 **wrapper 返回之后**按单元 sleep（5/6/8 未真正请求的
+  不算）。它是 batch 的跨单元节流旋钮，默认 0。
+- 两者作用域不同、owner 不同；worker 化**没有改变任何一层**。但如果两者都设成同一个
+  值，间隔会变成约 2×——**默认只用按 type 的 interval；`--sleep` 是给没配 interval
+  的源做粗粒度兜底的手动旋钮**。不需要把 sleep 搬进 worker（搬进去反而会与配置里的
+  interval 重复）。
+
+**2. 重试链路（worker 与一次性路径完全相同）**
+worker handler 直接调同一个 `run_fetch`，所以策略一致：
+`RetryPolicy.run()` 只对 `AdapterRateLimitError` / `AdapterNetworkError` 重试，
+第 n 次等 `retry_interval × backoff^(n-1)`，认证错误最多 reauth 一次；
+SDK 全失败 → exit 3 + `fail.` 记录 → 下一轮 batch 的 prefilter 重新收编。
+worker 额外一条：handler 自身抛异常（非 SDK 错误）→ 服务器写 `.err`，wrapper 打 WARN
+并回落成一次性 CLI，相当于再多一次尝试（`run_fetch` 原子写，风险低）。
+
+**3. `max_retries` 差一已修**：config 注释说它是"首次之外的重试次数"，但
+`RetryPolicy(max_attempts=...)` 数的是**总尝试次数**。现在传 `max_retries + 1`
+（默认 3 → 共 4 次尝试，即 1 首发 + 3 重试）。
+
+**4. 重试可观测**：`CollectResult.attempts` 写进 `fetch_params` → manifest
+`params.attempts`，并打 `ATTEMPTS <src>/<type>: n (max_retries=...)` 日志。
+看到 `fail.` 时能区分"一次就失败"和"退避重试 N 次都失败"。
+
+**5. worker 退出时清理会话**：`worker_server` 新增通用 `--on-exit module:function`
+钩子（服务端仍不认识业务）；batch 传 `darwin_fetcher.worker:shutdown`，它关闭共享
+`AdapterManager`（baostock logout ~1.7s，每批一次而不是每单元一次）。
+
+**6. `SUSPICIOUS-EMPTY` 进汇总**：wrapper 输出里的日志行被 batch 统计成
+`suspicious_empty=N`（每个 source 一行 + 全局一条 WARN），不用翻单元日志。
+
+**7. 记录=真相，队列=加速器（口径）**：`clean_batch` 扫 `data/done/fetch` 树找待清洗
+单元（对账兜底），`clean_consumer` 消费 fetch-done 事件（低延迟触发）——两者最终都调用
+**同一个 `clean_wrapper`**，是否该做由 wrapper 自己的 freshness gate 唯一判定。
+队列事件丢了不影响正确性（下一轮 batch 对账补上），重复了被 exit 6 挡住。
+**不要给 consumer 增加任何判定逻辑**：一旦它开始自己决定"该不该做"，就出现第二份真相。
+
+**8. worker / 一次性路径数据一致性**：`tests/unit/test_worker_parity.py` 用 fake adapter
+把同一单元各跑一遍，逐字段比 manifest（status/rows/columns/data_hash/error/params）。
+它抓到一个真差异：worker 的 `_args_from` 以前只把为真的 flag 放进 args，导致
+`csv/dry-run/overwrite` 在 manifest 里缺席；现在始终显式传 false，两条路径逐字段相同。
+
+**9. `marker/gate` 的归属**：`write_complete_marker` 与 `slice_gate` 都已在 `lib/`
+和 `share/slice_gate.py`，`fetch_batch.sh` 里只剩"算 date_key + 取 item 列表 + 调用"，
+属于编排职责，不再内联业务。
