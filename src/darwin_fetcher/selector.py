@@ -237,7 +237,12 @@ def new_cache_stats() -> Dict[str, Any]:
         "hit": 0,  # served by the time-slice cache
         "single": 0,  # directory holds exactly one parquet: read it directly
         "no_date": 0,  # cache is complete but has no row for this date
-        "unusable": [],  # "<source>/<date_key>" with no usable cache -> exit 7
+        # "<source>/<date_key>" that has never been sliced: the fetch group is
+        # still running (or was never walked to the end). Not an error -- hist
+        # is a validation input, so select proceeds with whatever else covers
+        # the date and re-runs by itself once the slice cache appears.
+        "unsliced": [],
+        "unusable": [],  # cache present but broken -> exit 7
     }
 
 
@@ -294,16 +299,29 @@ def _cache_lookup(
     re-slices any directory whose newest file is newer than the marker. Judging
     freshness here would mean stat-ing every file in the directory -- putting
     back exactly the I/O the cache exists to remove. So this is a pure O(1)
-    presence check: marker present, date registered, day file present. Anything
-    else is ``unusable`` and fails hard.
+    presence check: marker present, date registered, day file present.
 
-    Returns ``(state, path)`` with state in ``hit`` / ``no_date`` / ``unusable``.
+    Two different "no" answers, deliberately kept apart:
+
+    * ``unsliced`` -- there is no marker at all. The fetch group has not been
+      walked to its end yet, which is the *normal* state during a backfill.
+      The directory is excluded and the date still selects from whatever else
+      covers it; when the slice cache appears the input fingerprint changes and
+      select re-runs on its own.
+    * ``unusable`` -- a marker exists but is broken (unreadable, or the day file
+      it registers is gone). That is corruption, not progress, and the caller
+      turns it into exit 7.
+
+    Returns ``(state, path)`` with state in ``hit`` / ``no_date`` / ``unsliced``
+    / ``unusable``.
     """
     tag = f"{cache_dir.parent.name}/{cache_dir.name}"
     marker = cache_dir / _MARKER_NAME
     if not marker.exists():
-        stats["unusable"].append(tag)
-        return "unusable", None
+        # Never sliced: the fetch group has not reached its tail yet. Expected
+        # while a hist backfill runs, so exclude the directory and keep going.
+        stats["unsliced"].append(tag)
+        return "unsliced", None
 
     meta = _load_marker(marker)
     if meta is None:
@@ -383,6 +401,18 @@ def _enumerate_inputs(
                     {"source": source, "cat": "cache", "date_key": date_key, "path": path}
                 )
 
+    if stats.get("unsliced"):
+        LOG.warning(
+            "EXCLUDED %s @ %s: %d (source/date_key) director%s not sliced yet "
+            "(fetch group incomplete) -- select continues with %d input(s); "
+            "it will re-run once the slice cache appears",
+            clean_type,
+            trade_date,
+            len(stats["unsliced"]),
+            "y is" if len(stats["unsliced"]) == 1 else "ies are",
+            len(inputs),
+            extra={"unsliced": stats["unsliced"][:5]},
+        )
     inputs.sort(key=lambda item: str(item["path"]))
     return inputs
 
