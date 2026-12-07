@@ -2172,3 +2172,25 @@ clean 侧——每个成功单元都要付一次 2.18s 的 consumer 启动 + 一
 `test_loop_units_reuse_the_batch_plan`（3 单元只 1 次 resolve）、
 `test_repeated_events_for_one_unit_are_acked_without_cleaning_again`
 （3 事件只启动 1 次清洗层；该测试在旧 consumer 上会失败）。
+
+### 14.16 B8 的运维开关：--sleep / --max-failures / --skip-non-trading-day / --proxy
+
+对齐 old-fetch 的四个运维参数（语义取自 `old-fetch/scripts/lib/batch.sh`）。
+
+- **`--sleep SEC`**：两次"真正执行"的单元之间至少间隔 SEC 秒（5/6/8 这类没真跑的
+  不算，否则重跑已完成标的会被无谓拖慢）。sleep 放在 `fetch_run_unit` 末尾。
+- **`--max-failures N`**：每个日期（old-fetch 的 middle 层）累计失败达 N 次后，
+  跳过该日期剩余 symbol 并记 `MAX-FAILURES` 警告——上游炸了不该继续烧配额。
+  只统计 rc ∉ {0,5,6,8}。
+- **`--skip-non-trading-day`**：仅对显式 `--date` 生效（日历展开出来的日期本来就是
+  交易日）。按任务行的 exchange 判断，命中非交易日就 `SKIP-DATE` 跳过、不计入
+  unit；`dfx::batch::is_trading_day_into` 按 (date, calendar) 记忆化。
+- **`--proxy URL`**：导出 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY`（含小写），交给各 SDK
+  自己的 requests/urllib 客户端，避免为 10 个适配器各改一遍参数。
+
+**踩坑（第二次）**：`set -u` 下 `PROXY` 没初始化，`--skip-non-trading-day` 也会在
+导出块炸 `PROXY: unbound variable`（值 flag 未给时变量不存在）。新增值 flag 必须
+在默认值行里显式置空，测试正好覆盖到。
+
+验证：新增 4 个测试（sleep 生效+非法值 rc=2、max-failures 只跑 2 个单元、
+skip-non-trading-day 周六跳过/不加 flag 照跑、proxy 导出到子进程）。

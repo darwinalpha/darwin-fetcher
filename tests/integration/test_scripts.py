@@ -73,6 +73,9 @@ fi
 # fetch mode: count invocations, then honor the protocol
 mkdir -p "$ROOT"
 echo "fetch ${DATE_C} ${SYMBOL}" >> "$ROOT/.stub_calls"
+if [ "${STUB_LOG_ENV:-0}" = "1" ]; then
+  echo "proxy=${HTTPS_PROXY:-}" >> "$ROOT/.stub_env"
+fi
 echo "${DFX_DATEX:-none}" >> "$ROOT/.stub_datex"
 if [ "${STUB_EXIT:-0}" = "130" ]; then exit 130; fi
 if [ "${STUB_EXIT:-0}" = "6" ]; then exit 6; fi  # parquet existed: manifest untouched
@@ -733,6 +736,66 @@ class TestBatch:
         calls = (root / ".stub_calls").read_text(encoding="utf-8").splitlines()
         assert len(calls) == 1, calls
         assert "PREFILTER" not in r.stderr
+
+    def test_sleep_between_units_and_validation(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            "--date", "2026-12-04", "--symbols", "AAA,BBB", "--sleep", "0.1",
+            "--root", root.as_posix(), "--no-clean", env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "SUMMARY source=baostock total=2 done=2" in r.stderr
+        bad = run(
+            self.BATCH, "--sleep", "abc", "--root", root.as_posix(), env=env,
+        )
+        assert bad.returncode == 2
+        assert "--sleep needs seconds" in bad.stderr
+
+    def test_max_failures_stops_the_rest_of_the_date(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        env["STUB_EXIT"] = "1"
+        r = run(
+            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            "--date", "2026-12-04", "--symbols", "AAA,BBB,CCC",
+            "--max-failures", "2", "--root", root.as_posix(), "--no-clean", env=env,
+        )
+        assert r.returncode != 0
+        calls = (root / ".stub_calls").read_text(encoding="utf-8").splitlines()
+        assert len(calls) == 2, calls
+        assert "MAX-FAILURES baostock/stock_index_single@2026-12-04" in r.stderr
+
+    def test_skip_non_trading_day(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        # 2026-11-28 is a Saturday.
+        args = [
+            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            "--date", "2026-11-28", "--symbols", "AAA",
+            "--root", root.as_posix(), "--no-clean",
+        ]
+        skipped = run(*args, "--skip-non-trading-day", env=env)
+        assert skipped.returncode == 0, skipped.stderr
+        assert "SKIP-DATE baostock/stock_index_single@2026-11-28" in skipped.stderr
+        assert not (root / ".stub_calls").exists(), "no unit should run"
+
+        # The same date without the flag reaches the wrapper.
+        ran = run(*args, env=env)
+        assert ran.returncode == 0, ran.stderr
+        assert (root / ".stub_calls").exists()
+
+    def test_proxy_is_exported_to_the_fetch_tier(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        env["STUB_LOG_ENV"] = "1"
+        r = run(
+            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            "--date", "2026-12-04", "--symbols", "AAA",
+            "--proxy", "http://127.0.0.1:8118",
+            "--root", root.as_posix(), "--no-clean", env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert (root / ".stub_env").read_text(encoding="utf-8").strip() == (
+            "proxy=http://127.0.0.1:8118"
+        )
 
     def test_locked_units_are_skips_not_failures(self, tmp_path, stub_bin, env):
         """A concurrent run owning every unit must not fail the batch."""

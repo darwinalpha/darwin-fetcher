@@ -46,6 +46,12 @@
 #                      (default: derived per type region: cn->SSE hk->HKEX us->NYSE)
 #   --jobs N           max sources run in parallel (default 4; units inside a
 #                      source are always serial)
+#   --sleep SEC        pause between units (rate control; 0 = no pause)
+#   --max-failures N   stop the remaining items of a date once N of them failed
+#   --skip-non-trading-day
+#                      skip a requested --date that is not a trading day for that
+#                      row's calendar (default: run it and let the adapter decide)
+#   --proxy URL        export HTTP(S)_PROXY / ALL_PROXY for the fetch processes
 #   --root DIR         data root (default .)
 #   --clean            clean each unit via the fetch-done consumer as soon as
 #                      it is fetched (default ON; see below)
@@ -119,6 +125,15 @@ dfx::dsh::use datetime || {
 # too: `set -u` would otherwise abort when --no-prefilter is absent.
 CLEAN_ON=0; CLEAN_OFF=0; LAST_MONTH_FLAG=0
 PREFILTER_OFF=0; PREFILTER_OFF_FLAG=0
+# `set -u`: every value flag needs an initial value, and `PROXY` is read in the
+# export block even when the flag is absent.
+# `set -u`: every value flag needs an initial value, and `PROXY` is read in the
+# export block even when the flag is absent.
+SKIP_NON_TD=0; SKIP_NON_TD_FLAG=0
+SLEEP_SEC=0
+MAX_FAILURES=""
+PROXY=""
+PROXY=""
 OVERWRITE_FLAG=0; DRY_RUN_FLAG=0; CSV_FLAG=0; PRINT_TASKS_FLAG=0
 
 dfx::cli::begin fetch_batch
@@ -139,10 +154,14 @@ dfx::cli::value fetch_batch limit --into LIMIT --help 'Limit per category'
 dfx::cli::value fetch_batch limit-outer --into LIMIT_OUTER --help 'Max dates with work'
 dfx::cli::value fetch_batch limit-inner --into LIMIT_INNER --help 'Max items per date'
 dfx::cli::value fetch_batch jobs --into JOBS --help 'Parallel source groups'
+dfx::cli::value fetch_batch sleep --into SLEEP_SEC --help 'Pause between units (seconds)'
+dfx::cli::value fetch_batch max-failures --into MAX_FAILURES --help 'Failures per date before skipping the rest'
+dfx::cli::value fetch_batch proxy --into PROXY --help 'Proxy URL for fetch processes'
 dfx::cli::value fetch_batch root --into ROOT --help 'Data root'
 dfx::cli::flag  fetch_batch clean --into CLEAN_ON --help 'Clean as you fetch (default)'
 dfx::cli::flag  fetch_batch no-clean --into CLEAN_OFF --help 'Fetch only'
 dfx::cli::flag  fetch_batch no-prefilter --into PREFILTER_OFF_FLAG --help 'Do not skip finished symbols'
+dfx::cli::flag  fetch_batch skip-non-trading-day --into SKIP_NON_TD_FLAG --help 'Skip a --date that is not a trading day'
 dfx::cli::flag  fetch_batch overwrite --into OVERWRITE_FLAG --help 'Clear checkpoints'
 dfx::cli::flag  fetch_batch dry-run --into DRY_RUN_FLAG --help 'No SDK call or writes'
 dfx::cli::flag  fetch_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
@@ -159,7 +178,7 @@ dfx::cli::mutex fetch_batch end month last-month
 dfx::cli::flag  fetch_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
 dfx::cli::finish fetch_batch usage \
   NOTIFY_FLAG CLEAN_ON CLEAN_OFF LAST_MONTH_FLAG PREFILTER_OFF_FLAG \
-  OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG \
+  SKIP_NON_TD_FLAG OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG \
   -- "$@" || exit $?
 # dfx::cli::finish folds every listed flag var from the dsh literal `true` to
 # `1` (in place when the name has no `_FLAG` suffix), so the folded value --
@@ -172,6 +191,22 @@ PREFILTER=1
 # finish folds PREFILTER_OFF_FLAG -> PREFILTER_OFF (it strips the suffix), the
 # same pitfall the notify flag hit: compare the FOLDED name, not the _FLAG one.
 [ "$PREFILTER_OFF" = 1 ] && PREFILTER=0
+[ "$SKIP_NON_TD_FLAG" = 1 ] && SKIP_NON_TD=1
+
+# ---- operator switches -----------------------------------------------------
+case "$SLEEP_SEC" in
+  ''|*[!0-9.]*) [ -z "$SLEEP_SEC" ] || { dfx::log::error "--sleep needs seconds (e.g. 0.5)"; usage; exit 2; } ;;
+esac
+case "$MAX_FAILURES" in
+  ''|*[!0-9]*) [ -z "$MAX_FAILURES" ] || { dfx::log::error "--max-failures needs a count"; usage; exit 2; } ;;
+esac
+if [ -n "$PROXY" ]; then
+  # The cheap, adapter-agnostic way: every SDK here ultimately honours the
+  # standard proxy variables (requests/urllib/yfinance/websocket clients).
+  export HTTP_PROXY="$PROXY" HTTPS_PROXY="$PROXY" ALL_PROXY="$PROXY"
+  export http_proxy="$PROXY" https_proxy="$PROXY" all_proxy="$PROXY"
+  dfx::log "PROXY enabled for fetch processes"
+fi
 [ -n "$CALENDAR" ] && EXPLICIT_CALENDAR=1
 
 # --month / --last_month resolve to a concrete [start, end] range before the
@@ -337,6 +372,15 @@ fetch_run_unit() {  # <src> <ftype> <unit_args...>
     printf 'WRAPPER_RESULT\t-\t-\t%s\n' "$task_id" >> "$RESULTS_DIR/$src.agg"
   fi
 
+  # Rate control: --sleep is the minimum gap between actual requests, so only
+  # units that really ran (5/6/8 are "not run") pay it.
+  if [ "${SLEEP_SEC:-0}" != "0" ]; then
+    case "$rc" in
+      5|6|8) ;;
+      *) sleep "$SLEEP_SEC" ;;
+    esac
+  fi
+
   # Cleaning is drained once per DATE (see fetch_unit_handler), not per unit:
   # a consumer start-up costs ~2.2s and a clean unit always spans the whole
   # (source, type, date), so one drain per date is both cheaper and closer to
@@ -373,14 +417,25 @@ fetch_unit_handler() {  # <task_id> <task_line>
   local src cat ftype date_args item_args exchange loop
   IFS='|' read -r src cat ftype date_args item_args exchange loop <<< "$line"
 
-  local outer_cnt=0 date_hit inner_cnt item rc
+  local outer_cnt=0 date_hit inner_cnt fail_cnt item rc
   local -a dates items
   mapfile -t dates < <(fetch_expand_dates "$date_args" "$ftype" "$exchange")
   mapfile -t items < <(dfx::batch::items "$ftype" "$item_args" "$loop" "$SYMBOLS_SPEC")
 
   for date in "${dates[@]:-}"; do
     [ -n "$date" ] || continue
-    date_hit=0; inner_cnt=0
+    # --skip-non-trading-day: an explicit --date may point at a weekend/holiday.
+    # Dates that came from the calendar are trading days by construction, so
+    # this only costs a check when the caller pinned dates.
+    if [ "$SKIP_NON_TD" -eq 1 ] && [ -n "$DATE_SPEC" ]; then
+      local is_td
+      dfx::batch::is_trading_day_into is_td "$date" "$exchange"
+      if [ "$is_td" != "1" ]; then
+        dfx::log "SKIP-DATE $src/$ftype@$date: not a trading day on $exchange"
+        continue
+      fi
+    fi
+    date_hit=0; inner_cnt=0; fail_cnt=0
     if [ ${#items[@]} -eq 0 ]; then
       # No inner dimension: one wrapper call per date (daily/meta/snapshot).
       fetch_run_unit "$src" "$ftype" "--date" "$date"
@@ -411,9 +466,16 @@ fetch_unit_handler() {  # <task_id> <task_line>
           *)
             inner_cnt=$((inner_cnt + 1))
             date_hit=1
+            [ "$rc" -ne 0 ] && fail_cnt=$((fail_cnt + 1))
             ;;
         esac
         if [ -n "$LIMIT_INNER" ] && [ "$inner_cnt" -ge "$LIMIT_INNER" ]; then
+          break
+        fi
+        # --max-failures: stop burning this date's remaining symbols once the
+        # upstream looks broken (old-fetch applied it per middle).
+        if [ -n "${MAX_FAILURES:-}" ] && [ "$fail_cnt" -ge "$MAX_FAILURES" ]; then
+          dfx::log::warn "MAX-FAILURES ${src}/${ftype}@${date}: ${fail_cnt} failure(s), skipping the rest"
           break
         fi
       done
@@ -435,7 +497,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
 }
 export -f fetch_unit_handler
 export WRAPPER CONSUMER ROOT RESULTS_DIR OVERWRITE CSV DRY_RUN SYMBOLS_SPEC
-export LIMIT_OUTER LIMIT_INNER PREFILTER
+export LIMIT_OUTER LIMIT_INNER PREFILTER SKIP_NON_TD SLEEP_SEC MAX_FAILURES
 
 run_group() {  # <source>
   local src="$1" group_file="$RESULTS_DIR/$src.tasks"

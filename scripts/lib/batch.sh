@@ -266,6 +266,31 @@ PYEOF
   printf -v "$__var" '%s' "$day"
 }
 
+# 1 when <cal> trades on <date>. Memoised per (date, calendar): a batch with
+# --skip-non-trading-day asks this once per distinct date row, not per unit.
+declare -A _DFX_BATCH_TRADING_DAY_CACHE=()
+dfx::batch::is_trading_day_into() {  # <var> <date> <calendar>
+  local __var="$1" date="$2" cal="${3:-SSE}"
+  local key="$date|$cal"
+  if [ -n "${_DFX_BATCH_TRADING_DAY_CACHE[$key]+set}" ]; then
+    printf -v "$__var" '%s' "${_DFX_BATCH_TRADING_DAY_CACHE[$key]}"
+    return 0
+  fi
+  local answer
+  answer="$(dfx::py - "$date" "$cal" <<'PYEOF'
+import sys
+
+sys.stdout.reconfigure(newline="\n")
+
+from darwin_calendar import is_trading_day, normalize_date
+
+print("1" if is_trading_day(normalize_date(sys.argv[1]), sys.argv[2]) else "0")
+PYEOF
+)" || return 2
+  _DFX_BATCH_TRADING_DAY_CACHE[$key]="$answer"
+  printf -v "$__var" '%s' "$answer"
+}
+
 dfx::batch::last_trading_day() {  # <calendar> (default SSE)
   local day
   dfx::batch::last_trading_day_into day "${1:-SSE}"

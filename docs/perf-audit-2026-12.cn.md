@@ -18,8 +18,8 @@
 > 见 `HANDOFF` §14.15。实测：loop 单元 resolve 次数 N→1（0.55s/单元）、
 > clean 侧 consumer 启动 N→1（2.18s）+ 清洗层启动 N→1（1.6s/重复事件）；
 > 3 symbol 同日合计约 13s → 4.7s。daily 单元不变（无重复可省）。
-> 至此 B1–B8 的清单只剩 B8 的运维开关（--max-failures / --skip-non-trading-day /
-> --sleep / --proxy）未做。
+> **B8 运维开关已完成**（`HANDOFF` §14.16）：`--sleep` / `--max-failures` /
+> `--skip-non-trading-day` / `--proxy`。至此 B1–B8 全部落地。
 > 回归时另外发现一个**既有 bug**：`fetch_batch.sh` 的 `--no-clean` 从未生效
 > （`dfx::cli::finish` 把 flag 折叠成 `1`，脚本却比较 `= true`），已一并修复。
 
