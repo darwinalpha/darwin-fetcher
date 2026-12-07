@@ -52,6 +52,7 @@
 #   --no-clean         fetch only; leave cleaning to clean_batch.sh / a later
 #                      clean_consumer.sh sweep
 #   --overwrite        clear checkpoints before each unit
+#   --notify          send WeCom notification (needs WX_ROBOT_KEY)
 #   --dry-run          pass through to the wrapper tier (implies --no-clean:
 #                      dry-run emits no events, so there is nothing to clean)
 #   --csv              pass through to the wrapper tier
@@ -78,6 +79,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/batch.sh"
 # shellcheck source=lib/worker.sh
 . "$SCRIPT_DIR/lib/worker.sh"
+# shellcheck source=lib/stats.sh
+. "$SCRIPT_DIR/lib/stats.sh"
+# shellcheck source=lib/notify.sh
+. "$SCRIPT_DIR/lib/notify.sh"
 
 SOURCE_SPEC=""; NO_SOURCE=""; TYPES_SPEC=""; NO_TYPES=""
 CAT_SPEC=""; NO_CAT=""
@@ -141,8 +146,9 @@ dfx::cli::mutex fetch_batch month last-month
 dfx::cli::mutex fetch_batch start month last-month
 dfx::cli::mutex fetch_batch end month last-month
 
+dfx::cli::flag  fetch_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
 dfx::cli::finish fetch_batch usage \
-  CLEAN_ON CLEAN_OFF LAST_MONTH_FLAG OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG \
+  NOTIFY_FLAG CLEAN_ON CLEAN_OFF LAST_MONTH_FLAG OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG \
   -- "$@" || exit $?
 [ "$CLEAN_ON" = true ] && CLEAN=1
 [ "$CLEAN_OFF" = true ] && CLEAN=0
@@ -470,7 +476,9 @@ for src in "${SOURCES[@]}"; do
   FAILS=$((FAILS + s_fail)); OTHER=$((OTHER + s_other))
 done
 
-dfx::log "SUMMARY total=$((DONE + EMPTY + SKIP + FAILS + OTHER)) done=$DONE empty=$EMPTY skip=$SKIP fail=$FAILS other=$OTHER config_skip=$CONFIG_SKIPS"
+dfx::stats::summary "" "$((DONE + EMPTY + SKIP + FAILS + OTHER))" \
+  "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER" "$CONFIG_SKIPS"
+[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
 if [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
   dfx::log::error "FAILED UNITS: ${FAILED_UNITS[*]}"
   exit 1

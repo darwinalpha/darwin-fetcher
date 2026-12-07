@@ -1064,6 +1064,146 @@ class TestCommonLib:
         assert r.stdout.strip().replace("\\", "/") == Path(sys.executable).as_posix()
 
 
+class TestBatchNotify:
+    """--notify on batch scripts: opt-in, best-effort, exit code unchanged."""
+
+    BATCH = SCRIPTS / "fetch_batch.sh"
+
+    def _stub_curl(self, tmp_path: Path) -> Path:
+        stub = tmp_path / "stub_curl.sh"
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            'echo CALLED >> "' + (tmp_path / "curl_calls").as_posix() + '"\n'
+            'printf \'{"errcode":0}\\n200\\n\'\n',
+            encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+        return stub
+
+    def test_notify_off_by_default(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        e = dict(env)
+        e["DARWIN_NOTIFY_CURL"] = self._stub_curl(tmp_path).as_posix()
+        e["WX_ROBOT_KEY"] = "test-key"
+        r = run(self.BATCH, "--source", "baostock", "--types", "stock_daily",
+                "--date", "2026-11-27", "--root", root.as_posix(), env=e)
+        assert r.returncode == 0, r.stderr
+        assert not (tmp_path / "curl_calls").exists()
+
+    def test_notify_posts_and_keeps_exit_code(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        e = dict(env)
+        e["DARWIN_NOTIFY_CURL"] = self._stub_curl(tmp_path).as_posix()
+        e["WX_ROBOT_KEY"] = "test-key"
+        r = run(self.BATCH, "--source", "baostock", "--types", "stock_daily",
+                "--date", "2026-11-27", "--notify", "--root", root.as_posix(), env=e)
+        assert r.returncode == 0, r.stderr
+        assert (tmp_path / "curl_calls").read_text(encoding="utf-8").strip() == "CALLED"
+        assert "SUMMARY total=" in r.stderr
+
+    def test_notify_failure_does_not_fail_batch(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        stub = tmp_path / "fail_curl.sh"
+        stub.write_text('#!/usr/bin/env bash\nexit 7\n', encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+        e = dict(env)
+        e["DARWIN_NOTIFY_CURL"] = stub.as_posix()
+        e["WX_ROBOT_KEY"] = "test-key"
+        r = run(self.BATCH, "--source", "baostock", "--types", "stock_daily",
+                "--date", "2026-11-27", "--notify", "--root", root.as_posix(), env=e)
+        assert r.returncode == 0, r.stderr
+        assert "SUMMARY total=" in r.stderr
+
+
+class TestNotifyLib:
+    """WeCom transport: payload, opt-out, best-effort failures."""
+
+    def _run(self, snippet: str, env: dict):
+        return run_bash_inline(snippet, env, libs=("common.sh", "stats.sh", "notify.sh"))
+
+    def test_transport_posts_payload_via_stub_curl(self, tmp_path, env):
+        stub = tmp_path / "stub_curl.sh"
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            'while [ $# -gt 0 ]; do\n'
+            '  if [ "$1" = "-d" ]; then shift; printf "%s\\n" "$1" > "' +
+            (tmp_path / "payload.json").as_posix() + '"; fi\n'
+            '  shift\n'
+            'done\n'
+            'printf \'{"errcode":0}\\n200\\n\'\n',
+            encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+        e = dict(env)
+        e["DARWIN_NOTIFY_CURL"] = stub.as_posix()
+        e["WX_ROBOT_KEY"] = "test-key"
+        r = self._run(
+            'dfx::notify::setup || exit 3; '
+            'dfx::notify::wecom_transport done wecom <<< "hello from fetch"', e,
+        )
+        assert r.returncode == 0, r.stderr
+        payload = json.loads((tmp_path / "payload.json").read_text(encoding="utf-8"))
+        assert payload["msgtype"] == "text"
+        assert payload["text"]["content"] == "hello from fetch"
+
+    def test_no_key_skips_without_error(self, tmp_path, env):
+        e = dict(env)
+        e.pop("WX_ROBOT_KEY", None)
+        stub = tmp_path / "stub_curl.sh"
+        stub.write_text('#!/usr/bin/env bash\necho CALLED\n', encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+        e["DARWIN_NOTIFY_CURL"] = stub.as_posix()
+        r = self._run(
+            'dfx::notify::setup || exit 3; '
+            'dfx::notify::wecom_transport done wecom <<< "msg"', e,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "WX_ROBOT_KEY not set" in r.stderr
+        assert "CALLED" not in r.stdout  # curl never invoked
+
+    def test_curl_failure_does_not_raise(self, tmp_path, env):
+        stub = tmp_path / "stub_curl.sh"
+        stub.write_text('#!/usr/bin/env bash\nexit 7\n', encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+        e = dict(env)
+        e["DARWIN_NOTIFY_CURL"] = stub.as_posix()
+        e["WX_ROBOT_KEY"] = "test-key"
+        r = self._run(
+            'dfx::notify::setup || exit 3; '
+            'dfx::notify::wecom_transport done wecom <<< "msg"; echo AFTER',
+            e,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "AFTER" in r.stdout
+        assert "curl failed" in r.stderr
+
+
+class TestStatsLib:
+    """Stage summary keeps the legacy text and also feeds dsh::stats."""
+
+    def _run(self, snippet: str, env: dict):
+        return run_bash_inline(snippet, env, libs=("common.sh", "stats.sh"))
+
+    def test_summary_format_unchanged(self, env):
+        r = self._run('dfx::stats::summary "" 10 4 2 3 1 0', env)
+        assert r.returncode == 0, r.stderr
+        assert "SUMMARY total=10 done=4 empty=2 skip=3 fail=1 other=0" in r.stderr
+        assert r.stdout == ""
+
+    def test_summary_with_label_and_config_skip(self, env):
+        r = self._run('dfx::stats::summary "(select)" 10 4 2 3 1 0 2', env)
+        assert r.returncode == 0, r.stderr
+        assert "SUMMARY (select) total=10 done=4 empty=2 skip=3 fail=1 other=0 config_skip=2" in r.stderr
+
+    def test_summary_records_into_dsh_stats(self, env):
+        r = self._run(
+            'dfx::stats::summary "" 10 4 2 3 1 0 >/dev/null 2>&1; '
+            'declare -A R=(); dsh::stats::result --into R; '
+            'echo "done=${R[counter.done]} fail=${R[counter.fail]} total=${R[counter.total]}"',
+            env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "done=4 fail=1 total=10" in r.stdout
+
+
 class TestCliHelper:
     """Shared dfx::cli helper: aliases, help, unknown args, flag folding."""
 

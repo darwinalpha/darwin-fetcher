@@ -28,6 +28,7 @@
 # Modes:
 #   (default)       run stale units only (fresh checkpoints are skipped)
 #   --all           ignore done records, re-run everything matched
+#   --notify          send WeCom notification (needs WX_ROBOT_KEY)
 #   --dry-run       pass through to the wrapper tier (python --check)
 #
 # Exit codes: 0 all units processed (done/empty/skip), 1 some failed,
@@ -40,6 +41,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/common.sh"
 # shellcheck source=lib/worker.sh
 . "$SCRIPT_DIR/lib/worker.sh"
+# shellcheck source=lib/stats.sh
+. "$SCRIPT_DIR/lib/stats.sh"
+# shellcheck source=lib/notify.sh
+. "$SCRIPT_DIR/lib/notify.sh"
 
 CLEAN_TYPES=""; DATES_SPEC=""; START_DATE=""; END_DATE=""; LIMIT=""
 JOBS="${DARWIN_FETCHER_JOBS:-4}"
@@ -61,7 +66,8 @@ dfx::cli::flag  select_batch all --into ALL_FLAG --help 'Reselect fresh units'
 dfx::cli::flag  select_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  select_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
 dfx::cli::flag  select_batch check --into CHECK_FLAG --help 'Print diff set only'
-dfx::cli::finish select_batch usage ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG -- "$@" || exit $?
+dfx::cli::flag  select_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
+dfx::cli::finish select_batch usage NOTIFY_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG -- "$@" || exit $?
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 # Git Bash hands /d/... paths to Windows Python, which resolves them as
@@ -273,7 +279,8 @@ for meta in "$RESULTS_DIR"/unit.*.meta; do
   esac
 done
 
-dfx::log "SUMMARY (select) total=$UNITS done=$DONE empty=$EMPTY skip=$SKIP fail=$FAILS other=$OTHER"
+dfx::stats::summary "(select)" "$UNITS" "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER"
+[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
 
 # Surface quarantined cts (slice cache unavailable).
 if [ -s "$CT_QUARANTINE" ]; then

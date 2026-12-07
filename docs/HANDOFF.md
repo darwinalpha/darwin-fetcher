@@ -1939,3 +1939,29 @@ spec——自动生成 help、值校验、互斥组、`--` 透传。同时新增
 验证：全量 shell 集成测试 **116 passed + 1 flaky**
 （`test_worker_run_bounded_concurrency` 在 17 分钟高负载下 overlap 窗口被调度抖没，
 单独重跑通过；worker.sh 未改，属已知时序敏感测试）。
+
+### 14.8 stats 汇总 + 企业微信通知（用户确认，跳过 checkpoint 内核）
+
+复用 darwin-shell 的 stats/notify，替代 4 个 batch 手写汇总计数器；notify 渠道
+按 old-fetch 实现为企业微信机器人 webhook。
+
+**#3 stats**：新增 `scripts/lib/stats.sh`，`dfx::stats::summary/record_only`
+把 stage 计数写入 `dsh::stats`，并生成全局 `RESULT` 数组供 notify 消费。
+SUMMARY 文本**保持原格式**（测试断言不变）；derive 的 `ok=` 行保留原文，
+只用 `record_only` 记录。踩坑：`dfx::stats::result --into RESULT` 必须显式调用，
+否则 notify 拿不到数组。
+
+**#4 notify**：新增 `scripts/lib/notify.sh`，注册 `wecom` transport：
+- `WX_ROBOT_KEY` → `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...`
+  （照 old-fetch `send_wx_notification`），curl POST，校验 HTTP 200 + `errcode:0`；
+- JSON 用 vendored jq（`tools/jq.exe`）构造，避免 old-fetch 字符串拼接缺陷；
+- `dsh::notify::configure --max-chars 4096`（企业微信上限）；
+- 4 个 batch 加 `--notify`（默认关，经 `dfx::cli`），结束时 `dfx::notify::send_result`；
+- **best-effort**：未设 key / curl 失败 / API 错误只记日志，不影响 batch 退出码；
+- 测试用 `DARWIN_NOTIFY_CURL` stub，不发真实网络请求。
+
+踩坑：`dfx::cli::finish` 把 `NOTIFY_FLAG` 折叠为 `NOTIFY=1`（去 `_FLAG` 后缀），
+batch 里须检查 `NOTIFY` 而非 `NOTIFY_FLAG`；条件末尾加 `|| true` 防止未触发时
+影响脚本退出码。
+
+验证：新增 TestStatsLib(3) + TestNotifyLib(3) + TestBatchNotify(3) 共 9 个测试。

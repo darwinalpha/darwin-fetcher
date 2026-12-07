@@ -27,6 +27,7 @@
 # Modes:
 #   (default)       clean stale units only (fresh checkpoints are skipped)
 #   --all           ignore freshness, re-clean everything matched
+#   --notify          send WeCom notification (needs WX_ROBOT_KEY)
 #   --dry-run       pass through to the wrapper tier (python --check)
 #
 # Exit codes: 0 all units processed (done/empty/skip), 1 some failed.
@@ -42,6 +43,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/clean_done.sh"
 # shellcheck source=lib/worker.sh
 . "$SCRIPT_DIR/lib/worker.sh"
+# shellcheck source=lib/stats.sh
+. "$SCRIPT_DIR/lib/stats.sh"
+# shellcheck source=lib/notify.sh
+. "$SCRIPT_DIR/lib/notify.sh"
 
 SOURCE_SPEC=""; NO_SOURCE=""; TYPES_SPEC=""; NO_TYPES=""
 DATES_SPEC=""; CLEAN_TYPE=""; LIMIT=""
@@ -66,7 +71,8 @@ dfx::cli::flag  clean_batch all --into ALL_FLAG --help 'Ignore freshness'
 dfx::cli::flag  clean_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  clean_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
 dfx::cli::flag  clean_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
-dfx::cli::finish clean_batch usage ALL_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG -- "$@" || exit $?
+dfx::cli::flag  clean_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
+dfx::cli::finish clean_batch usage NOTIFY_FLAG ALL_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG -- "$@" || exit $?
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 WRAPPER="$SCRIPT_DIR/clean_wrapper.sh"
@@ -181,7 +187,8 @@ for src in "${SOURCES[@]}"; do
   dfx::log "SUMMARY source=$src total=$((d + e + s + f + o)) done=$d empty=$e skip=$s fail=$f other=$o"
 done
 
-dfx::log "SUMMARY total=$UNITS done=$DONE empty=$EMPTY skip=$SKIP fail=$FAILS other=$OTHER"
+dfx::stats::summary "" "$UNITS" "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER"
+[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
 if [ "$WORKER_RC" -ne 0 ] || [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
   dfx::log::error "FAILED UNITS: ${FAILED_UNITS[*]}"
   exit 1
