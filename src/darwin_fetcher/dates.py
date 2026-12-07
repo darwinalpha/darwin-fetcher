@@ -36,14 +36,11 @@ from typing import Any, Dict, Optional
 
 from darwin_calendar import (
     CST,
-    CalendarError,
     DEFAULT_EXCHANGE,
-    UnknownExchangeError,
     compact_date,
     date_to_millis_end,
     date_to_millis_start,
-    get_calendar,
-    get_last_trading_day,
+    exchange_timezone,
     millis_to_date,
 )
 
@@ -113,25 +110,6 @@ def date_window_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def exchange_timezone(exchange: Optional[str] = None) -> tzinfo:
-    """Return the timezone of a Darwin exchange label.
-
-    The label is the one declared by a fetch type's ``exchange`` field
-    (``SSE`` / ``HKEX`` / ``NYSE`` / ...). An unknown or missing label falls
-    back to UTC+8, the zone the legacy millisecond helpers use, so a typo in a
-    config degrades to the historical behaviour instead of raising.
-
-    返回交易所标签对应的时区。标签未知或缺失时回退到 UTC+8，保持与旧版毫秒
-    助手一致的行为，避免配置笔误直接抛错。
-    """
-    if not exchange:
-        return CST
-    try:
-        return get_calendar(str(exchange)).tz
-    except (UnknownExchangeError, CalendarError, KeyError, ValueError):
-        return CST
-
-
 def last_trading_day(
     *,
     exchange: Optional[str] = None,
@@ -145,6 +123,11 @@ def last_trading_day(
     the same calendar day is still running, so the two markets legitimately
     report different "latest available" days.
     """
+    # Imported here on purpose: core.py pulls exchange_calendars + pandas, and
+    # this module is imported by the per-unit path resolver, which must stay
+    # light. Only a caller that actually needs a trading day pays for it.
+    from darwin_calendar import get_last_trading_day
+
     return get_last_trading_day(
         exchange=exchange or DEFAULT_EXCHANGE,
         cutoff_hours=cutoff_hours,
@@ -210,7 +193,6 @@ __all__ = [
     "iso_date",
     "millis_to_iso",
     "date_window_kwargs",
-    "exchange_timezone",
     "last_trading_day",
     "run_date",
     "run_date_params",

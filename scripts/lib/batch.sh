@@ -4,7 +4,7 @@
 # Contract (D24 + §11.24): expansion is a pure function of the filter/date
 # options and the adapter matrix. dfx::batch::expand writes ONLY group-level
 # task records to stdout:
-#   source|cat|type|date_args|item_args|exchange
+#   source|cat|type|date_args|item_args|exchange|loop
 # It never writes a file, invokes a wrapper, or mutates state. Callers decide
 # whether to capture the list (normal batch) or show it (--print-tasks), which
 # makes the three-tier expansion unit-testable without network or disk.
@@ -28,55 +28,81 @@ if [ -n "${_DFX_BATCH_LOADED:-}" ]; then
 fi
 _DFX_BATCH_LOADED=1
 
+# Membership tests. Pure bash on purpose: expansion asks these six times per
+# adapter row, and the previous `printf | tr | grep` pipeline forked three
+# processes each time (~1000 forks, ~10s for a 60-row matrix on Windows).
 dfx::batch::comma_has() {  # <comma-list> <item> -> 0 if list empty or contains item
   local list="$1" item="$2"
   [ -z "$list" ] && return 0
-  printf '%s\n' "$list" | tr ',' '\n' | grep -qFx "$item"
+  # Fence both sides so "a" cannot match inside "ab"; the quoted parts of the
+  # pattern are literal, so regex/glob characters in $item are harmless.
+  case ",$list," in *",$item,"*) return 0 ;; esac
+  return 1
 }
 
 dfx::batch::comma_rejects() {  # <comma-list> <item> -> 0 if list empty or does NOT contain item
   local list="$1" item="$2"
   [ -z "$list" ] && return 0
-  ! printf '%s\n' "$list" | tr ',' '\n' | grep -qFx "$item"
+  ! dfx::batch::comma_has "$list" "$item"
+}
+
+dfx::batch::region_for_type_into() {  # <var> <type> -> cn|hk|us|global
+  local __var="$1"
+  case "$2" in
+    # Global index types span 13 markets, so no single region fits; the
+    # ``global`` pseudo-region routes load_symbols to the compiled-in table.
+    *_global_*) printf -v "$__var" 'global' ;;
+    stock_us_*|etf_us_*) printf -v "$__var" 'us' ;;
+    stock_hk_*|etf_hk_*) printf -v "$__var" 'hk' ;;
+    *) printf -v "$__var" 'cn' ;;
+  esac
 }
 
 dfx::batch::region_for_type() {  # <type> -> cn|hk|us|global
-  case "$1" in
-    # Global index types span 13 markets, so no single region fits; the
-    # ``global`` pseudo-region routes load_symbols to the compiled-in table.
-    *_global_*) printf 'global' ;;
-    stock_us_*|etf_us_*) printf 'us' ;;
-    stock_hk_*|etf_hk_*) printf 'hk' ;;
-    *) printf 'cn' ;;
+  local __region
+  dfx::batch::region_for_type_into __region "$1"
+  printf '%s' "$__region"
+}
+
+dfx::batch::calendar_for_type_into() {  # <var> <type> <explicit 0|1> <calendar>
+  local __var="$1" ftype="$2" explicit="$3" calendar="$4" region
+  if [ "$explicit" -eq 1 ]; then
+    printf -v "$__var" '%s' "$calendar"
+    return 0
+  fi
+  dfx::batch::region_for_type_into region "$ftype"
+  case "$region" in
+    hk) printf -v "$__var" 'HKEX' ;;
+    us) printf -v "$__var" 'NYSE' ;;
+    *)  printf -v "$__var" 'SSE' ;;
   esac
 }
 
-dfx::batch::calendar_for_type() {  # <type> -> exchange name
-  local ftype="$1" explicit="$2" calendar="$3"
-  if [ "$explicit" -eq 1 ]; then
-    printf '%s' "$calendar"
-    return 0
-  fi
-  case "$(dfx::batch::region_for_type "$ftype")" in
-    hk) printf 'HKEX' ;;
-    us) printf 'NYSE' ;;
-    *)  printf 'SSE' ;;
-  esac
+dfx::batch::calendar_for_type() {  # <type> <explicit 0|1> <calendar> -> exchange name
+  local __cal
+  dfx::batch::calendar_for_type_into __cal "$@"
+  printf '%s' "$__cal"
 }
 
 # Calendar carried in the task row: an explicit --calendar wins; otherwise the
 # adapter's configured exchange is used verbatim (SSE/HKEX/NYSE are calendar
 # names). Legacy multi-market aliases fall back to the type-name derivation.
-dfx::batch::calendar_for_exchange() {  # <exchange> <type> <explicit 0|1> <calendar>
-  local exchange="$1" ftype="$2" explicit="$3" calendar="$4"
+dfx::batch::calendar_for_exchange_into() {  # <var> <exchange> <type> <explicit 0|1> <calendar>
+  local __var="$1" exchange="$2" ftype="$3" explicit="$4" calendar="$5"
   if [ "$explicit" -eq 1 ] && [ -n "$calendar" ]; then
-    printf '%s' "$calendar"
+    printf -v "$__var" '%s' "$calendar"
     return 0
   fi
   case "$exchange" in
-    ''|SZ,SH|SH|SZ) dfx::batch::calendar_for_type "$ftype" 0 "" ;;
-    *) printf '%s' "$exchange" ;;
+    ''|SZ,SH|SH|SZ) dfx::batch::calendar_for_type_into "$__var" "$ftype" 0 "" ;;
+    *) printf -v "$__var" '%s' "$exchange" ;;
   esac
+}
+
+dfx::batch::calendar_for_exchange() {  # <exchange> <type> <explicit 0|1> <calendar>
+  local __cal
+  dfx::batch::calendar_for_exchange_into __cal "$@"
+  printf '%s' "$__cal"
 }
 
 dfx::batch::symbol_type_for_loop() {  # <loop name> -> darwin-symbols type
@@ -126,8 +152,9 @@ PYEOF
 # unit at runtime. Prints the first unsatisfied argument (config snake_case
 # name) or nothing when every declared argument is supplyable (or none are
 # declared).
-dfx::batch::unsatisfied_arg() {  # <cli_args_csv> <has_loop 0|1>
-  local csv="$1" has_loop="$2" arg supplied
+dfx::batch::unsatisfied_arg_into() {  # <var> <cli_args_csv> <has_loop 0|1>
+  local __var="$1" csv="$2" has_loop="$3" arg supplied
+  printf -v "$__var" '%s' ""
   [ -n "$csv" ] || return 0
   supplied=" date start_date end_date "
   [ "$has_loop" -eq 1 ] && supplied="${supplied} symbol index "
@@ -137,9 +164,15 @@ dfx::batch::unsatisfied_arg() {  # <cli_args_csv> <has_loop 0|1>
     [ -n "$arg" ] || continue
     case "$supplied" in
       *" $arg "*) ;;
-      *) printf '%s' "$arg"; return 0 ;;
+      *) printf -v "$__var" '%s' "$arg"; return 0 ;;
     esac
   done
+}
+
+dfx::batch::unsatisfied_arg() {  # <cli_args_csv> <has_loop 0|1>
+  local __bad
+  dfx::batch::unsatisfied_arg_into __bad "$1" "$2"
+  printf '%s' "$__bad"
 }
 
 # Resolve symbol lists for loop types: auto (darwin-symbols) | FILE | LIST.
@@ -147,7 +180,7 @@ dfx::batch::load_symbols() {  # <type> <loop_name> <symbols_spec>
   local ftype="$1" loop="$2" spec="$3"
   if [ "$spec" = "auto" ]; then
     local region stype
-    region="$(dfx::batch::region_for_type "$ftype")"
+    dfx::batch::region_for_type_into region "$ftype"
     stype="$(dfx::batch::symbol_type_for_loop "$loop")"
     dfx::py - "$region" "$stype" <<'PYEOF'
 import contextlib
@@ -204,8 +237,26 @@ PYEOF
 
 # Trading days for a cross-section type, formatted YYYY-MM-DD, NEWEST FIRST
 # (§11.24: limit-outer takes the latest N dates).
-dfx::batch::trading_days() {  # <start> <end> <calendar>
-  dfx::py - "$1" "$2" "$3" <<'PYEOF'
+#
+# Memoised per (start, end, calendar): the adapter matrix has ~60 rows but only
+# a handful of distinct calendars, and each miss spawns a python interpreter
+# that loads darwin-calendar (~2.5s). Re-computing the same range per row cost
+# ~85s of a 95s expansion.
+declare -A _DFX_BATCH_DAYS_CACHE=()
+
+# Assign the day list to <var> without forking. The no-fork form matters: the
+# cache lives in this shell, so a `$(...)` capture would run in a subshell and
+# throw the memo away on every call.
+dfx::batch::trading_days_into() {  # <var> <start> <end> <calendar>
+  # NOTE: the scratch variable must not share the caller's name -- bash is
+  # dynamically scoped, so `local days` here would shadow the caller's `days`
+  # and printf -v would write to the local copy.
+  local __var="$1" key="$2|$3|$4" __days
+  if [ -n "${_DFX_BATCH_DAYS_CACHE[$key]+set}" ]; then
+    printf -v "$__var" '%s' "${_DFX_BATCH_DAYS_CACHE[$key]}"
+    return 0
+  fi
+  __days="$(dfx::py - "$2" "$3" "$4" <<'PYEOF'
 import sys
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
@@ -216,18 +267,84 @@ start, end, cal = sys.argv[1], sys.argv[2], sys.argv[3]
 for day in trading_days_in_range(start, end, cal):
     print(f"{day[:4]}-{day[4:6]}-{day[6:8]}")
 PYEOF
+)" || return 2
+  _DFX_BATCH_DAYS_CACHE[$key]="$__days"
+  printf -v "$__var" '%s' "$__days"
+}
+
+# Printing form (external callers / tests). Forks only on a cache miss.
+dfx::batch::trading_days() {  # <start> <end> <calendar>
+  local days
+  dfx::batch::trading_days_into days "$1" "$2" "$3" || return 2
+  printf '%s' "$days"
+}
+
+# Fill the cache for several calendars in ONE interpreter.
+#
+# A per-calendar call costs a full start-up (darwin-calendar + pandas, ~2.5s).
+# An adapter matrix usually needs two or three calendars, so batching them
+# turns the expansion's fixed cost into a single spawn.
+# Usage: dfx::batch::days_prefetch <start> <end> <calendar...>
+dfx::batch::days_prefetch() {
+  local start="$1" end="$2"; shift 2
+  [ "$#" -gt 0 ] || return 0
+  local cal csv out
+  out="$(dfx::py - "$start" "$end" "$@" <<'PYEOF'
+import sys
+
+sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
+
+from darwin_calendar import trading_days_in_range
+
+start, end, *cals = sys.argv[1:]
+for cal in cals:
+    days = trading_days_in_range(start, end, cal)
+    print(cal + "\t" + ",".join(f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in days))
+PYEOF
+)" || return 2
+  while IFS=$'\t' read -r cal csv; do
+    [ -n "$cal" ] || continue
+    # Store in the same newline-separated shape a cache miss produces.
+    _DFX_BATCH_DAYS_CACHE["$start|$end|$cal"]="${csv//,/$'\n'}"
+  done <<< "$out"
 }
 
 # The runtime item slot name (inner provider target), derived from the loop
 # function: loop_index_code / loop_global_index_code -> index, everything else
 # (loop_symbols_*) -> symbol. There is no item slot when the type has no loop.
-dfx::batch::item_arg_for_type() {  # <loop_name>
-  local loop="$1"
+dfx::batch::item_arg_for_type_into() {  # <var> <loop_name>
+  local __var="$1" loop="$2"
+  printf -v "$__var" '%s' ""
   [ -n "$loop" ] || return 0
   case "$loop" in
-    *index*) printf 'index' ;;
-    *) printf 'symbol' ;;
+    *index*) printf -v "$__var" 'index' ;;
+    *) printf -v "$__var" 'symbol' ;;
   esac
+}
+
+dfx::batch::item_arg_for_type() {  # <loop_name>
+  local __item
+  dfx::batch::item_arg_for_type_into __item "$1"
+  printf '%s' "$__item"
+}
+
+# Expand one row's inner dimension (loop items) for a (source, type) row.
+# The loop function name rides the task row, so this never re-reads the adapter
+# config: a config lookup per row was one more python spawn per type.
+# Usage: dfx::batch::items <type> <item_args> <loop> <symbols_spec>
+dfx::batch::items() {
+  local ftype="$1" item_args="$2" loop="$3" spec="${4:-auto}"
+  [ -n "$item_args" ] || return 0
+  # A user-supplied list wins over the provider (--symbols "A,B" or a FILE).
+  if [ -n "$spec" ] && [ "$spec" != "auto" ]; then
+    if [ -f "$spec" ]; then
+      grep -v '^\s*$' "$spec" | grep -v '^\s*#'
+    else
+      printf '%s\n' "$spec" | tr ',' '\n'
+    fi
+    return 0
+  fi
+  dfx::batch::load_symbols "$ftype" "$loop" auto
 }
 
 # Pure expansion. Reads filters/options from named arguments and writes ONLY
@@ -254,7 +371,27 @@ dfx::batch::expand() {
   DFX_CONFIG_SKIPS=0
   DFX_CONFIG_SKIPPED=()
 
-  while IFS='|' read -r src ftype category loop enabled cli_args exchange; do
+  # Read the matrix once so a pre-scan can batch the calendar work: every
+  # non-hist row needs a day list, and doing that per row (or per calendar)
+  # costs one interpreter start-up each.
+  local -a __rows=()
+  mapfile -t __rows < <(dfx::batch::match_types)
+  if [ -z "$date_spec" ]; then
+    local -A __want=()
+    local __line __s __t __c __l __e __cli __ex __cal
+    for __line in "${__rows[@]}"; do
+      IFS='|' read -r __s __t __c __l __e __cli __ex <<< "$__line"
+      [ "$__e" = "1" ] || continue
+      [ "$__c" = "hist" ] && continue
+      dfx::batch::calendar_for_exchange_into __cal "$__ex" "$__t" "$explicit" "$calendar"
+      __want["$__cal"]=1
+    done
+    [ "${#__want[@]}" -gt 0 ] &&
+      dfx::batch::days_prefetch "$start" "$end" "${!__want[@]}"
+  fi
+
+  for __line in "${__rows[@]}"; do
+    IFS='|' read -r src ftype category loop enabled cli_args exchange <<< "$__line"
     [ -n "$src" ] || continue
     dfx::batch::comma_has "$source_spec" "$src" || continue
     dfx::batch::comma_rejects "$no_source" "$src" || continue
@@ -269,7 +406,7 @@ dfx::batch::expand() {
     local bad
     looped=0
     [ -n "$loop" ] && looped=1
-    bad="$(dfx::batch::unsatisfied_arg "$cli_args" "$looped")"
+    dfx::batch::unsatisfied_arg_into bad "$cli_args" "$looped"
     if [ -n "$bad" ]; then
       DFX_CONFIG_SKIPS=$((DFX_CONFIG_SKIPS + 1))
       DFX_CONFIG_SKIPPED+=("$src/$ftype")
@@ -285,23 +422,24 @@ dfx::batch::expand() {
     # must not be handed to the calendar.
     # Resolve the calendar once per row and CARRY it in the task line so the
     # executor never has to guess it from the type name (§11.24).
-    cal="$(dfx::batch::calendar_for_exchange "$exchange" "$ftype" "$explicit" "$calendar")"
+    dfx::batch::calendar_for_exchange_into cal "$exchange" "$ftype" "$explicit" "$calendar"
     if [ -n "$date_spec" ]; then
       date_args="--date $date_spec"
     elif [ "$category" = "hist" ]; then
       date_args="--start-date $start --end-date $end"
     else
-      local days
-      days="$(dfx::batch::trading_days "$start" "$end" "$cal")" || return 2
-      date_args="--date $(printf '%s\n' "$days" | paste -sd, -)"
+      # No-fork capture keeps the calendar memo alive across rows.
+      dfx::batch::trading_days_into days "$start" "$end" "$cal" || return 2
+      # Pure-bash join: a `paste` per row is two more forks on a hot loop.
+      date_args="--date ${days//$'\n'/,}"
     fi
-    item_arg="$(dfx::batch::item_arg_for_type "$loop")"
+    dfx::batch::item_arg_for_type_into item_arg "$loop"
     if [ -n "$item_arg" ]; then
       item_args="--${item_arg}"
     else
       item_args=""
     fi
-    printf '%s|%s|%s|%s|%s|%s\n' \
-      "$src" "$category" "$ftype" "$date_args" "$item_args" "$cal"
-  done < <(dfx::batch::match_types)
+    printf '%s|%s|%s|%s|%s|%s|%s\n' \
+      "$src" "$category" "$ftype" "$date_args" "$item_args" "$cal" "$loop"
+  done
 }

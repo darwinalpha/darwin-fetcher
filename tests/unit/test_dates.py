@@ -12,9 +12,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from darwin_calendar import exchange_timezone
+
 from darwin_fetcher.dates import (
     date_window_kwargs,
-    exchange_timezone,
     iso_date,
     last_trading_day,
     millis_to_iso,

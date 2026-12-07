@@ -2013,3 +2013,43 @@ darwin-calendar 自身 63 passed（含新增 tz / millis_to_date 3 个）。
 影响面：仅 fetch 阶段；修复后 clean-as-you-fetch 才能真正关闭，`--no-clean` +
 后续 `clean_batch.sh` 的用法恢复预期。其他脚本都按 `X_FLAG → X=1` 的约定写，未受影响
 （`grep -rn '= true \]' scripts/` 已确认只剩 common.sh 内部对折叠前值的检查）。
+
+### 14.11 性能整改 B2/B3/B4（展开 95s → 7.9s，单次 resolve-paths 3.0s → 0.5s）
+
+来源 `docs/perf-audit-2026-12.cn.md` B2/B3/B4，用户确认后按 TDD 实施。
+
+**B2 让 `--resolve-paths` 不再拖 pandas**（3.0s → 0.50s，实测六倍）
+- darwin-calendar 0.1.1 把 core/pandas 相关符号改成 PEP 562 惰性再导出，
+  `import darwin_calendar` 2.4s → 0.22s；新增静态 `exchange_timezone()`（zone 表，
+  不构建日历对象），fetcher 的 `dates.exchange_timezone` 薄壳删除、直接调库。
+- `dates.last_trading_day` 内部按需 import `get_last_trading_day`。
+- `fetcher.py`：适配器与 `darwin_collector`/`Writer` 改为函数内 import，只在实际抓取前加载。
+- `request.py`：`darwin_collector`（CollectRequest/Policies）改为 `build_request` 内 import。
+- 回归守卫：`tests/unit/test_import_cost.py`（两个子进程断言：import 入口包与跑
+  `--resolve-paths` 时 `pandas` 不在 `sys.modules`；已验证在改动前的 HEAD 上会失败）。
+
+**B3 展开阶段的日历计算：每行一次 → 每批一次**（95s → 7.9s，实测 12 倍）
+- `dfx::batch::trading_days_into <var>`：缓存键 `start|end|calendar`。
+  要点是**不能**用 `$(...)` 捕获——子 shell 会让缓存失效；用 `printf -v`
+  在当壳赋值，并在 `expand` 内不再产生子 shell。
+- 踩坑：函数内不能有同名 `local days`，bash 动态作用域会让 `printf -v` 写进
+  局部副本（表现为日期全变空）。
+- `dfx::batch::days_prefetch <start> <end> <cal...>`：一次 python 进程算完所有
+  需要的日历，提前灌缓存；`expand` 改两遍：先 `mapfile` 读 `match_types`，
+  预扫非 hist 行收集日历集合，prefetch，再逐行展开。
+- 每行原本的 5 处子 shell（comma_has/rejects 的 `printf|tr|grep`、
+  `calendar_for_exchange`、`item_arg_for_type`、`region_for_type`、`paste`）
+  全部换成纯 bash / `printf -v` 的 `_into` 形式；冷展开 6.2s → 0.59s。
+- `comma_has` 改为 `case ",$list," in *",$item,"*` 前后加逗号围栏，避免
+  "a" 命中 "ab"，且 `$item` 里的正则/通配字符不再有特殊含义。
+
+**B4 loop 名随任务行走**（去掉每行一次配置读取的 python 进程）
+- 任务行格式：`source|cat|type|date_args|item_args|exchange|loop`（新增第 7 列），
+  `--print-tasks` 同格式，已同步更新 6 处金标测试与两处文档注释。
+- 新增纯函数 `dfx::batch::items <type> <item_args> <loop> <symbols_spec>`，
+  执行器（`fetch_unit_handler`）直接调它，不再为了拿 `loop` 去 `dfx::py` 读配置。
+
+**顺带记录（未做，留给 B1）**：`fetch_wrapper.sh` 的 bash 侧固定开销实测
+≈2.2s/单元（`dfx::done::command_json` 每次起一个 python 进程、`dfx::log::init`、
+done 路径推导），加上 resolve 0.5s + fetch 3.9s，单单元仍约 7.6s；
+B1（合并 resolve+fetch）与 command_json 批量化应在下一轮处理。

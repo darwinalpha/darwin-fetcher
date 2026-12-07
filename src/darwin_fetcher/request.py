@@ -15,9 +15,6 @@ from darwin_calendar import (
     date_to_millis_start,
     normalize_date,
 )
-from darwin_collector import CollectRequest, Policies
-from darwin_collector.policies import RateLimitPolicy
-
 from .constants import DATEX_ENV
 from .dates import last_trading_day, run_date_params
 from .errors import ConfigError
@@ -279,13 +276,20 @@ def build_request(
     fetch_type: str | None = None,
     rate_limit: Dict[str, Any] | None = None,
     credentials: Dict[str, Any] | None = None,
-) -> CollectRequest:
+) -> "CollectRequest":
     """Construct a CollectRequest for one collection task.
 
     Normalization goes through :func:`normalize_params`, the single
     parameter-processing entry point shared with path resolution; the rendered
     SDK kwargs see the same context the path templates do.
+
+    ``darwin-collector`` is imported here rather than at module scope: it pulls
+    pandas, and this module is also the path-resolution entry point, which must
+    stay free of it (one process per fetch unit).
     """
+    from darwin_collector import CollectRequest, Policies
+    from darwin_collector.policies import RateLimitPolicy
+
     params = normalize_params(
         cli_args,
         type_config=type_config,

@@ -689,7 +689,11 @@ class TestBatch:
         assert r.returncode == 0, r.stderr + r.stdout
         lines = r.stdout.splitlines()
         assert len(lines) == 1
-        assert lines[0] == "ftshare|hist|stock_index_global_hist|--start-date 2026-11-27 --end-date 2026-11-27|--index|SSE"
+        assert lines[0] == (
+            "ftshare|hist|stock_index_global_hist"
+            "|--start-date 2026-11-27 --end-date 2026-11-27|--index|SSE"
+            "|loop_global_index_code"
+        )
 
     def test_batch_ignores_disabled_types(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -759,10 +763,11 @@ class TestExpansion:
         )
         assert r.returncode == 0, r.stderr
         lines = r.stdout.splitlines()
-        # §11.24 group-level row: source|cat|type|date_args|item_args|exchange;
+        # §11.24 group-level row:
+        # source|cat|type|date_args|item_args|exchange|loop;
         # dates ride one row (newest first), not one row per date.
         assert lines == [
-            "baostock|daily|stock_daily|--date 2026-11-30,2026-11-27||SSE",
+            "baostock|daily|stock_daily|--date 2026-11-30,2026-11-27||SSE|",
         ]
         # Pure: nothing executed, no data/done tree created.
         assert not (root / "data").exists()
@@ -794,7 +799,10 @@ class TestExpansion:
         assert r.returncode == 0, r.stderr
         lines = r.stdout.splitlines()
         assert len(lines) == 1
-        assert lines[0] == "tushare|hist|stock_index_hist|--start-date 2026-11-01 --end-date 2026-11-30|--index|SSE"
+        assert lines[0] == (
+            "tushare|hist|stock_index_hist"
+            "|--start-date 2026-11-01 --end-date 2026-11-30|--index|SSE|loop_index_code"
+        )
 
     def test_print_tasks_explicit_date_list_rides_verbatim(self, tmp_path, stub_bin, env):
         # §11.24: --date D1,D2 is a legal comma list and must ride the group
@@ -810,7 +818,7 @@ class TestExpansion:
         )
         assert r.returncode == 0, r.stderr
         assert r.stdout.splitlines() == [
-            "baostock|daily|stock_daily|--date 2026-11-30,2026-11-27||SSE",
+            "baostock|daily|stock_daily|--date 2026-11-30,2026-11-27||SSE|",
         ]
         r = run(
             SCRIPTS / "fetch_batch.sh",
@@ -821,7 +829,7 @@ class TestExpansion:
         )
         assert r.returncode == 0, r.stderr
         assert r.stdout.splitlines() == [
-            "tushare|hist|stock_index_hist|--date 2026-11-27|--index|SSE",
+            "tushare|hist|stock_index_hist|--date 2026-11-27|--index|SSE|loop_index_code",
         ]
 
     def test_print_tasks_carries_configured_exchange(self, tmp_path, stub_bin, env):
@@ -837,7 +845,7 @@ class TestExpansion:
         )
         assert r.returncode == 0, r.stderr
         assert r.stdout.splitlines() == [
-            "ohlcvault|daily|stock_hk_daily|--date 2026-11-27||HKEX",
+            "ohlcvault|daily|stock_hk_daily|--date 2026-11-27||HKEX|",
         ]
 
         r = run(
@@ -849,8 +857,94 @@ class TestExpansion:
         )
         assert r.returncode == 0, r.stderr
         assert r.stdout.splitlines() == [
-            "ohlcvault|daily|stock_hk_daily|--date 2026-11-27||SSE",
+            "ohlcvault|daily|stock_hk_daily|--date 2026-11-27||SSE|",
         ]
+
+
+class TestExpansionHelpers:
+    """The two pure helpers the executor leans on (batch.sh).
+
+    Both are stubbed at the ``dfx::py`` / ``dfx::batch::load_symbols`` seam, so
+    these assert *call shape* (how many interpreter spawns, which loop name) and
+    not calendar correctness -- that belongs to darwin-calendar's own tests.
+    """
+
+    def _bash(self, script: str, env: dict | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["bash", "-c", script], env=env or os.environ.copy(),
+            capture_output=True, text=True, timeout=120,
+        )
+
+    def test_trading_days_are_computed_once_per_calendar(self, tmp_path):
+        """Expansion asks the calendar once per (start, end, calendar) triple.
+
+        A 60-row adapter matrix has only a handful of distinct calendars;
+        re-spawning python per row cost ~85s of the 95s expansion.
+        """
+        log = tmp_path / "calls.log"
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
+            f'dfx::py() {{ echo "$*" >> "{log.as_posix()}"; '
+            'printf "2026-11-27\\n2026-11-30\\n"; }; '
+            'dfx::batch::trading_days_into a 2026-11-01 2026-11-30 SSE; '
+            'dfx::batch::trading_days_into b 2026-11-01 2026-11-30 SSE; '
+            'dfx::batch::trading_days_into c 2026-11-01 2026-11-30 HKEX; '
+            # Collapse the day lists so one line shows all three results.
+            'printf "%s|%s|%s\\n" "${a//$\'\\n\'/,}" "${b//$\'\\n\'/,}" '
+            '"${c//$\'\\n\'/,}"'
+        )
+        r = self._bash(script)
+        assert r.returncode == 0, r.stderr
+        # The cached calls still return the same days.
+        assert r.stdout.strip() == (
+            "2026-11-27,2026-11-30|2026-11-27,2026-11-30|2026-11-27,2026-11-30"
+        )
+        assert len(log.read_text(encoding="utf-8").splitlines()) == 2
+
+    def test_days_prefetch_fills_every_calendar_in_one_call(self, tmp_path):
+        """One interpreter serves all calendars; later lookups hit the cache."""
+        log = tmp_path / "calls.log"
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
+            f'dfx::py() {{ echo "$*" >> "{log.as_posix()}"; '
+            'printf "SSE\\t2026-11-27,2026-11-30\\nHKEX\\t2026-11-27\\n"; }; '
+            'dfx::batch::days_prefetch 2026-11-01 2026-11-30 SSE HKEX; '
+            'dfx::batch::trading_days_into a 2026-11-01 2026-11-30 SSE; '
+            'dfx::batch::trading_days_into b 2026-11-01 2026-11-30 HKEX; '
+            'printf "%s|%s\\n" "${a//$\'\\n\'/,}" "${b//$\'\\n\'/,}"'
+        )
+        r = self._bash(script)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.strip() == "2026-11-27,2026-11-30|2026-11-27"
+        assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+
+    def test_items_use_the_row_loop_without_reading_config(self, tmp_path):
+        """The loop name rides the task row, so item expansion never re-reads config."""
+        log = tmp_path / "calls.log"
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
+            f'dfx::py() {{ echo "PY $*" >> "{log.as_posix()}"; return 1; }}; '
+            'dfx::batch::load_symbols() { echo "SYMS:$1:$2:$3"; }; '
+            'dfx::batch::items stock_index_hist --index loop_index_code auto'
+        )
+        r = self._bash(script)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.strip() == "SYMS:stock_index_hist:loop_index_code:auto"
+        assert not log.exists(), "item expansion must not spawn python"
+
+    def test_items_without_an_inner_dimension_do_nothing(self):
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
+            'dfx::py() { echo "PY $*"; return 1; }; '
+            'dfx::batch::items stock_daily "" "" auto'
+        )
+        r = self._bash(script)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout == ""
 
 
 class TestExpandConfigValidation:
@@ -892,7 +986,8 @@ class TestExpandConfigValidation:
         # item slot; items are NOT expanded (the executor does that at run
         # time). Compare line-wise: stdout lines end with '\n'.
         assert r.stdout.splitlines() == [
-            "baostock|single|stock_index_single|--date 2026-11-27|--index|SSE",
+            "baostock|single|stock_index_single|--date 2026-11-27|--index|SSE"
+            "|loop_index_code",
         ]
         assert "SKIP-TYPE" not in r.stderr
         assert not (root / "data").exists()

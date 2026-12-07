@@ -57,7 +57,7 @@
 #                      dry-run emits no events, so there is nothing to clean)
 #   --csv              pass through to the wrapper tier
 #   --print-tasks      print the expanded group-level task list
-#                      (source|cat|type|date_args|item_args|exchange) to stdout and exit
+#                      (source|cat|type|date_args|item_args|exchange|loop) to stdout and exit
 #                      without executing anything
 #
 # Cleaning (default): the batch exports DFX_EVENT_QUEUE_DIR=$ROOT/data/queue/
@@ -228,7 +228,7 @@ else
 fi
 export CLEAN
 
-# ---- 1. pure expansion (stdout: source|cat|type|date_args|item_args|exchange) ----
+# ---- 1. pure expansion (stdout: source|cat|type|date_args|item_args|exchange|loop) ----
 TASKS_FILE="$(mktemp)"
 RESULTS_DIR="$(mktemp -d)"
 trap 'rm -f "$TASKS_FILE"; rm -rf "$RESULTS_DIR"' EXIT
@@ -347,46 +347,17 @@ fetch_expand_dates() {  # <date_args> <ftype> <exchange>
   esac
 }
 
-# Expand one row's item_args into inner items (the loop provider or an
-# explicit list). A row with no item_args has no inner dimension (daily/meta/
-# snapshot); echo nothing. --symbols auto|FILE|LIST feeds the provider.
-fetch_expand_items() {  # <ftype> <item_args>
-  local ftype="$1" item_args="$2"
-  [ -n "$item_args" ] || return 0
-  # A user-supplied list wins over the provider (--symbols "A,B" or a FILE);
-  # otherwise load_symbols resolves auto via darwin-symbols.
-  if [ -n "$SYMBOLS_SPEC" ] && [ "$SYMBOLS_SPEC" != "auto" ]; then
-    if [ -f "$SYMBOLS_SPEC" ]; then
-      grep -v '^\s*$' "$SYMBOLS_SPEC" | grep -v '^\s*#'
-    else
-      printf '%s\n' "$SYMBOLS_SPEC" | tr ',' '\n'
-    fi
-    return 0
-  fi
-  local loop
-  loop="$(dfx::py - "$ftype" <<'PYEOF'
-import sys
-from darwin_fetcher import config
-config.load_config()
-cfg = config.type_config(sys.argv[1], sys.argv[1])
-print(cfg.get("loop", "") if cfg else "")
-PYEOF
-)"
-  # The item provider needs the type's loop function; fall back to auto
-  # resolution when the config lookup returns empty (sources declare it in
-  # their adapter defaults, which type_config already merges).
-  dfx::batch::load_symbols "$ftype" "$loop" "auto"
-}
-
 fetch_unit_handler() {  # <task_id> <task_line>
   local task_id="$1" line="$2"
-  local src cat ftype date_args item_args exchange
-  IFS='|' read -r src cat ftype date_args item_args exchange <<< "$line"
+  # Row: source|cat|type|date_args|item_args|exchange|loop. The loop name
+  # rides the row, so item expansion never re-reads the adapter config.
+  local src cat ftype date_args item_args exchange loop
+  IFS='|' read -r src cat ftype date_args item_args exchange loop <<< "$line"
 
   local outer_cnt=0 date_hit inner_cnt item rc
   local -a dates items
   mapfile -t dates < <(fetch_expand_dates "$date_args" "$ftype" "$exchange")
-  mapfile -t items < <(fetch_expand_items "$ftype" "$item_args")
+  mapfile -t items < <(dfx::batch::items "$ftype" "$item_args" "$loop" "$SYMBOLS_SPEC")
 
   for date in "${dates[@]:-}"; do
     [ -n "$date" ] || continue

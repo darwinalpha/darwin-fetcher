@@ -4,8 +4,11 @@
 范围：`src/darwin_fetcher/**`（Python）与 `scripts/**`（shell）相对 old-fetch 的执行逻辑
 性质：**只审查，不改代码**。下列条目待确认范围后按 TDD 逐项实施。
 
-> **实施状态（2026-12-07）**：P1 / P2 / P3 已按 TDD 完成（P2 含 darwin-calendar 0.1.1），
-> 详见 `docs/HANDOFF.md` §14.9。B1–B8 仍待排期。
+> **实施状态（2026-12-07）**：P1 / P2 / P3 已完成（`HANDOFF` §14.9）；
+> **B2 / B3 / B4 已完成**（`HANDOFF` §14.11），实测：
+> `--print-tasks` 95s → **7.9s**、`--resolve-paths` 3.0s → **0.50s**、
+> 冷展开（日历已缓存）6.2s → **0.59s**、每行 python 调用清零。
+> B1 / B5 / B6 / B7 / B8 仍待排期。
 > 回归时另外发现一个**既有 bug**：`fetch_batch.sh` 的 `--no-clean` 从未生效
 > （`dfx::cli::finish` 把 flag 折叠成 `1`，脚本却比较 `= true`），已一并修复。
 

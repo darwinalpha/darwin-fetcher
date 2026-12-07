@@ -13,21 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from darwin_collector import AdapterManager, CollectResult
-
 from . import config
-from .adapters import (
-    BaostockAdapter,
-    FinzdataAdapter,
-    FtshareAdapter,
-    FuyaoAdapter,
-    MassiveAdapter,
-    OhlcvaultAdapter,
-    TickflowAdapter,
-    TushareAdapter,
-    YfinanceAdapter,
-    ZzshareAdapter,
-)
 from .constants import (
     EXIT_CONFIG,
     EXIT_INTERRUPTED,
@@ -45,13 +31,32 @@ from .errors import (
 from .logconfig import ensure_business_logging, get_logger
 from .paths import resolve_paths
 from .request import build_request, normalize_params
-from .writer import Writer
 
 LOG = get_logger(__name__)
 
 
-def _register_adapters(manager: AdapterManager) -> None:
-    """Register this project's adapters with the darwin-collector engine."""
+def _register_adapters(manager: "AdapterManager") -> None:
+    """Register this project's adapters with the darwin-collector engine.
+
+    Imported here, not at module scope: this module backs both the fetch run
+    and the ``--resolve-paths`` fast path, and a path resolution must not pay
+    for pandas, darwin-collector or ten vendor SDKs (~2.4s per unit process).
+    """
+    from darwin_collector import AdapterManager
+
+    from .adapters import (
+        BaostockAdapter,
+        FinzdataAdapter,
+        FtshareAdapter,
+        FuyaoAdapter,
+        MassiveAdapter,
+        OhlcvaultAdapter,
+        TickflowAdapter,
+        TushareAdapter,
+        YfinanceAdapter,
+        ZzshareAdapter,
+    )
+
     manager.register("baostock", BaostockAdapter)
     manager.register("massive", MassiveAdapter)
     manager.register("finzdata", FinzdataAdapter)
@@ -184,6 +189,12 @@ def run_fetch(args: Dict[str, Any]) -> int:
         )
         return EXIT_OK
 
+    # Heavy deps (pandas via writer, darwin-collector via the adapters) load
+    # only past the resolve-paths fast path above.
+    from darwin_collector import AdapterManager
+
+    from .writer import Writer
+
     writer = Writer(root)
     # Fetch-level arguments only. Paths and CLI plumbing stay out of the
     # manifest: they are wrapper/batch context and belong in the done record.
@@ -251,7 +262,7 @@ def run_fetch(args: Dict[str, Any]) -> int:
         if data_path.is_file() and not args.get("overwrite"):
             raise ExistsError(f"data file already exists: {data_path}")
 
-        result: CollectResult = manager.collect(request)
+        result = manager.collect(request)
         frame = result.to_dataframe()
 
         write = writer.write(
