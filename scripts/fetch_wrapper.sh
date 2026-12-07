@@ -118,9 +118,25 @@ if [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ]; then
 fi
 
 # One payload shape for both ops: op|source|type|date|symbol|board|start|end|root|ow|csv|dry
+# Root in real Windows form, computed once per wrapper.
+# The payload is one string, so MSYS does NOT translate "/tmp/x" for a child
+# process the way it does for argv: python would read it as <current drive>:\tmp.
+_DFX_WORKER_ROOT=""
+worker_root_native() {
+  if [ -z "$_DFX_WORKER_ROOT" ]; then
+    if command -v cygpath >/dev/null 2>&1; then
+      _DFX_WORKER_ROOT="$(cygpath -w "$ROOT" 2>/dev/null)"
+    fi
+    [ -n "$_DFX_WORKER_ROOT" ] || dfx::done::native_path_into _DFX_WORKER_ROOT "$ROOT"
+  fi
+  printf '%s' "$_DFX_WORKER_ROOT"
+}
+
 worker_payload() {  # <op>
+  local native_root=""
+  native_root="$(worker_root_native)"
   printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$1" "$SOURCE" "$FTYPE" \
-    "$DATE" "$SYMBOL" "$BOARD" "$START" "$END" "$ROOT" \
+    "$DATE" "$SYMBOL" "$BOARD" "$START" "$END" "$native_root" \
     "$OVERWRITE" "$CSV" "$DRY_RUN"
 }
 

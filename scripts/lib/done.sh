@@ -49,6 +49,20 @@ DFX_DONE_DIR="${DARWIN_FETCHER_DONE_DIR:-data/done/fetch}"
 # D:/...; compare the two forms when relativising a path for the record.
 # Written with parameter expansion only: each fork here costs ~40 ms and this
 # runs three times per unit.
+# Git Bash path form -> Windows form (/d/a/b -> D:/a/b), no fork. Needed
+# whenever a path travels inside a string (a worker payload is NOT subject to
+# MSYS argument translation, so "/tmp/x" would reach Windows python as C:/tmp/x).
+dfx::done::native_path_into() {  # <out-var> <path>
+  local __out="$1" v="$2" d
+  if [ "${#v}" -gt 2 ] && [ "${v:0:1}" = "/" ] && [ "${v:2:1}" = "/" ]; then
+    d="${v:1:1}"
+    case "$d" in [a-z]) d="${d^}" ;; esac
+    printf -v "$__out" '%s:/%s' "$d" "${v:3}"
+    return
+  fi
+  printf -v "$__out" '%s' "$v"
+}
+
 _dfx_done_rel_into() {  # <out-var> <value> <project>
   local __out="$1" v="$2" p="$3" vn pn d
   if [ -z "$p" ]; then
