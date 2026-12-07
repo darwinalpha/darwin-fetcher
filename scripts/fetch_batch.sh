@@ -51,6 +51,8 @@
 #                      it is fetched (default ON; see below)
 #   --no-clean         fetch only; leave cleaning to clean_batch.sh / a later
 #                      clean_consumer.sh sweep
+#   --no-prefilter     run every item even when its checkpoint is terminal
+#                      (default: skip finished symbols without spawning a wrapper)
 #   --overwrite        clear checkpoints before each unit
 #   --notify          send WeCom notification (needs WX_ROBOT_KEY)
 #   --dry-run          pass through to the wrapper tier (implies --no-clean:
@@ -77,6 +79,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/common.sh"
 # shellcheck source=lib/batch.sh
 . "$SCRIPT_DIR/lib/batch.sh"
+# shellcheck source=lib/done.sh
+. "$SCRIPT_DIR/lib/done.sh"   # checkpoint paths + fast terminal test (B5 pre-filter)
 # shellcheck source=lib/worker.sh
 . "$SCRIPT_DIR/lib/worker.sh"
 # shellcheck source=lib/stats.sh
@@ -96,7 +100,9 @@ ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; PRINT_TASKS=0
 CLEAN=1
 
 usage() {
-  grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
+  # Only the leading comment block is the user-facing help; inline comments
+  # further down are implementation notes and must not leak into it.
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
 }
 
 # Declarative CLI spec via the shared dfx::cli helper. One declaration replaces
@@ -109,7 +115,10 @@ dfx::dsh::use datetime || {
 
 # Flag pairs use distinct targets (dsh::cli::flag only writes `true`), then
 # dfx::cli::finish folds them into the integer vars below.
+# PREFILTER_OFF is the *folded* name (finish strips _FLAG), so it starts at 0
+# too: `set -u` would otherwise abort when --no-prefilter is absent.
 CLEAN_ON=0; CLEAN_OFF=0; LAST_MONTH_FLAG=0
+PREFILTER_OFF=0; PREFILTER_OFF_FLAG=0
 OVERWRITE_FLAG=0; DRY_RUN_FLAG=0; CSV_FLAG=0; PRINT_TASKS_FLAG=0
 
 dfx::cli::begin fetch_batch
@@ -133,6 +142,7 @@ dfx::cli::value fetch_batch jobs --into JOBS --help 'Parallel source groups'
 dfx::cli::value fetch_batch root --into ROOT --help 'Data root'
 dfx::cli::flag  fetch_batch clean --into CLEAN_ON --help 'Clean as you fetch (default)'
 dfx::cli::flag  fetch_batch no-clean --into CLEAN_OFF --help 'Fetch only'
+dfx::cli::flag  fetch_batch no-prefilter --into PREFILTER_OFF_FLAG --help 'Do not skip finished symbols'
 dfx::cli::flag  fetch_batch overwrite --into OVERWRITE_FLAG --help 'Clear checkpoints'
 dfx::cli::flag  fetch_batch dry-run --into DRY_RUN_FLAG --help 'No SDK call or writes'
 dfx::cli::flag  fetch_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
@@ -148,7 +158,8 @@ dfx::cli::mutex fetch_batch end month last-month
 
 dfx::cli::flag  fetch_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
 dfx::cli::finish fetch_batch usage \
-  NOTIFY_FLAG CLEAN_ON CLEAN_OFF LAST_MONTH_FLAG OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG \
+  NOTIFY_FLAG CLEAN_ON CLEAN_OFF LAST_MONTH_FLAG PREFILTER_OFF_FLAG \
+  OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG \
   -- "$@" || exit $?
 # dfx::cli::finish folds every listed flag var from the dsh literal `true` to
 # `1` (in place when the name has no `_FLAG` suffix), so the folded value --
@@ -156,6 +167,11 @@ dfx::cli::finish fetch_batch usage \
 # here silently ignored --no-clean and --clean alike.
 [ "$CLEAN_ON" = 1 ] && CLEAN=1
 [ "$CLEAN_OFF" = 1 ] && CLEAN=0
+# Pre-filter finished symbols (B5): on by default, the biggest win on reruns.
+PREFILTER=1
+# finish folds PREFILTER_OFF_FLAG -> PREFILTER_OFF (it strips the suffix), the
+# same pitfall the notify flag hit: compare the FOLDED name, not the _FLAG one.
+[ "$PREFILTER_OFF" = 1 ] && PREFILTER=0
 [ -n "$CALENDAR" ] && EXPLICIT_CALENDAR=1
 
 # --month / --last_month resolve to a concrete [start, end] range before the
@@ -371,7 +387,15 @@ fetch_unit_handler() {  # <task_id> <task_line>
         *) date_hit=1 ;;
       esac
     else
-      for item in "${items[@]}"; do
+      # B5: drop symbols whose checkpoint is already terminal so an incremental
+      # run does not spawn one wrapper per finished symbol just to get exit 6.
+      local -a run_items=("${items[@]}")
+      if [ "$PREFILTER" -eq 1 ]; then
+        mapfile -t run_items < <(
+          dfx::batch::pending_items "$ROOT" "$OVERWRITE" "$src" "$ftype" "$date" "${items[@]}"
+        )
+      fi
+      for item in "${run_items[@]:-}"; do
         [ -n "$item" ] || continue
         fetch_run_unit "$src" "$ftype" "--date" "$date" "--${item_args#--}" "$item"
         rc=$?
@@ -397,7 +421,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
 }
 export -f fetch_unit_handler
 export WRAPPER CONSUMER ROOT RESULTS_DIR OVERWRITE CSV DRY_RUN SYMBOLS_SPEC
-export LIMIT_OUTER LIMIT_INNER
+export LIMIT_OUTER LIMIT_INNER PREFILTER
 
 run_group() {  # <source>
   local src="$1" group_file="$RESULTS_DIR/$src.tasks"
@@ -429,7 +453,7 @@ if [ "$CLEAN" -eq 1 ]; then
 fi
 
 # ---- 3. aggregate: prefix buckets per source and overall ----
-FAILS=0; DONE=0; EMPTY=0; SKIP=0; OTHER=0
+FAILS=0; DONE=0; EMPTY=0; SKIP=0; OTHER=0; PREFILTERED=0
 declare -a FAILED_UNITS=()
 
 for src in "${SOURCES[@]}"; do
@@ -446,13 +470,21 @@ for src in "${SOURCES[@]}"; do
       *) s_other=$((s_other + 1)); FAILED_UNITS+=("$unit"); dfx::log::error "NO-RESULT $unit (exit=$code)" ;;
     esac
   done < "$agg"
-  dfx::log "SUMMARY source=$src total=$((s_done + s_empty + s_skip + s_fail + s_other)) done=$s_done empty=$s_empty skip=$s_skip fail=$s_fail other=$s_other"
+  # Pre-filtered (already terminal) symbols never became units, so they are
+  # reported separately instead of being folded into skip=.
+  s_pre=0
+  [ -f "$RESULTS_DIR/$src.prefilter" ] &&
+    s_pre="$(awk '{sum += $1} END {print sum + 0}' "$RESULTS_DIR/$src.prefilter")"
+  PREFILTERED=$((PREFILTERED + s_pre))
+  dfx::log "SUMMARY source=$src total=$((s_done + s_empty + s_skip + s_fail + s_other)) done=$s_done empty=$s_empty skip=$s_skip fail=$s_fail other=$s_other prefilter=$s_pre"
   DONE=$((DONE + s_done)); EMPTY=$((EMPTY + s_empty)); SKIP=$((SKIP + s_skip))
   FAILS=$((FAILS + s_fail)); OTHER=$((OTHER + s_other))
 done
 
 dfx::stats::summary "" "$((DONE + EMPTY + SKIP + FAILS + OTHER))" \
   "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER" "$CONFIG_SKIPS"
+[ "$PREFILTERED" -gt 0 ] &&
+  dfx::log "PREFILTER skipped=$PREFILTERED symbol(s) with a terminal checkpoint (--no-prefilter to force)"
 [ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
 if [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
   dfx::log::error "FAILED UNITS: ${FAILED_UNITS[*]}"

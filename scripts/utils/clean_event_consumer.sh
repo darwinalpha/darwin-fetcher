@@ -48,7 +48,9 @@ LIB_DIR="$SCRIPT_DIR/../lib"
 QUEUE=""; ROOT=""; MAX=""; REBUILD=0
 
 usage() {
-  grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
+  # Only the leading comment block is the user-facing help; inline comments
+  # further down are implementation notes and must not leak into it.
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
 }
 
 dfx::cli::begin clean_event_consumer

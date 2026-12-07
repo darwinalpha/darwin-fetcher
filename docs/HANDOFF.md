@@ -2053,3 +2053,50 @@ darwin-calendar 自身 63 passed（含新增 tz / millis_to_date 3 个）。
 ≈2.2s/单元（`dfx::done::command_json` 每次起一个 python 进程、`dfx::log::init`、
 done 路径推导），加上 resolve 0.5s + fetch 3.9s，单单元仍约 7.6s；
 B1（合并 resolve+fetch）与 command_json 批量化应在下一轮处理。
+
+### 14.12 性能整改 B5：已完成标的预过滤（§11.24 决策 3 的 inner 层 done 检查）
+
+§11.24 决策 3 的伪码里写着 `if item 已 done: continue`，但执行器一直没实现：
+每轮增量要把每个已完成 symbol 也起一个 wrapper（实测 ~7.6s/单元，resolve 0.5s +
+fetch 3.9s + bash 2.2s）才拿到 exit 6 跳过。全市场 1.7 万标的时这是小时级浪费。
+
+**做法**（`scripts/lib/batch.sh` + `scripts/lib/done.sh` + `fetcher.py`）
+- `dfx::batch::pending_items <root> <overwrite> <src> <type> <date> <item...>`：
+  在 inner 层展开前过滤已终态的 symbol；`--overwrite` 时不过滤。
+- **date_key/filename 是 python 侧路径事实**（hist 是 `D_D`、datex 类型是 run day），
+  bash 猜不出，所以新增 `--resolve-paths --items-stdin`：读 stdin 每行一个 item，
+  一次进程输出每 item 一行
+  `item / data_rel / manifest_rel / date_key / filename / datex / date`。
+  一个 (source,type,date) 只花一次 resolve（≈0.5s，且已无 pandas）。
+- 终态判定用新加的 `dfx::done::is_processed_fast`（与 `is_processed` 同规则：
+  `skip.` 恒终态、`done.` 恒终态、`empty.` 仅非当日终态——当日 empty 可重试），
+  **唯一差异是不做 manifest hash 快照校验**（那要逐条读 manifest，正是要避免的开销）。
+  wrapper 对自己真正执行的单元仍走完整 `is_processed`；`--no-prefilter` 提供严格路径。
+- 安全网：resolve 失败、或返回行数与 item 数不一致，一律退回全量列表（绝不静默丢活）。
+- 汇总：每源 SUMMARY 增加 `prefilter=N`，另打印一行总计（测试原断言用子串匹配，不受影响）。
+
+**实测**（`stock_index_single`，20 个 symbol，其中 19 个已 `skip.` 终态）
+- 开预过滤：16.2s（1 个真单元 + 一次批量 resolve）
+- `--no-prefilter`：63.8s（20 个 wrapper 全部起来）
+- 即每个已终态 symbol 省 ~2.5s（dry-run 口径；真实抓取时省得更多）。
+
+**连带修复：index 类 loop 的 item 槽位**（§11.24 决策 1 的 `--index` 与实现不符）
+`item_args` 之前对 `loop_index_*` 输出 `--index`，但 fetch CLI 只有动态 `--symbol`
+一个槽位，wrapper 直接把 `--index` 当未知参数拒绝（实测 `Unknown parameter: --index`）
+→ baostock/tushare 的 `stock_index_single`、ftshare `stock_index_global_*` 通过批处理
+根本跑不起来。现统一输出 `--symbol`（loop 名只决定 symbol 宇宙，不影响参数名），
+6 处金标测试同步。
+
+### 14.13 连带修复：`--help` 退出码 2 → 0，帮助文本不再泄漏实现注释
+
+做 B5 时加 `--no-prefilter` 才发现：**所有 10 个脚本的 `--help` 都退出 2**。
+`dfx::cli::finish` 命中 `-h/--help` 后 `return 0`，调用方 `|| exit $?` 见 0 便继续
+往下跑，最终撞到"参数不全 → usage; exit 2"，帮助还会打印两遍。
+
+- `scripts/lib/common.sh`：help 分支改为 `exit 0`（help 是终止状态，不是"继续"）。
+  所有调用方都受益，且错误路径仍返回 2。
+- `usage()` 原来是 `grep '^#' "$0"`——把文件里所有以 `#` 开头的**实现注释**也打进帮助。
+  改成只取首个非注释行之前的注释块（awk），fetch_batch / clean_batch / select_batch /
+  derive_batch / clean_consumer / clean_event_consumer 六处同步。
+- 新增 `TestHelp`（2 个测试）：`--help` 退出 0、只打印头部、不出现 `set -uo pipefail`
+  之类的实现细节、Usage 只出现一次。

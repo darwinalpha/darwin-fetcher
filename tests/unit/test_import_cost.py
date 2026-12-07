@@ -58,3 +58,31 @@ def test_importing_the_fetch_entry_point_does_not_import_pandas():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "0"
+
+
+def test_items_stdin_resolve_does_not_import_pandas():
+    """The batch pre-filter resolves thousands of symbols; keep it light too."""
+    script = """
+import io
+import sys
+
+import darwin_fetcher.fetcher as fetcher
+from darwin_fetcher import config
+
+config.load_config()
+sys.stdin = io.StringIO("600000.SH\\n600004.SH\\n")
+rc = fetcher.run_fetch({
+    "source": "baostock", "type": "stock_hist",
+    "start-date": "2026-12-01", "end-date": "2026-12-04",
+    "root": ".", "resolve-paths": True, "items-stdin": True,
+})
+print(rc, int("pandas" in sys.modules))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], cwd=str(REPO),
+        capture_output=True, text=True, timeout=180,
+    )
+    assert result.returncode == 0, result.stderr
+    rc, pandas_loaded = result.stdout.split()[-2:]
+    assert rc == "0"
+    assert pandas_loaded == "0"

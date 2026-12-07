@@ -66,6 +66,10 @@
       "resolve-paths": {
         "type": "bool",
         "help": "Print resolved data/manifest paths as TSV and exit (shell wrapper helper)"
+      },
+      "items-stdin": {
+        "type": "bool",
+        "help": "With --resolve-paths: read loop items from stdin (one per line) and print one TSV line per item, item first (shell batch helper)"
       }
     },
     "other_args": {

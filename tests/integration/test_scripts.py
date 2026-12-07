@@ -26,12 +26,14 @@ STUB = r"""#!/usr/bin/env bash
 # The resolve-paths TSV mirrors the real contract: data_rel, manifest_rel,
 # date_key, filename, datex, resolved date.
 set -u
-MODE=""; DATE=""; ROOT="."
+MODE=""; DATE=""; ROOT="."; SYMBOL=""; ITEMS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --resolve-paths) MODE="paths" ;;
     --date) DATE="$2" ;;
     --root) ROOT="$2" ;;
+    --symbol) SYMBOL="$2" ;;
+    --items-stdin) ITEMS=1 ;;
   esac
   shift
 done
@@ -42,16 +44,30 @@ if [ -z "$DATE" ]; then
   RESOLVED_DATE="2026-12-04"
 fi
 DATE_C="${RESOLVED_DATE//-/}"
-DATA_REL="data/raw/baostock/stock_daily/${DATE_C}/${DATE_C}.parquet"
+# Loop units are named by their symbol (filename={symbol}); cross-section units
+# by the date. The batch pre-filter reads this back, so the stub must mirror it.
+FILENAME="${SYMBOL:-$DATE_C}"
+DATA_REL="data/raw/baostock/stock_daily/${DATE_C}/${FILENAME}.parquet"
 MANIFEST_REL="${DATA_REL}.meta.json"
 if [ "$MODE" = "paths" ]; then
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$DATA_REL" "$MANIFEST_REL" "$DATE_C" "$DATE_C" \
+  # --items-stdin: one line per item, item first (the shell batch helper).
+  if [ "$ITEMS" = "1" ]; then
+    while IFS= read -r item; do
+      [ -n "$item" ] || continue
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$item" \
+        "data/raw/baostock/stock_daily/${DATE_C}/${item}.parquet" \
+        "data/raw/baostock/stock_daily/${DATE_C}/${item}.parquet.meta.json" \
+        "$DATE_C" "$item" "${STUB_DATEX:-2026-12-04}" "$RESOLVED_DATE"
+    done
+    exit 0
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$DATA_REL" "$MANIFEST_REL" "$DATE_C" "$FILENAME" \
     "${STUB_DATEX:-2026-12-04}" "$RESOLVED_DATE"
   exit 0
 fi
 # fetch mode: count invocations, then honor the protocol
 mkdir -p "$ROOT"
-echo "fetch ${DATE_C}" >> "$ROOT/.stub_calls"
+echo "fetch ${DATE_C} ${SYMBOL}" >> "$ROOT/.stub_calls"
 echo "${DFX_DATEX:-none}" >> "$ROOT/.stub_datex"
 if [ "${STUB_EXIT:-0}" = "130" ]; then exit 130; fi
 if [ "${STUB_EXIT:-0}" = "6" ]; then exit 6; fi  # parquet existed: manifest untouched
@@ -580,6 +596,46 @@ class TestEvents:
 class TestBatch:
     BATCH = SCRIPTS / "fetch_batch.sh"
 
+    def test_prefilter_skips_finished_symbols(self, tmp_path, stub_bin, env):
+        """A symbol whose checkpoint is terminal never reaches the wrapper."""
+        root = tmp_path / "root"; root.mkdir()
+        base = root / "data/done/fetch/baostock/stock_index_single/20261204"
+        base.mkdir(parents=True)
+        (base / "done.AAA.json").write_text("{}", encoding="utf-8")
+        r = run(
+            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            "--date", "2026-12-04", "--symbols", "AAA,BBB",
+            "--root", root.as_posix(), "--no-clean", env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        calls = (root / ".stub_calls").read_text(encoding="utf-8").splitlines()
+        assert len(calls) == 1, calls
+        assert "BBB" in calls[0]
+        assert "PREFILTER baostock/stock_index_single@2026-12-04" in r.stderr
+        assert "done=1 pending=1" in r.stderr
+        assert "PREFILTER skipped=1" in r.stderr
+        # The finished symbol never reached the wrapper's own gate.
+        assert "SKIP baostock/stock_index_single@2026-12-04@AAA" not in r.stderr
+
+    def test_no_prefilter_runs_every_symbol(self, tmp_path, stub_bin, env):
+        """--no-prefilter restores the old behaviour (wrapper decides)."""
+        root = tmp_path / "root"; root.mkdir()
+        base = root / "data/done/fetch/baostock/stock_index_single/20261204"
+        base.mkdir(parents=True)
+        (base / "done.AAA.json").write_text("{}", encoding="utf-8")
+        r = run(
+            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            "--date", "2026-12-04", "--symbols", "AAA,BBB",
+            "--root", root.as_posix(), "--no-clean", "--no-prefilter", env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        # Without the pre-filter the wrapper still skips AAA (exit 6, counted
+        # as skip=) -- same outcome, but the unit paid a full wrapper process.
+        assert "SUMMARY source=baostock total=2 done=1 empty=0 skip=1" in r.stderr
+        calls = (root / ".stub_calls").read_text(encoding="utf-8").splitlines()
+        assert len(calls) == 1, calls
+        assert "PREFILTER" not in r.stderr
+
     def test_month_expands_to_date_range(self, tmp_path, env):
         """--month YYYY-MM expands to the full month via dsh::datetime."""
         root = tmp_path / "root"; root.mkdir()
@@ -691,7 +747,7 @@ class TestBatch:
         assert len(lines) == 1
         assert lines[0] == (
             "ftshare|hist|stock_index_global_hist"
-            "|--start-date 2026-11-27 --end-date 2026-11-27|--index|SSE"
+            "|--start-date 2026-11-27 --end-date 2026-11-27|--symbol|SSE"
             "|loop_global_index_code"
         )
 
@@ -801,7 +857,7 @@ class TestExpansion:
         assert len(lines) == 1
         assert lines[0] == (
             "tushare|hist|stock_index_hist"
-            "|--start-date 2026-11-01 --end-date 2026-11-30|--index|SSE|loop_index_code"
+            "|--start-date 2026-11-01 --end-date 2026-11-30|--symbol|SSE|loop_index_code"
         )
 
     def test_print_tasks_explicit_date_list_rides_verbatim(self, tmp_path, stub_bin, env):
@@ -829,7 +885,7 @@ class TestExpansion:
         )
         assert r.returncode == 0, r.stderr
         assert r.stdout.splitlines() == [
-            "tushare|hist|stock_index_hist|--date 2026-11-27|--index|SSE|loop_index_code",
+            "tushare|hist|stock_index_hist|--date 2026-11-27|--symbol|SSE|loop_index_code",
         ]
 
     def test_print_tasks_carries_configured_exchange(self, tmp_path, stub_bin, env):
@@ -986,7 +1042,7 @@ class TestExpandConfigValidation:
         # item slot; items are NOT expanded (the executor does that at run
         # time). Compare line-wise: stdout lines end with '\n'.
         assert r.stdout.splitlines() == [
-            "baostock|single|stock_index_single|--date 2026-11-27|--index|SSE"
+            "baostock|single|stock_index_single|--date 2026-11-27|--symbol|SSE"
             "|loop_index_code",
         ]
         assert "SKIP-TYPE" not in r.stderr
@@ -1299,6 +1355,32 @@ class TestStatsLib:
         assert "done=4 fail=1 total=10" in r.stdout
 
 
+class TestHelp:
+    """--help is a terminal outcome: exit 0, header block only."""
+
+    def test_help_exits_zero_and_prints_only_the_header(self):
+        r = subprocess.run(
+            ["bash", str(SCRIPTS / "fetch_batch.sh"), "--help"],
+            capture_output=True, text=True, timeout=120,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "fetch_batch.sh - the orchestration tier" in r.stderr
+        assert "--no-prefilter" in r.stderr
+        # Implementation notes below the header must not leak into the help.
+        assert "set -uo pipefail" not in r.stderr
+        assert "PREFILTER_OFF" not in r.stderr
+        # Printed once, not twice (the old path fell through to usage again).
+        assert r.stderr.count("Usage:") == 1
+
+    def test_wrapper_help_exits_zero(self):
+        r = subprocess.run(
+            ["bash", str(SCRIPTS / "fetch_wrapper.sh"), "--help"],
+            capture_output=True, text=True, timeout=120,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "fetch_wrapper.sh --source SRC" in r.stderr
+
+
 class TestCliHelper:
     """Shared dfx::cli helper: aliases, help, unknown args, flag folding."""
 
@@ -1432,3 +1514,99 @@ class TestLogging:
         )
         assert r.returncode == 0, r.stderr
         assert not (root / "logs").exists()
+
+
+class TestPrefilter:
+    """B5: symbols with a terminal checkpoint never spawn a wrapper.
+
+    The shell asks python once for the whole item list (`--resolve-paths
+    --items-stdin`, needed because date_key/filename are python-owned) and then
+    applies the same terminal rules as the wrapper gate, minus the manifest
+    hash snapshot (see dfx::done::is_processed_fast). These tests use the real
+    python tier -- the point is the shell/python path contract, not a stub.
+    """
+
+    def _real_env(self) -> dict:
+        env = os.environ.copy()
+        exe = Path(sys.executable).parent / (
+            "darwin-fetch.exe" if os.name == "nt" else "darwin-fetch"
+        )
+        env["DARWIN_FETCHER_BIN"] = exe.as_posix()
+        env["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
+        return env
+
+    def _script(self, root: Path, overwrite: int, items: str) -> str:
+        return (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "done.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
+            f'dfx::batch::pending_items "{root.as_posix()}" {overwrite} '
+            f'baostock stock_hist 2026-12-04 {items}'
+        )
+
+    def _done_dir(self, root: Path) -> Path:
+        # A per-day hist unit keys its paths by D_D (date -> start=end).
+        path = root / "data/done/fetch/baostock/stock_hist/20261204_20261204"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def test_pending_items_drops_terminal_records(self, tmp_path):
+        """done./skip. drop out; fail. and today's empty. stay pending."""
+        root = tmp_path / "root"
+        root.mkdir()
+        base = self._done_dir(root)
+        for name in ("done.AAA.json", "skip.BBB.json", "fail.CCC.json"):
+            (base / name).write_text("{}", encoding="utf-8")
+        # Today's empty record is retriable by design (twice-a-day schedule).
+        today = subprocess.run(
+            ["date", "-u", "+%Y-%m-%d"], capture_output=True, text=True
+        ).stdout.strip()
+        (base / "empty.DDD.json").write_text(
+            json.dumps({"finished_at": f"{today}T00:00:00Z"}), encoding="utf-8"
+        )
+        r = subprocess.run(
+            ["bash", "-c", self._script(root, 0, "AAA BBB CCC DDD")],
+            env=self._real_env(), capture_output=True, text=True, timeout=180,
+        )
+        assert r.returncode == 0, r.stderr
+        assert sorted(r.stdout.split()) == ["CCC", "DDD"]
+
+    def test_pending_items_keeps_a_yesterday_empty_record_out(self, tmp_path):
+        """An empty. from an earlier day is terminal: do not refetch it."""
+        root = tmp_path / "root"
+        root.mkdir()
+        base = self._done_dir(root)
+        (base / "empty.AAA.json").write_text(
+            json.dumps({"finished_at": "2026-12-04T23:00:00Z"}), encoding="utf-8"
+        )
+        r = subprocess.run(
+            ["bash", "-c", self._script(root, 0, "AAA BBB")],
+            env=self._real_env(), capture_output=True, text=True, timeout=180,
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.split() == ["BBB"]
+
+    def test_pending_items_keeps_everything_on_overwrite(self, tmp_path):
+        root = tmp_path / "root"
+        root.mkdir()
+        base = self._done_dir(root)
+        (base / "done.AAA.json").write_text("{}", encoding="utf-8")
+        r = subprocess.run(
+            ["bash", "-c", self._script(root, 1, "AAA BBB")],
+            env=self._real_env(), capture_output=True, text=True, timeout=120,
+        )
+        assert r.returncode == 0, r.stderr
+        assert sorted(r.stdout.split()) == ["AAA", "BBB"]
+
+    def test_pending_items_falls_back_when_resolve_fails(self, tmp_path):
+        """A resolve failure must keep the work, not silently skip it."""
+        root = tmp_path / "root"
+        root.mkdir()
+        env = os.environ.copy()
+        env["DARWIN_FETCHER_BIN"] = "/bin/false"
+        r = subprocess.run(
+            ["bash", "-c", self._script(root, 0, "AAA BBB")],
+            env=env, capture_output=True, text=True, timeout=120,
+        )
+        assert r.returncode == 0, r.stderr
+        assert sorted(r.stdout.split()) == ["AAA", "BBB"]

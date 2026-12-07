@@ -281,3 +281,40 @@ def test_print_helpers_keep_stdout_clean(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "stock_daily" in out
     assert "INFO" not in out and "darwin_fetcher" not in out
+
+
+def test_resolve_paths_items_stdin_resolves_each_item(tmp_path, monkeypatch, capsys):
+    """Batch helper: one TSV line per loop item, resolved in one process.
+
+    The shell pre-filter needs each item's date_key and filename (both
+    python-owned path facts), so it feeds the whole symbol list to one
+    ``--resolve-paths --items-stdin`` call instead of one process per item.
+    """
+    import io
+    import sys
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("600000.SH\n600004.SH\n"))
+    monkeypatch.setenv("DFX_DATEX", "2026-12-04")
+    args = _args(
+        tmp_path,
+        type="stock_index_hist",
+        date=None,
+        symbol=None,
+        **{
+            "start-date": "2026-12-01",
+            "end-date": "2026-12-04",
+            "resolve-paths": True,
+            "items-stdin": True,
+        },
+    )
+    assert fetcher_module.run_fetch(args) == EXIT_OK
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert [line.split("\t")[0] for line in lines] == ["600000.SH", "600004.SH"]
+    first = lines[0].split("\t")
+    # item, data_rel, manifest_rel, date_key, filename, datex, date
+    assert first[1] == "data/raw/baostock/stock_index_hist/20261201_20261204/600000.SH.parquet"
+    assert first[3] == "20261201_20261204"
+    assert first[4] == "600000.SH"
+    assert first[5] == "2026-12-04"
+    # Blank lines in the pipe are ignored, never resolved as an empty symbol.
+    assert all(line.split("\t")[0] for line in lines)

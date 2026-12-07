@@ -309,17 +309,17 @@ PYEOF
   done <<< "$out"
 }
 
-# The runtime item slot name (inner provider target), derived from the loop
-# function: loop_index_code / loop_global_index_code -> index, everything else
-# (loop_symbols_*) -> symbol. There is no item slot when the type has no loop.
+# The runtime item slot name (inner provider target). Always ``symbol``: the
+# fetch CLI exposes one dynamic ``--symbol`` slot for every loop type, and the
+# loop function already decides which universe (stock/etf/index) the values come
+# from. Emitting ``--index`` here (the old behaviour, mirroring old-fetch's
+# per-type arg name) produced rows the CLI rejects with "Unknown parameter",
+# so index-loop types could not run through the batch at all.
 dfx::batch::item_arg_for_type_into() {  # <var> <loop_name>
   local __var="$1" loop="$2"
   printf -v "$__var" '%s' ""
   [ -n "$loop" ] || return 0
-  case "$loop" in
-    *index*) printf -v "$__var" 'index' ;;
-    *) printf -v "$__var" 'symbol' ;;
-  esac
+  printf -v "$__var" 'symbol'
 }
 
 dfx::batch::item_arg_for_type() {  # <loop_name>
@@ -345,6 +345,58 @@ dfx::batch::items() {
     return 0
   fi
   dfx::batch::load_symbols "$ftype" "$loop" auto
+}
+
+# Drop loop items whose fetch checkpoint is already terminal (§11.24 决策 3:
+# "if item 已 done: continue"). An incremental run over a finished universe used
+# to spawn one wrapper per symbol just to have it answer exit 6 -- ~7.6s each.
+#
+# The date_key and filename are python-owned path facts, so one batched resolve
+# (`--resolve-paths --items-stdin`) serves the whole item list in a single
+# process; the record test itself stays in the shell tier (done./skip./empty.).
+# Any resolve failure falls back to the full list: losing work is not an option.
+# Usage: dfx::batch::pending_items <root> <overwrite 0|1> <source> <type> <date> <item...>
+dfx::batch::pending_items() {
+  local root="$1" overwrite="$2" src="$3" ftype="$4" date="$5"; shift 5
+  [ "$#" -gt 0 ] || return 0
+  local -a names=("$@")
+  if [ "$overwrite" -eq 1 ]; then
+    printf '%s\n' "${names[@]}"
+    return 0
+  fi
+  local out
+  # $DARWIN_FETCHER_BIN is a word list on purpose (it can be "uv run darwin-fetch").
+  if ! out="$(printf '%s\n' "${names[@]}" | $DARWIN_FETCHER_BIN \
+        --source "$src" --type "$ftype" --date "$date" --root "$root" \
+        --resolve-paths --items-stdin 2>/dev/null)"; then
+    dfx::log::warn "PREFILTER $src/$ftype@$date: resolve failed, keeping all ${#names[@]} items"
+    printf '%s\n' "${names[@]}"
+    return 0
+  fi
+  local item drel mrel date_key filename rest hits=0 kept=0 base
+  while IFS=$'\t' read -r item drel mrel date_key filename rest; do
+    [ -n "$item" ] || continue
+    base="$(dfx::done::base_path "$root" "$src" "$ftype" "$date_key")"
+    if dfx::done::is_processed_fast "$base" "$filename"; then
+      hits=$((hits + 1))
+      continue
+    fi
+    kept=$((kept + 1))
+    printf '%s\n' "$item"
+  done <<< "$out"
+  # A resolver that answers for fewer items than it was given would silently
+  # drop work; treat that as a failure and keep the full list.
+  if [ "$((hits + kept))" -ne "${#names[@]}" ]; then
+    dfx::log::warn "PREFILTER $src/$ftype@$date: resolver answered for $((hits + kept))/${#names[@]} items, keeping all"
+    printf '%s\n' "${names[@]}"
+    return 0
+  fi
+  dfx::log "PREFILTER $src/$ftype@$date total=${#names[@]} done=$hits pending=$kept"
+  # Per-source counter file: the group handler runs in a subshell, so the
+  # summary reads these back from disk instead of shell variables.
+  if [ -n "${RESULTS_DIR:-}" ]; then
+    printf '%s\n' "$hits" >> "$RESULTS_DIR/$src.prefilter"
+  fi
 }
 
 # Pure expansion. Reads filters/options from named arguments and writes ONLY

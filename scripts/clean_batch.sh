@@ -54,7 +54,9 @@ JOBS="${DARWIN_FETCHER_JOBS:-4}"
 ROOT=""; ALL=0; DRY_RUN=0; CSV=0; PRINT_TASKS=0
 
 usage() {
-  grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
+  # Only the leading comment block is the user-facing help; inline comments
+  # further down are implementation notes and must not leak into it.
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
 }
 
 dfx::cli::begin clean_batch

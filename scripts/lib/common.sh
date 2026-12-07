@@ -169,7 +169,9 @@ dfx::cli::finish() {
   local arg cli_rc
   for arg in "$@"; do
     case "$arg" in
-      -h|--help) "$usage_fn"; return 0 ;;
+      # Help is a terminal outcome: returning 0 let the caller keep going and
+      # fall into a usage-error path (`--help` exited 2 in every script).
+      -h|--help) "$usage_fn"; exit 0 ;;
     esac
   done
 

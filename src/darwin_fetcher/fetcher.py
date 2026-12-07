@@ -9,6 +9,7 @@ never reads or writes ``data/done``.
 from __future__ import annotations
 
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -102,6 +103,18 @@ def _fetch_error_label(exc: FetchError) -> str:
     return "FAIL"
 
 
+def _rel(root: Path, path: Path) -> str:
+    """Return ``path`` relative to ``root`` in POSIX form (absolute if outside).
+
+    The shell wrapper resolves every path against its own ``--root``, so the
+    helper's output must be root-relative and slash-separated.
+    """
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 def _log_fetch_error(exc: FetchError) -> None:
     """Emit a fetch-stage error at a level that matches its meaning.
 
@@ -154,6 +167,47 @@ def run_fetch(args: Dict[str, Any]) -> int:
         # before any auth/network work, so fetch_wrapper.sh can locate the
         # manifest and checkpoint coordinates without duplicating the path
         # templates in bash.
+        if args.get("items-stdin"):
+            # Batch helper (B5): the shell pre-filters loop items whose fetch
+            # checkpoint already exists, which needs the python-owned
+            # date_key/filename. Resolve the whole item list in ONE process --
+            # a process per item would cost more than the wrapper it saves.
+            # Output: item <TAB> data_rel <TAB> manifest_rel <TAB> date_key
+            #         <TAB> filename <TAB> datex <TAB> date
+            for raw in sys.stdin:
+                item = raw.strip()
+                if not item:
+                    continue
+                item_args = dict(args)
+                item_args["symbol"] = item
+                item_params = normalize_params(
+                    item_args,
+                    type_config=type_config,
+                    source=source,
+                    fetch_type=fetch_type,
+                )
+                item_data, item_manifest = resolve_paths(
+                    params=item_params,
+                    type_config=type_config,
+                    root=root,
+                    outfile=args.get("outfile"),
+                    manifest=args.get("manifest"),
+                )
+                print(
+                    "\t".join(
+                        [
+                            item,
+                            _rel(root, item_data),
+                            _rel(root, item_manifest),
+                            item_data.parent.name,
+                            item_data.stem,
+                            str(item_params.get("datex") or ""),
+                            str(item_params.get("date") or ""),
+                        ]
+                    )
+                )
+            return EXIT_OK
+
         params_for_paths = normalize_params(
             args, type_config=type_config, source=source, fetch_type=fetch_type
         )
@@ -165,12 +219,6 @@ def run_fetch(args: Dict[str, Any]) -> int:
             manifest=args.get("manifest"),
         )
 
-        def _rel(p: Path) -> str:
-            try:
-                return p.relative_to(root).as_posix()
-            except ValueError:
-                return p.as_posix()
-
         # The trailing datex / date fields let the shell wrapper pin both the
         # run day and the resolved trading day for the fetching process, so a
         # run that straddles local midnight still resolves to a single
@@ -178,8 +226,8 @@ def run_fetch(args: Dict[str, Any]) -> int:
         print(
             "\t".join(
                 [
-                    _rel(data_path),
-                    _rel(manifest_path),
+                    _rel(root, data_path),
+                    _rel(root, manifest_path),
                     data_path.parent.name,
                     data_path.stem,
                     str(params_for_paths.get("datex") or ""),

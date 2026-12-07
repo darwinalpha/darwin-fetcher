@@ -8,7 +8,10 @@
 > **B2 / B3 / B4 已完成**（`HANDOFF` §14.11），实测：
 > `--print-tasks` 95s → **7.9s**、`--resolve-paths` 3.0s → **0.50s**、
 > 冷展开（日历已缓存）6.2s → **0.59s**、每行 python 调用清零。
-> B1 / B5 / B6 / B7 / B8 仍待排期。
+> **B5 已完成**（`HANDOFF` §14.12）：inner 层 done 预过滤，
+> 20 symbol（19 已终态）实测 63.8s → 16.2s；顺带修复 index 类 loop 的
+> `--index` 槽位（CLI 只认 `--symbol`，此前 index 类型跑不起来）。
+> B1 / B6 / B7 / B8 仍待排期。
 > 回归时另外发现一个**既有 bug**：`fetch_batch.sh` 的 `--no-clean` 从未生效
 > （`dfx::cli::finish` 把 flag 折叠成 `1`，脚本却比较 `= true`），已一并修复。
 

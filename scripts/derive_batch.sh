@@ -45,7 +45,9 @@ CLEAN_TYPES=""; DATES_SPEC=""; START_DATE=""; END_DATE=""; LIMIT=""
 ROOT=""; ALL=0; DRY_RUN=0; PRINT_TASKS=0; CHECK=0
 
 usage() {
-  grep '^#' "$0" | sed 's/^# \{0,1\}//' >&2
+  # Only the leading comment block is the user-facing help; inline comments
+  # further down are implementation notes and must not leak into it.
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
 }
 
 dfx::cli::begin derive_batch

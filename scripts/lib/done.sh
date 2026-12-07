@@ -139,6 +139,29 @@ dfx::done::fail_count() {
 
 # Remove every checkpoint variant of one unit. With $2 (filename) only that
 # unit's records are removed; without it, every record in the directory.
+# Fast, hash-free variant of is_processed for the batch pre-filter.
+#
+# Terminal rules match is_processed (skip. always; empty. only outside the run
+# day; today's empty stays retriable), EXCEPT the manifest hash snapshot check:
+# that would mean reading every manifest for every item, which is exactly the
+# per-unit cost the pre-filter exists to avoid. The trade-off only matters when
+# a parquet is rewritten out of band while its record survives -- the wrapper
+# still runs the full is_processed for every unit it does execute, and
+# `fetch_batch.sh --no-prefilter` gives the strict path when in doubt.
+dfx::done::is_processed_fast() {  # <base> <filename> -> 0 when terminal
+  local base="$1" filename="$2" record today finished
+  [ -e "$base/skip.$filename.json" ] && return 0
+  [ -e "$base/done.$filename.json" ] && return 0
+  record="$base/empty.$filename.json"
+  [ -e "$record" ] || return 1
+  today="$(date -u +%Y-%m-%d)"
+  finished="$(dfx::done::record_field "$record" finished_at)"
+  case "$finished" in
+    "$today"*) return 1 ;;   # today's empty may still fill in: retry
+  esac
+  return 0
+}
+
 dfx::done::clear() {
   local base="$1" filename="${2:-}" p
   if [ -n "$filename" ]; then
