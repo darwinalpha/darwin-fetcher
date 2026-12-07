@@ -2398,33 +2398,132 @@ fetch 的 KPI 是完成率/可恢复/不静默少数据，不是秒数）。
 2. 派生 `stk_close` 需要 `stk_adj`（复权因子）在 t 与 t-1 的 select 结果；
    只抓 `stock_hist` 会在 derive 阶段失败（FormulaError: adj_factor），失败是显式的。
 
-### 14.23 完整性标记（fetch → slice 的闸门）+ 空结果告警（2026-12-07）
+### 14.23 slice 闸门：末尾水位标记（tail watermark），v2 取代计数规则
 
-**问题**：hist 回补是"一天抓 300 个单元"，在这 300 个 symbol 抓完之前，clean 目录里
-只有一部分标的。此时 slice 出来的"当日全市场"文件看起来完全合法，但少了 symbol——
-下游无法察觉。这是比慢更危险的失败模式。
+**问题**：hist 回补在 symbol 抓完之前，clean 目录只是部分市场；此时 slice 出的
+"当日全市场"看起来合法但少了标的，下游无法察觉。
 
-**做法**
-- `fetch_batch.sh` 在每个 (source, type, date_key) 的单元组跑完后写
-  `data/done/fetch/<src>/<ftype>/<date_key>/_complete.json`
-  （`expected` / `completed` / `finished_at`）。
-  规则：`ok == expected` 且 `fail == 0`，其中 ok = `done.`+`empty.`+`skip.`（终态）。
-  有 `fail.` 就不写标记，并把上一轮可能残留的标记删掉——数据确实不完整，下次跑会
-  自然补上失败符号。
-- `slice_hist.sh` 默认**只切有标记的目录**（`--no-require-complete` 可关）。
-  跳过时打 WARN 并列出前 5 个 `clean_type/source/date_key`，并且**即使本轮无可切目录
-  也会先打这条 WARN**（早期实现放在 `exit 0` 之后，等于哑巴）。
-- 判定由 `darwin_fetcher.share.slice_gate` 完成（一次 python 进程判全部候选，
-  不是每目录一次）：只对**本轮真正跑过**的 producer 要求标记——`stk_ohlcv` 有两个
-  producer（`stock_daily` / `stock_hist`），若要求全部，hist-only 回补将永远不可切。
-  没有 done 目录的（fixture、手工 clean）不判。
+**v1（已废弃）**：要求 `ok == expected 且 fail == 0`。**理想化，实际不可用**：
+退市/改名 symbol 永远返回 0 行、`--limit` 会主动限制组大小、几个永久失败就会
+让 slice 永久阻塞；而且它还会删旧标记，分片跑时后一片会抹掉前一片的证据。
+
+**v2（现行）**：判断"循环有没有走到末尾"，而不是"数量凑没凑齐"。
+- `fetch_batch.sh` 每组的**有效 item 列表**（含 `--limit`，因为有限的 run 只走这么远）
+  取最后两项；只要其中**任一项**留下了记录（`done./empty./skip./fail.` 都算"处理过"），
+  就写 `data/done/fetch/<src>/<ftype>/<date_key>/_complete.json`
+  `{"marker_version":2,"scope":"tail","planned":N,"ok":n,"fail":m,"tail_item":"..."}`。
+- 两条都没记录 → 只打 `TAIL-PENDING`，**不写也不删**（别的分片可能已经写过）。
+- 计数只用于日志/观察，不参与判定。
+- `slice_hist.sh` 默认只切有标记的目录（`--no-require-complete` 可关），跳过时 WARN
+  并列出前 5 个；即使本轮无目录可切也先报这条 WARN。
+- 判定在 `share/slice_gate.py`，一次进程判全部候选；只对**本轮真正跑过**的 producer
+  要求标记（`stk_ohlcv` 有 `stock_daily`/`stock_hist` 两个 producer，全要求会让
+  hist-only 回补永远不可切）；无 done 目录（fixture/手工 clean）不判。
+
+**为什么"末尾水位"够用**：slice 本身有 freshness 判据——`filter_stale_dirs` 比较
+缓存标记里的 `src_max_mtime_ns` 与目录当前最大 mtime，不等就重切。所以"先切了部分、
+后来补上/纠正了失败"这种情形会被自动重切，不需要闸门去证明完整性。闸门只回答
+"这一轮走完了吗"，最终一致性交给 freshness。
 
 **空结果告警**：`run_fetch` 在非 dry-run 且 rows=0 时打
-`SUSPICIOUS-EMPTY <src>/<type>: 0 rows for params=...`。只写日志：exit code、记录、
-重试语义一概不变——"这天真的没数据"与"参数/路径配错了"都会是 0 行，让人和 SUMMARY
-自己判断（本次真源跑里 payload 路径 bug 就是以 empty. 形态出现的）。
+`SUSPICIOUS-EMPTY <src>/<type>: 0 rows for params=...`（仅日志，不改 exit/记录/重试）。
 
-**验证**：`tests/unit/test_slice_gate.py` 5 项（无标记→拦、标记齐→放、完成数不足→拦、
+**验证**：`tests/unit/test_slice_gate.py` 6 项（无标记→拦、标记齐→放、完成数不足→拦、
 未参与的 producer 不拦、无 fetch 记录→不判）；手工端到端：无标记时 slice 报
 "skipped 1 directory(ies): fetch group incomplete"，补标记后 `ok: 1 failed: 0`。
 TestBatch + TestSlice 25 项通过。
+
+### 14.24 slice 闸门 v2：末尾水位（tail watermark）取代计数规则（2026-12-07 用户拍板）
+
+§14.23 的计数规则（`ok == expected 且 fail == 0`）**已废弃**——理想化：退市/改名
+symbol 永远 0 行、`--limit` 主动限制组大小、永久失败会让 slice 永久阻塞；而且它在
+不满足时**删旧标记**，分片跑时后一片会抹掉前一片的证据。
+
+现行规则：
+- 取该组**有效 item 列表**（含 `--limit`，有限的 run 只走这么远）的**最后两项**；
+  任一项留下记录（`done.`/`empty.`/`skip.`/`fail.` 都算"处理过"）即写
+  `data/done/fetch/<src>/<ftype>/<date_key>/_complete.json`：
+  `{"marker_version":2,"scope":"tail","planned":N,"ok":n,"fail":m,"tail_item":"..."}`
+- 两项都无记录 → 只打 `TAIL-PENDING`，**不写也不删**（别的分片可能已写过）；幂等。
+- 计数仅供观察，不参与判定。
+- `slice_gate` 接受 v2（存在即完整）；v1 计数标记继续兼容（读取时不报错）。
+
+**完整性不再由闸门证明**：slice 自己有 freshness 判据（缓存标记里的
+`src_max_mtime_ns` vs 目录当前最大 mtime，不等则重切），所以"先切部分、后补数据或
+纠错"会被自动重切。闸门只回答"这一轮走完了吗"，最终一致性交给 freshness。
+
+### 14.25 闸门两处收紧：分片不标记；mtime 未变不重切（2026-12-07）
+
+1. **tail 用全量 item 列表**（不是 `--limit` 截断后的）。`--limit` 的 run 是分片，
+   循环停在 item N，**永远到不了尾部**，因此**不写标记**。反过来说：只有真正走到底
+   的 run 才会开启 slice——否则第一片就会切出部分市场，而下游是按 mtime 判更新的，
+   会跟着每一片反复重算，浪费巨大。
+   - 实测：`--limit-inner 2` / 共 4 个 symbol → `TAIL-PENDING ... of the 4-item list`，
+     0 个标记；完整跑 4 个 → `COMPLETE ... tail reached (CCC)`，1 个标记。
+2. **mtime 不变就不重切**：`filter_stale_dirs` 用缓存标记里的 `src_max_mtime_ns`
+   与目录当前最大 mtime **相等**判"已最新"。实测：第一次切片 ok=1 → 第二次
+   `nothing to slice (1 already up to date)` → `touch` 一个输入文件后才重切 ok=1。
+   这正是"补数据/纠错后自然重切，其余情况不重复切"的机制。
+
+### 14.25 闸门两处收紧：分片不标记；mtime 未变不重切（2026-12-07）
+
+1. **tail 用全量 item 列表**（不是 `--limit` 截断后的）。`--limit` 的 run 是分片，
+   循环停在 item N，**永远到不了尾部**，因此**不写标记**。反过来说：只有真正走到底
+   的 run 才会开启 slice——否则第一片就会切出部分市场，而下游是按 mtime 判更新的，
+   会跟着每一片反复重算，浪费巨大。
+   - 实测：`--limit-inner 2` / 共 4 个 symbol → `TAIL-PENDING ... of the 4-item list`，
+     0 个标记；完整跑 4 个 → `COMPLETE ... tail reached (CCC)`，1 个标记。
+2. **mtime 不变就不重切**：`filter_stale_dirs` 用缓存标记里的 `src_max_mtime_ns`
+   与目录当前最大 mtime **相等**判"已最新"。实测：第一次切片 ok=1 → 第二次
+   `nothing to slice (1 already up to date)` → `touch` 一个输入文件后才重切 ok=1。
+   这正是"补数据/纠错后自然重切，其余情况不重复切"的机制。
+
+### 14.26 未切片的目录不再报错：继续 select/derive（2026-12-07 用户拍板）
+
+**决定**：slice 仍在 select 之前（Stage 0）。这里要区分两件事——"什么时候切"
+（不变：走到底部两条才切）与"没切时怎么办"（改了）。
+
+**改法**（`selector.py` `_cache_lookup`）：把"没有 `_slice.json`"从 `unusable`
+（→ exit 7）拆成新的 `unsliced` 状态：
+- `unsliced`（从没切过，回补还在进行中）→ **排除该目录，继续 select**，并打
+  `EXCLUDED <ct> @ <date>: N (source/date_key) not sliced yet` 告警；
+- `unusable`（标记在但坏了：读不出、登记的日文件没了）→ 仍然 exit 7（这是损坏，
+  不是进度）。
+
+**为什么这样是对的**：hist 是**验证用**输入，不是必需。daily 每天进来就能持续
+select/derive；等 hist 补齐、切片出现后，input fingerprint 变化会让 select 自动重跑
+一次——**如果结果没变，下游不会更新；如果补的是哪天缺漏的数据，结果变，链路跟着修**。
+这正是自动修复的设计意图。而"没有缓存"在回补期间是常态，把它当错误会让 daily 的
+正常更新被 hist 阻塞。
+
+**边界**：`single` 类 clean 也是"一天 N 个 symbol 文件"，同样需要缓存，因此回补期间
+也会被排除。若某天只有它覆盖市场，会得到 `SkipError: no clean data covers this date`
+（跳过而不是报错）——这是可接受的降级，但值得知道。
+
+**验证**：`tests/unit/test_selector_cache.py` 3 项（无缓存的区间目录被排除且当日仍
+可 select；有缓存则命中；标记在但日文件丢失仍算 unusable）。
+
+### 14.26 未切片的目录不再报错：继续 select/derive（2026-12-07 用户拍板）
+
+**决定**：slice 仍在 select 之前（Stage 0）。这里要区分两件事——"什么时候切"
+（不变：走到底部两条才切）与"没切时怎么办"（改了）。
+
+**改法**（`selector.py` `_cache_lookup`）：把"没有 `_slice.json`"从 `unusable`
+（→ exit 7）拆成新的 `unsliced` 状态：
+- `unsliced`（从没切过，回补还在进行中）→ **排除该目录，继续 select**，并打
+  `EXCLUDED <ct> @ <date>: N (source/date_key) not sliced yet` 告警；
+- `unusable`（标记在但坏了：读不出、登记的日文件没了）→ 仍然 exit 7（这是损坏，
+  不是进度）。
+
+**为什么这样是对的**：hist 是**验证用**输入，不是必需。daily 每天进来就能持续
+select/derive；等 hist 补齐、切片出现后，input fingerprint 变化会让 select 自动重跑
+一次——**如果结果没变，下游不会更新；如果补的是哪天缺漏的数据，结果变，链路跟着修**。
+这正是自动修复的设计意图。而"没有缓存"在回补期间是常态，把它当错误会让 daily 的
+正常更新被 hist 阻塞。
+
+**边界**：`single` 类 clean 也是"一天 N 个 symbol 文件"，同样需要缓存，因此回补期间
+也会被排除。若某天只有它覆盖市场，会得到 `SkipError: no clean data covers this date`
+（跳过而不是报错）——这是可接受的降级，但值得知道。
+
+**验证**：`tests/unit/test_selector_cache.py` 3 项（无缓存的区间目录被排除且当日仍
+可 select；有缓存则命中；标记在但日文件丢失仍算 unusable）。
