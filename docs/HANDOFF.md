@@ -2368,3 +2368,32 @@ wrapper 曾经每单元固定 ~2.9 s（stub 封死 CLI 后测的），大头全�
 **剩下的**（下一轮）：`dsh::use cli` ~68 ms、`dfx::log::load_dsh` ~50 ms、
 日志目录 `mkdir -p` ~50 ms、`dsh::lock` ~50 ms、bash 启动 ~300 ms；以及 spool 轮询
 在 Git Bash 上的 `sleep` 粒度（~0.16 s）。
+
+### 14.22 阶段优先级（2026-12-07 用户拍板）：正确性 → 代码质量 → 性能
+
+1. **先确保各阶段顺利、正确完成，数据没有问题**；
+2. 然后整理代码：职责清晰、边界清晰、不留技术债；
+3. 最后才优化 clean / select / derive 的用时。
+
+**明确的否决**：不再考虑"全 python"重写（fetch 阶段性能也不再优化——瓶颈是源限流，
+fetch 的 KPI 是完成率/可恢复/不静默少数据，不是秒数）。
+
+**端到端正确性基线（2026-12-07 实测，tushare 真实数据）**
+链条：fetch → clean → slice_hist → select → derive，两个交易日、两个标的全部通过：
+
+| 阶段 | 命令 | 结果 |
+| --- | --- | --- |
+| fetch | `fetch_batch --types stock_hist --date D --symbols A,B` | done=2/2（每个日期） |
+| clean | `darwin-clean --fetch-done <rec> --clean-type stk_ohlcv` | 4 个 parquet + manifest |
+| slice | `slice_hist.sh --clean_type stk_ohlcv` | ok=2 failed=0 |
+| select | `darwin-select --clean-type stk_ohlcv --date D` | rows=2，无 NaN |
+| derive | `darwin-select --clean-type stk_close --date D2 --stage 2` | rows=2，deps=4 |
+
+数据校核：`close_prev` 等于前一交易日 `close`（9.75=9.75）；`change`/`change_pct`
+与之一致；`is_first=False`；`close_adj` 用 `stk_adj` 的 adj_factor 链式调整。
+
+**两条隐含依赖（错误信息会指出来，但值得写进文档）**
+1. `select` 的输入是**按交易日的切片缓存**，hist 的区间 clean 目录必须先跑
+   `scripts/utils/slice_hist.sh`，否则 select 直接报 "no usable time-slice cache"。
+2. 派生 `stk_close` 需要 `stk_adj`（复权因子）在 t 与 t-1 的 select 结果；
+   只抓 `stock_hist` 会在 derive 阶段失败（FormulaError: adj_factor），失败是显式的。
