@@ -42,6 +42,46 @@ DFX_DONE_DIR="${DARWIN_FETCHER_DONE_DIR:-data/done/fetch}"
 # Load darwin-shell's json module. Point DARWIN_SH_TOOL_JQ at the vendored
 # binary when present so field reads work on a bare checkout (no system jq).
 # An explicit DARWIN_SH_TOOL_JQ always wins.
+# jq binary used by the checkpoint writers. pref: $DARWIN_SH_TOOL_JQ, then the
+# vendored tools/jq(.exe), then PATH. jq is already a hard dependency of the
+# dsh json module, so there is no python fallback.
+# Git Bash spells a Windows drive as /d/... while the project root is usually
+# D:/...; compare the two forms when relativising a path for the record.
+# Written with parameter expansion only: each fork here costs ~40 ms and this
+# runs three times per unit.
+_dfx_done_rel_into() {  # <out-var> <value> <project>
+  local __out="$1" v="$2" p="$3" vn pn d
+  if [ -z "$p" ]; then
+    printf -v "$__out" '%s' "$v"
+    return
+  fi
+  vn="$v"
+  if [ "${#vn}" -gt 2 ] && [ "${vn:0:1}" = "/" ] && [ "${vn:2:1}" = "/" ]; then
+    d="${vn:1:1}"; case "$d" in [a-z]) d="${d^}" ;; esac
+    vn="$d:/${vn:3}"
+  fi
+  pn="$p"
+  if [ "${#pn}" -gt 2 ] && [ "${pn:0:1}" = "/" ] && [ "${pn:2:1}" = "/" ]; then
+    d="${pn:1:1}"; case "$d" in [a-z]) d="${d^}" ;; esac
+    pn="$d:/${pn:3}"
+  fi
+  case "$vn" in
+    "$pn"/*) printf -v "$__out" '%s' "${vn#"$pn"/}" ;;
+    *) printf -v "$__out" '%s' "$v" ;;
+  esac
+}
+
+dfx::done::jq_bin() {
+  if [ -n "${DARWIN_SH_TOOL_JQ:-}" ]; then
+    printf '%s' "$DARWIN_SH_TOOL_JQ"
+    return 0
+  fi
+  local vendored="${DFX_PROJECT_DIR:-.}/tools/jq.exe"
+  if [ -x "$vendored" ]; then printf '%s' "$vendored"; return 0; fi
+  if [ -x "${vendored%.exe}" ]; then printf '%s' "${vendored%.exe}"; return 0; fi
+  printf 'jq'
+}
+
 dfx::done::load_json() {
   declare -F dsh::json::get >/dev/null 2>&1 && return 0
   local lib
@@ -257,8 +297,18 @@ dfx::done::prefix_for_exit() {
 
 # Read one field from a manifest JSON. Echoes the raw JSON value or "".
 dfx::done::manifest_field() {
+  # One jq fork instead of the dsh wrapper (measured 140 ms vs 40 ms), which
+  # matters because every unit reads `rows` and sometimes `status`.
   local manifest="$1" field="$2"
   [ -f "$manifest" ] || { printf ''; return 0; }
+  local jq; jq="$(dfx::done::jq_bin)"
+  local value
+  value="$("$jq" -r --arg f "$field" '.[$f] // empty' "$manifest" 2>/dev/null)"
+  if [ -n "$value" ]; then
+    printf '%s' "$value"
+    return 0
+  fi
+  # Fallback: a JSON object with an empty-string field, or jq unavailable.
   dfx::done::load_json || { printf ''; return 0; }
   dsh::json::get "$manifest" ".${field} // empty" --default '' 2>/dev/null || printf ''
 }
@@ -289,46 +339,31 @@ PYEOF
 # Render the wrapper invocation as a JSON argv array for the done record.
 # The script path and a --root under DFX_PROJECT_DIR are stored relative; an
 # absolute root outside the project is kept as the actual invocation context.
-dfx::done::command_json() {
+dfx::done::command_json() {  # <script> [args...]
+  # JSON array of argv, with the script and the --root value made project
+  # relative. jq rather than python: a python start is ~0.24 s per unit and
+  # this runs on every one of them.
   local script="$1"; shift
-  dfx::py - "$script" "$@" <<'PYEOF'
-import json
-import os
-import sys
-from pathlib import Path
+  local jq; jq="$(dfx::done::jq_bin)"
+  local project="${DFX_PROJECT_DIR:-}"
 
-raw = sys.argv[1:]
-
-def _native(value):
-    # Git Bash hands /d/... paths to a Windows Python; map them to D:/...
-    if len(value) > 2 and value[0] == "/" and value[2] == "/":
-        return value[1].upper() + ":" + value[2:]
-    return value
-
-project = os.environ.get("DFX_PROJECT_DIR", "")
-root = Path(_native(project)).resolve() if project else None
-
-def rel(value):
-    if root is None or not value:
-        return value
-    try:
-        return Path(_native(value)).resolve().relative_to(root).as_posix() or "."
-    except (OSError, ValueError):
-        return value
-
-argv = [rel(raw[0])]
-i = 1
-while i < len(raw):
-    item = raw[i]
-    if item == "--root" and i + 1 < len(raw):
-        argv.append(item)
-        argv.append(rel(raw[i + 1]))
-        i += 2
-        continue
-    argv.append(item)
-    i += 1
-print(json.dumps(argv, ensure_ascii=False))
-PYEOF
+  local -a argv=()
+  local arg prev="" rel=""
+  for arg in "$@"; do
+    if [ "$prev" = "--root" ]; then
+      _dfx_done_rel_into rel "$arg" "$project"
+      arg="$rel"
+    fi
+    argv+=("$arg")
+    prev="$arg"
+  done
+  _dfx_done_rel_into rel "$script" "$project"
+  script="$rel"
+  # NUL-joined payload: jq escapes every element as a JSON string, and the
+  # separator cannot appear inside an argv entry. Works on jq 1.6 and 1.7
+  # (--args moved positionally in 1.7, so it is not portable here).
+  { printf '%s\0' "$script" "${argv[@]}"; } \
+    | "$jq" -Rs 'split("\u0000")[:-1]' 2>/dev/null || printf '[]'
 }
 
 # Write one checkpoint record for the unit.
@@ -343,76 +378,67 @@ PYEOF
 # first (mutual exclusion). A failure with no manifest yet still records with
 # rows=0 / status="unknown".
 dfx::done::write() {
+  # Record = pure function of (exit code, manifest) + wrapper context.
+  # jq instead of python: one fork (~25 ms) instead of an interpreter start
+  # (~240 ms) on every unit. The JSON shape, key order and 2-space indent match
+  # what the python writer produced, so existing readers are unaffected.
+  #
+  # <base> <filename> <prefix> <stage> <source> <type> <manifest_rel>
+  #   <manifest_abs> <exit_code> <started_at> <finished_at> [cmd_json] [data_rel] [rebuilt]
   local base="$1" filename="$2" prefix="$3" stage="$4" source="$5" ftype="$6"
   local manifest_rel="$7" manifest_abs="$8" exit_code="$9" started_at="${10}" finished_at="${11}"
+  local cmd_json="${12:-[]}" data_rel="${13:-}" rebuilt="${14:-0}"
 
   [ -n "$prefix" ] || return 0
-  "$DFX_PYTHON" - "$base" "$filename" "$prefix" "$stage" "$source" "$ftype" \
-      "$manifest_rel" "$manifest_abs" "$exit_code" "$started_at" "$finished_at" \
-      "${12:-[]}" "${13:-}" "${14:-0}" <<'PYEOF'
-import json, os, sys
-from pathlib import Path
+  local jq; jq="$(dfx::done::jq_bin)"
 
-args = sys.argv[1:15]
-(base, filename, prefix, stage, source, ftype, manifest_rel, manifest_abs,
- exit_code, started_at, finished_at) = args[:11]
-cmd_json = args[11] if len(args) > 11 else "[]"
-data_rel = args[12] if len(args) > 12 else ""
-rebuilt = len(args) > 13 and args[13] == "1"
-if rebuilt:
-    cmd_json = "[]"
-base = Path(base)
-manifest = Path(manifest_abs)
+  # Manifest facts in one fork; a missing/garbage manifest keeps the defaults.
+  local facts='{"status":"unknown","rows":0,"error":"","data_hash":""}'
+  if [ -f "$manifest_abs" ]; then
+    local parsed
+    parsed="$("$jq" -c '{status:(.status // "unknown"), rows:(.rows // 0),
+                        error:(.error // ""), data_hash:(.data_hash // "")}' \
+      "$manifest_abs" 2>/dev/null)" && [ -n "$parsed" ] && facts="$parsed"
+  fi
 
-try:
-    cmd = json.loads(cmd_json)
-except (OSError, ValueError):
-    cmd = []
-if not isinstance(cmd, list):
-    cmd = []
+  local target="$base/${prefix}${filename}.json"
+  mkdir -p "$base" || return 1
 
-stored = {}
-if manifest.is_file():
-    try:
-        with open(manifest, encoding="utf-8") as fh:
-            stored = json.load(fh)
-    except (OSError, ValueError):
-        stored = {}
+  # Mutual exclusion: clear every variant of THIS unit before writing. A
+  # hist/loop type's date_key directory holds sibling units' records too --
+  # only records ending in {filename}.json belong to this unit.
+  local stale=""
+  for stale in "$base"/*"$filename".json; do
+    [ -e "$stale" ] && rm -f "$stale"
+  done
 
-record = {
-    "stage": stage,
-    "unit": filename,
-    "source": source,
-    "type": ftype,
-    "exit_code": int(exit_code),
-    "status": stored.get("status", "unknown"),
-    "rows": stored.get("rows", 0),
-    "error": stored.get("error", ""),
-    "started_at": started_at,
-    "finished_at": finished_at,
-    "manifest_path": manifest_rel,
-    "data_path": data_rel,
-    "data_hash": stored.get("data_hash", ""),
-    "cmd": cmd,
-    "rebuilt": rebuilt,
+  local tmp="$target.tmp.$$"
+  if ! printf '%s' "$facts" | "$jq" \
+      --arg stage "$stage" --arg unit "$filename" --arg source "$source" \
+      --arg ftype "$ftype" --arg code "$exit_code" --arg started "$started_at" \
+      --arg finished "$finished_at" --arg manifest "$manifest_rel" \
+      --arg data "$data_rel" --arg raw_cmd "$cmd_json" --arg rebuilt "$rebuilt" \
+      '{
+         stage: $stage,
+         unit: $unit,
+         source: $source,
+         type: $ftype,
+         exit_code: ($code | tonumber? // 0),
+         status: .status,
+         rows: .rows,
+         error: .error,
+         started_at: $started,
+         finished_at: $finished,
+         manifest_path: $manifest,
+         data_path: $data,
+         data_hash: .data_hash,
+         cmd: (if $rebuilt == "1" then [] else ($raw_cmd | fromjson? // []) end),
+         rebuilt: ($rebuilt == "1")
+       }' > "$tmp" 2>/dev/null; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv -f "$tmp" "$target" || { rm -f "$tmp"; return 1; }
+  printf '%s\n' "$target"
 }
 
-# Mutual exclusion: clear every variant of THIS unit before writing. A
-# hist/loop type's date_key directory holds sibling units' records too —
-# only records ending in {filename}.json belong to this unit.
-if base.is_dir():
-    for p in base.glob(f"*{filename}.json"):
-        p.unlink()
-
-target = base / f"{prefix}{filename}.json"
-target.parent.mkdir(parents=True, exist_ok=True)
-tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
-try:
-    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, target)
-finally:
-    if tmp.exists():
-        tmp.unlink()
-print(target.as_posix())
-PYEOF
-}

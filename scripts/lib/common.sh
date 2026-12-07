@@ -64,7 +64,9 @@ dfx::py() {
 
 # UTC timestamp, ISO-8601 with second precision (portable across GNU/BSD date).
 dfx::now_iso() {
-  date -u +"%Y-%m-%dT%H:%M:%SZ"
+  # Bash's printf time builtin: no fork (~45 ms here), same UTC format.
+  # TZ=UTC0 keeps it UTC regardless of the caller's timezone.
+  TZ=UTC0 printf '%(%Y-%m-%dT%H:%M:%SZ)T\n' -1
 }
 
 # ---------------------------------------------------------------------------
@@ -325,12 +327,24 @@ dfx::load_env_file() {
   [ -f "$env_file" ] || return 0
   local line key value
   while IFS= read -r line || [ -n "$line" ]; do
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue
-    [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+    # Plain globs and parameter expansion only: this runs on every wrapper
+    # start, and `printf | awk` per key cost ~75 ms on Git Bash (8 keys =
+    # ~0.6 s of a ~2.9 s unit).
+    case "$line" in
+      ''|'#'*) continue ;;
+    esac
+    case "$line" in
+      *=*) ;;
+      *) continue ;;
+    esac
     line="${line#export }"
     key="${line%%=*}"
     value="${line#*=}"
-    key="$(printf '%s' "$key" | awk '{$1=$1;print}')"
+    # Trim surrounding blanks (what the old awk pass did) and the CR of a
+    # CRLF file, which would otherwise end up inside the value.
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    value="${value%$'\r'}"
     value="${value%\"}"; value="${value#\"}"
     value="${value%\'}"; value="${value#\'}"
     if [ -n "$key" ] && [ -z "${!key:-}" ]; then

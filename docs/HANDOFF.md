@@ -2342,3 +2342,29 @@ skip-non-trading-day 周六跳过/不加 flag 照跑、proxy 导出到子进程�
 登录、不再关连接）。批处理端剩余的开销主要落在 wrapper 自身（bash+dsh ~3.4 s/单元，
 其中 `command_json` 0.38 s、`done::write` 0.30 s）与 spool 轮询（Git Bash 的
 `sleep 0.02` 实际 ~0.16 s）——这是下一步要压缩的地方，与 worker 无关。
+
+### 14.21 压 wrapper 自身开销：2.9 s → 1.25 s/单元
+
+wrapper 曾经每单元固定 ~2.9 s（stub 封死 CLI 后测的），大头全是可以零成本消掉的
+进程 fork。逐项（Git Bash，单次 fork 约 40–75 ms）：
+
+| 项 | 之前 | 之后 | 做法 |
+| --- | --- | --- | --- |
+| `.env` 解析 | **~0.6 s** | ~0 | 每行 `printf \| awk` 去空格 → 纯参数扩展；顺带剥 CRLF 的 `\r` |
+| `command_json` | 244 ms | **50–85 ms** | python heredoc → jq（NUL 连接 + `split("\u0000")`，兼容 jq 1.6/1.7） |
+| `done::write` | 236 ms | **~60 ms** | python heredoc → jq（`--arg` 建对象、`fromjson?` 处理 cmd、tmp+mv 原子写） |
+| `manifest_field` | 144 ms | **~40 ms** | 走 dsh::json（多一层）→ 直接 jq |
+| `dfx::now_iso` ×2 | 2×45 ms | ~0 | `date -u` → `TZ=UTC0 printf '%(%FT%TZ)T'` |
+| 路径相对化 | — | 0 fork | `_dfx_done_rel_into` 用 `printf -v`，并把 `/d/a` 与 `D:/a` 两种写法归一 |
+
+**等价性**：jq 版 `done::write` 写出的记录与 python 版**逐字节一致**（除 root 路径与
+时间戳），先用 python 版产出样本、再 diff 验证。`WRAPPER_RESULT`、事件、退 6 回填、
+锁、dry-run 语义全部不变（TestWrapper/TestEvents/TestPrefilter/TestLock 30 项通过）。
+
+**连带影响**：batch 端 4 个日期（baostock etf_daily, --dry-run）由 51.1 s 降到
+**32.9 s**（worker）/ 47.9 s（--no-worker）；worker 与一次性路径的差距从 11 s 拉到 15 s，
+因为一次性路径每单元要付两次 CLI 启动。
+
+**剩下的**（下一轮）：`dsh::use cli` ~68 ms、`dfx::log::load_dsh` ~50 ms、
+日志目录 `mkdir -p` ~50 ms、`dsh::lock` ~50 ms、bash 启动 ~300 ms；以及 spool 轮询
+在 Git Bash 上的 `sleep` 粒度（~0.16 s）。
