@@ -429,12 +429,15 @@ list_slice_dirs() {
 gate_incomplete() {
   local line dir dk ct src key
   local -A skip=()
-  if [ "$REQUIRE_COMPLETE" -eq 1 ] && [ "$MODE" = "hist" ]; then
+  # Any multi-file directory needs the gate -- hist AND single. A `single` clean
+  # type is "one day, N symbol files", so merging it is the same operation as
+  # slicing a hist range, just with a one-day domain (see --mode single).
+  if [ "$REQUIRE_COMPLETE" -eq 1 ] && [ "$MODE" != "daily" ]; then
     local listing rc=0
     # dfx::py resolves the project interpreter (venv/bin) the same way the
     # slicer itself is launched; plain `python` may not have darwin_fetcher.
     # The script cd's into --root, so "." is the project root here.
-    listing="$(dfx::py -m darwin_fetcher.share.slice_gate --root . --mode hist \
+    listing="$(dfx::py -m darwin_fetcher.share.slice_gate --root . --mode "$MODE" \
       ${CLEAN_TYPE:+--clean-type "$CLEAN_TYPE"} 2>/dev/null)" || rc=$?
     if [ "$rc" -ne 0 ]; then
       dfx::log::warn "completeness gate unavailable (rc=$rc): slicing without it"

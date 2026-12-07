@@ -136,16 +136,25 @@ def env(tmp_path: Path, stub_bin: Path) -> dict:
     e["DARWIN_FETCHER_BIN"] = stub_bin.as_posix()
     e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
     # These tests drive a stub CLI, so the resident worker (which runs the real
-    # darwin-fetch inside the python process) must stay off: its whole point is
-    # to avoid starting the CLI, which is exactly what the stub replaces.
-    e["DFX_FETCH_NO_WORKER"] = "1"
+    # darwin-fetch inside the python process) stays off -- see run(): it adds
+    # --no-worker to every fetch_batch invocation unless a test asks for it.
     return e
 
 
-def run(script: Path, *args: str, env: dict, cwd: Path | None = None) -> subprocess.CompletedProcess:
+def run(
+    script: Path, *args: str, env: dict, cwd: Path | None = None, worker: bool = False
+) -> subprocess.CompletedProcess:
+    """Run a script; fetch_batch gets --no-worker unless the test wants one.
+
+    The stub CLI and the resident worker are mutually exclusive (the worker runs
+    the real darwin-fetch inside python), so worker mode is opt-in here instead
+    of on by default. No env backdoor: the flag is part of the real interface.
+    """
+    argv = ["bash", script.as_posix(), *args]
+    if script.name == "fetch_batch.sh" and not worker and "--no-worker" not in args:
+        argv.append("--no-worker")
     return subprocess.run(
-        ["bash", script.as_posix(), *args],
-        env=env, cwd=str(cwd or REPO), capture_output=True, text=True, timeout=180,
+        argv, env=env, cwd=str(cwd or REPO), capture_output=True, text=True, timeout=180,
     )
 
 
@@ -841,12 +850,12 @@ class TestBatch:
     ):
         """A broken worker must not cost units: the wrapper path takes over."""
         root = tmp_path / "root"; root.mkdir()
-        env.pop("DFX_FETCH_NO_WORKER", None)          # worker allowed
-        env["DFX_FETCH_WORKER_HANDLER"] = "no.such.module:handle"
         r = run(
             self.BATCH, "--source", "baostock", "--types", "stock_index_single",
             "--date", "2026-12-04", "--symbols", "AAA,BBB",
-            "--root", root.as_posix(), "--no-clean", env=env,
+            "--root", root.as_posix(), "--no-clean",
+            "--worker-handler", "no.such.module:handle",
+            env=env, worker=True,
         )
         assert r.returncode == 0, r.stderr + r.stdout
         assert "WORKER start failed for baostock" in r.stderr

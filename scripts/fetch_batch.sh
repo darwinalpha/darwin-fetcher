@@ -57,6 +57,9 @@
 #   --worker-max-units N
 #                      recycle the worker after N requests (default 500)
 #   --worker-max-age S recycle the worker after S seconds (default 1800)
+#   --worker-handler M:F
+#                      which handler the worker serves (default
+#                      darwin_fetcher.worker:handle; other stages pass theirs)
 #   --root DIR         data root (default .)
 #   --clean            clean each unit via the fetch-done consumer as soon as
 #                      it is fetched (default ON; see below)
@@ -152,6 +155,7 @@ SKIP_NON_TD=0; SKIP_NON_TD_FLAG=0
 WORKER=1; NO_WORKER=0; NO_WORKER_FLAG=0
 WORKER_MAX_UNITS="${WORKER_MAX_UNITS:-500}"
 WORKER_MAX_AGE="${WORKER_MAX_AGE:-1800}"
+WORKER_HANDLER="${WORKER_HANDLER:-darwin_fetcher.worker:handle}"
 WORKER_DIR=""
 SLEEP_SEC=0
 MAX_FAILURES=""
@@ -186,6 +190,7 @@ dfx::cli::flag  fetch_batch no-clean --into CLEAN_OFF --help 'Fetch only'
 dfx::cli::flag  fetch_batch no-prefilter --into PREFILTER_OFF_FLAG --help 'Do not skip finished symbols'
 dfx::cli::flag  fetch_batch skip-non-trading-day --into SKIP_NON_TD_FLAG --help 'Skip a --date that is not a trading day'
 dfx::cli::flag  fetch_batch no-worker --into NO_WORKER_FLAG --help 'Disable the resident python worker'
+dfx::cli::value fetch_batch worker-handler --into WORKER_HANDLER --help 'Worker handler module:function (default: darwin_fetcher.worker:handle)'
 dfx::cli::value fetch_batch worker-max-units --into WORKER_MAX_UNITS --help 'Recycle the worker after N requests'
 dfx::cli::value fetch_batch worker-max-age --into WORKER_MAX_AGE --help 'Recycle the worker after S seconds'
 dfx::cli::flag  fetch_batch overwrite --into OVERWRITE_FLAG --help 'Clear checkpoints'
@@ -204,7 +209,7 @@ dfx::cli::mutex fetch_batch end month last-month
 dfx::cli::flag  fetch_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
 dfx::cli::finish fetch_batch usage \
   NOTIFY_FLAG CLEAN_ON CLEAN_OFF LAST_MONTH_FLAG PREFILTER_OFF_FLAG \
-  SKIP_NON_TD_FLAG NO_WORKER_FLAG OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG \
+  SKIP_NON_TD_FLAG NO_WORKER_FLAG WORKER_HANDLER OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG \
   PRINT_TASKS_FLAG \
   -- "$@" || exit $?
 # dfx::cli::finish folds every listed flag var from the dsh literal `true` to
@@ -220,8 +225,6 @@ PREFILTER=1
 [ "$PREFILTER_OFF" = 1 ] && PREFILTER=0
 [ "$SKIP_NON_TD_FLAG" = 1 ] && SKIP_NON_TD=1
 [ "$NO_WORKER" = 1 ] && WORKER=0
-# Tests (and operators diagnosing a worker) can switch it off without a flag.
-[ "${DFX_FETCH_NO_WORKER:-0}" = "1" ] && WORKER=0
 
 # ---- operator switches -----------------------------------------------------
 case "$SLEEP_SEC" in
@@ -596,7 +599,8 @@ fetch_unit_handler() {  # <task_id> <task_line>
 export -f fetch_unit_handler
 export WRAPPER CONSUMER ROOT RESULTS_DIR OVERWRITE CSV DRY_RUN SYMBOLS_SPEC
 export LIMIT_OUTER LIMIT_INNER PREFILTER SKIP_NON_TD SLEEP_SEC MAX_FAILURES
-export WORKER WORKER_DIR WORKER_MAX_UNITS WORKER_MAX_AGE DFX_WORKER_DIR DFX_WORKER_NAME
+export WORKER WORKER_DIR WORKER_MAX_UNITS WORKER_MAX_AGE WORKER_HANDLER
+export DFX_WORKER_DIR DFX_WORKER_NAME
 
 # One resident python process per source (opt-in, default on): the wrappers of
 # this group then send `resolve` and `fetch` requests instead of paying a cold
@@ -609,7 +613,7 @@ worker_start_group() {  # <src>
   dfx::dsh::use worker >/dev/null 2>&1 || { dfx::log::warn "WORKER unavailable: darwin-shell worker module missing"; WORKER=0; return 0; }
   # Handler is overridable so a stage (or a test) can point the same server at
   # a different payload contract.
-  local handler="${DFX_FETCH_WORKER_HANDLER:-darwin_fetcher.worker:handle}"
+  local handler="$WORKER_HANDLER"
   local cmd="$DARWIN_FETCHER_PYTHON -m darwin_shell.worker_server --handler $handler"
   if dsh::worker::start "$1" --dir "$WORKER_DIR" --cmd "$cmd" \
       --max-units "$WORKER_MAX_UNITS" --max-age "$WORKER_MAX_AGE"; then
