@@ -70,6 +70,10 @@
       "items-stdin": {
         "type": "bool",
         "help": "With --resolve-paths: read loop items from stdin (one per line) and print one TSV line per item, item first (shell batch helper)"
+      },
+      "fetch-batch": {
+        "type": "bool",
+        "help": "Serve many units in one process: read unit descriptors (id/type/date/symbol, TSV) from stdin and print one TSV result per unit (opt-in; the single-unit path is unchanged)"
       }
     },
     "other_args": {

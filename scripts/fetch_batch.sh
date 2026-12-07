@@ -52,6 +52,9 @@
 #                      skip a requested --date that is not a trading day for that
 #                      row's calendar (default: run it and let the adapter decide)
 #   --proxy URL        export HTTP(S)_PROXY / ALL_PROXY for the fetch processes
+#   --fetch-batch      serve each date's symbols in ONE python process instead
+#                      of one wrapper per symbol (opt-in; the default per-unit
+#                      wrapper path is unchanged)
 #   --root DIR         data root (default .)
 #   --clean            clean each unit via the fetch-done consumer as soon as
 #                      it is fetched (default ON; see below)
@@ -86,7 +89,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/batch.sh
 . "$SCRIPT_DIR/lib/batch.sh"
 # shellcheck source=lib/done.sh
-. "$SCRIPT_DIR/lib/done.sh"   # checkpoint paths + fast terminal test (B5 pre-filter)
+. "$SCRIPT_DIR/lib/done.sh"   # checkpoint paths + commit_unit (B5/B1 batch tiers)
+# shellcheck source=lib/events.sh
+. "$SCRIPT_DIR/lib/events.sh" # commit_unit emits the fetch-done event (D25)
 # shellcheck source=lib/worker.sh
 . "$SCRIPT_DIR/lib/worker.sh"
 # shellcheck source=lib/stats.sh
@@ -123,6 +128,12 @@ dfx::dsh::use datetime || {
   exit 2
 }
 
+# Original argv, for the records written by --fetch-batch: those units were
+# produced by THIS command, not by a per-unit wrapper, so the done record's
+# `cmd` must say so (rebuilt=0 means "this invocation did it").
+ORIG_SCRIPT="${BASH_SOURCE[0]}"
+ORIG_ARGS=("$@")
+
 # Flag pairs use distinct targets (dsh::cli::flag only writes `true`), then
 # dfx::cli::finish folds them into the integer vars below.
 # PREFILTER_OFF is the *folded* name (finish strips _FLAG), so it starts at 0
@@ -134,6 +145,7 @@ PREFILTER_OFF=0; PREFILTER_OFF_FLAG=0
 # `set -u`: every value flag needs an initial value, and `PROXY` is read in the
 # export block even when the flag is absent.
 SKIP_NON_TD=0; SKIP_NON_TD_FLAG=0
+FETCH_BATCH=0; FETCH_BATCH_FLAG=0
 SLEEP_SEC=0
 MAX_FAILURES=""
 PROXY=""
@@ -166,6 +178,7 @@ dfx::cli::flag  fetch_batch clean --into CLEAN_ON --help 'Clean as you fetch (de
 dfx::cli::flag  fetch_batch no-clean --into CLEAN_OFF --help 'Fetch only'
 dfx::cli::flag  fetch_batch no-prefilter --into PREFILTER_OFF_FLAG --help 'Do not skip finished symbols'
 dfx::cli::flag  fetch_batch skip-non-trading-day --into SKIP_NON_TD_FLAG --help 'Skip a --date that is not a trading day'
+dfx::cli::flag  fetch_batch fetch-batch --into FETCH_BATCH_FLAG --help 'One python process per date instead of per unit'
 dfx::cli::flag  fetch_batch overwrite --into OVERWRITE_FLAG --help 'Clear checkpoints'
 dfx::cli::flag  fetch_batch dry-run --into DRY_RUN_FLAG --help 'No SDK call or writes'
 dfx::cli::flag  fetch_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
@@ -182,7 +195,8 @@ dfx::cli::mutex fetch_batch end month last-month
 dfx::cli::flag  fetch_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
 dfx::cli::finish fetch_batch usage \
   NOTIFY_FLAG CLEAN_ON CLEAN_OFF LAST_MONTH_FLAG PREFILTER_OFF_FLAG \
-  SKIP_NON_TD_FLAG OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG \
+  SKIP_NON_TD_FLAG FETCH_BATCH_FLAG OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG \
+  PRINT_TASKS_FLAG \
   -- "$@" || exit $?
 # dfx::cli::finish folds every listed flag var from the dsh literal `true` to
 # `1` (in place when the name has no `_FLAG` suffix), so the folded value --
@@ -196,6 +210,7 @@ PREFILTER=1
 # same pitfall the notify flag hit: compare the FOLDED name, not the _FLAG one.
 [ "$PREFILTER_OFF" = 1 ] && PREFILTER=0
 [ "$SKIP_NON_TD_FLAG" = 1 ] && SKIP_NON_TD=1
+# FETCH_BATCH is the folded name (finish strips _FLAG), initialized to 0 above.
 
 # ---- operator switches -----------------------------------------------------
 case "$SLEEP_SEC" in
@@ -204,6 +219,14 @@ esac
 case "$MAX_FAILURES" in
   ''|*[!0-9]*) [ -z "$MAX_FAILURES" ] || { dfx::log::error "--max-failures needs a count"; usage; exit 2; } ;;
 esac
+# --fetch-batch records carry this batch's own invocation as `cmd` (one
+# python spawn per RUN, not per unit). Default mode never pays it.
+BATCH_CMD_JSON="[]"
+if [ "$FETCH_BATCH" = 1 ]; then
+  BATCH_CMD_JSON="$(dfx::done::command_json "$ORIG_SCRIPT" "${ORIG_ARGS[@]}" 2>/dev/null || printf '[]')"
+  [ -n "$BATCH_CMD_JSON" ] || BATCH_CMD_JSON="[]"
+fi
+
 if [ -n "$PROXY" ]; then
   # The cheap, adapter-agnostic way: every SDK here ultimately honours the
   # standard proxy variables (requests/urllib/yfinance/websocket clients).
@@ -414,6 +437,92 @@ fetch_expand_dates() {  # <date_args> <ftype> <exchange>
   esac
 }
 
+# Serve one date's symbols through ONE python process (--fetch-batch).
+#
+# Opt-in: the default path still runs one wrapper per symbol, and that remains
+# the checkpoint authority for every exit code. This mode exists because a
+# fresh process per unit re-imports pandas (~2s) and re-runs the adapter login
+# (baostock ~6.5s measured); one process per date pays that once.
+#
+# Protocol: `darwin-fetch --fetch-batch` reads `id|type|date|symbol` and
+# answers `id|exit_code|data_rel|manifest_rel|date_key|filename|elapsed_ms|
+# started_at|finished_at|error`. Pipe, not TAB: bash read collapses runs of
+# TAB (it is IFS whitespace), which would shift every field after an empty one.
+# Committing goes through dfx::done::commit_unit -- the same function the
+# wrapper uses -- so the records are byte-identical to the default path.
+#
+# Echoes "<units> <failures>" for the caller's counters.
+fetch_run_batch() {  # <src> <ftype> <date> <items...>
+  local src="$1" ftype="$2" date="$3"; shift 3
+  local slug="${date//[^0-9A-Za-z]/_}"
+  local in_file="$RESULTS_DIR/batch.${src}.${ftype}.${slug}.in"
+  local out_file="$RESULTS_DIR/batch.${src}.${ftype}.${slug}.out"
+  local log_file="$RESULTS_DIR/batch.${src}.${ftype}.${slug}.log"
+
+  local -a wanted=("$@")
+  if [ -n "$LIMIT_INNER" ] && [ "${#wanted[@]}" -gt "$LIMIT_INNER" ]; then
+    # limit-inner caps requests, so it has to trim the list BEFORE it is sent.
+    wanted=("${wanted[@]:0:$LIMIT_INNER}")
+  fi
+
+  : > "$in_file"
+  local item
+  for item in "${wanted[@]}"; do
+    printf '%s|%s|%s|%s\n' "$item" "$ftype" "$date" "$item" >> "$in_file"
+  done
+
+  local -a extra_args=()
+  [ "$OVERWRITE" -eq 1 ] && extra_args+=(--overwrite)
+  [ "$CSV" -eq 1 ] && extra_args+=(--csv)
+  [ "$DRY_RUN" -eq 1 ] && extra_args+=(--dry-run)
+
+  # shellcheck disable=SC2086  # $DARWIN_FETCHER_BIN is an intentional word list
+  $DARWIN_FETCHER_BIN --source "$src" --root "$ROOT" --fetch-batch \
+    "${extra_args[@]}" < "$in_file" > "$out_file" 2> "$log_file"
+  local service_rc=$?
+
+  local units=0 failures=0
+  if [ "$service_rc" -ne 0 ] || [ ! -s "$out_file" ]; then
+    # The service itself died: surface every unit as retryable and write no
+    # checkpoint (nothing proves a manifest exists).
+    dfx::log::error "FETCH-BATCH $src/$ftype@$date: service exit $service_rc, no results"
+    for item in "${wanted[@]}"; do
+      printf 'WRAPPER_RESULT\t3\tnone\t%s/%s@%s@%s\n' \
+        "$src" "$ftype" "$date" "$item" >> "$RESULTS_DIR/$src.agg"
+      units=$((units + 1))
+      failures=$((failures + 1))
+    done
+    echo "$units $failures"
+    return 3
+  fi
+
+  local id brc drel mrel dkey fname ms started finished err tag base manifest_abs res rc
+  while IFS='|' read -r id brc drel mrel dkey fname ms started finished err; do
+    [ -n "$id" ] || continue
+    tag="${src}/${ftype}@${date}@${id}"
+    base="$(dfx::done::base_path "$ROOT" "$src" "$ftype" "$dkey")"
+    manifest_abs="$ROOT/$mrel"
+    set +e
+    res="$(dfx::done::commit_unit "$ROOT" "$src" "$ftype" "$tag" "$base" "$fname" \
+      "$mrel" "$manifest_abs" "$drel" "$brc" "$started" "$finished" "${BATCH_CMD_JSON:-[]}" "$DRY_RUN")"
+    rc=$?
+    set -e
+    printf '%s\n' "$res" >> "$RESULTS_DIR/$src.agg"
+    case "$rc" in
+      5|6|8) : ;;                       # not a real run
+      *)
+        units=$((units + 1))
+        [ "$rc" -ne 0 ] && failures=$((failures + 1))
+        ;;
+    esac
+  done < "$out_file"
+
+  dfx::log "FETCH-BATCH $src/$ftype@$date: ${#wanted[@]} item(s), units=$units fail=$failures"
+  echo "$units $failures"
+  [ "$failures" -eq 0 ] || return 1
+  return 0
+}
+
 fetch_unit_handler() {  # <task_id> <task_line>
   local task_id="$1" line="$2"
   # Row: source|cat|type|date_args|item_args|exchange|loop. The loop name
@@ -461,6 +570,14 @@ fetch_unit_handler() {  # <task_id> <task_line>
       if [ -n "${RESULTS_DIR:-}" ] && [ -f "$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$date")" ]; then
         UNIT_PLAN="$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$date")"
       fi
+      # --fetch-batch: hand the whole date to one python process (opt-in).
+      if [ "$FETCH_BATCH" -eq 1 ] && [ "${#run_items[@]}" -gt 0 ]; then
+        local counts
+        counts="$(fetch_run_batch "$src" "$ftype" "$date" "${run_items[@]}")" || true
+        inner_cnt="${counts%% *}"
+        fail_cnt="${counts##* }"
+        [ "${inner_cnt:-0}" -gt 0 ] && date_hit=1
+      else
       for item in "${run_items[@]:-}"; do
         [ -n "$item" ] || continue
         fetch_run_unit "$src" "$ftype" "--date" "$date" "--${item_args#--}" "$item"
@@ -483,6 +600,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
           break
         fi
       done
+      fi
     fi
     if [ "$date_hit" -gt 0 ]; then
       outer_cnt=$((outer_cnt + 1))
@@ -501,7 +619,8 @@ fetch_unit_handler() {  # <task_id> <task_line>
 }
 export -f fetch_unit_handler
 export WRAPPER CONSUMER ROOT RESULTS_DIR OVERWRITE CSV DRY_RUN SYMBOLS_SPEC
-export LIMIT_OUTER LIMIT_INNER PREFILTER SKIP_NON_TD SLEEP_SEC MAX_FAILURES
+export LIMIT_OUTER LIMIT_INNER PREFILTER SKIP_NON_TD SLEEP_SEC MAX_FAILURES FETCH_BATCH
+export BATCH_CMD_JSON
 
 run_group() {  # <source>
   local src="$1" group_file="$RESULTS_DIR/$src.tasks"

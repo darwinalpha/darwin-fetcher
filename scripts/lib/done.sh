@@ -139,6 +139,72 @@ dfx::done::fail_count() {
 
 # Remove every checkpoint variant of one unit. With $2 (filename) only that
 # unit's records are removed; without it, every record in the directory.
+# Commit one fetch unit's checkpoint: a PURE function of (exit code, manifest).
+#
+# Extracted from fetch_wrapper.sh so the batch tier can commit units it fetched
+# in --fetch-batch mode without forking the checkpoint rules (the wrapper and
+# the batch must agree byte for byte on what a record looks like). Prints the
+# unit's WRAPPER_RESULT line and returns its exit code.
+#
+# <root> <source> <type> <unit_tag> <done_base> <filename> <manifest_rel>
+#   <manifest_abs> <data_rel> <exit_code> <started_at> <finished_at>
+#   <cmd_json> <dry_run>
+dfx::done::commit_unit() {
+  local root="$1" source="$2" ftype="$3" unit_tag="$4" base="$5" filename="$6"
+  local manifest_rel="$7" manifest_abs="$8" data_rel="$9" exit_code="${10}"
+  local started_at="${11}" finished_at="${12}" cmd_json="${13}" dry_run="${14:-0}"
+  local prefix="" rebuilt=0 rows="" status="" record_path=""
+
+  case "$exit_code" in
+    0)
+      rows="$(dfx::done::manifest_field "$manifest_abs" rows)"
+      prefix="$(dfx::done::prefix_for_exit 0 "$rows")"
+      ;;
+    6)
+      # Parquet existed from an earlier run: idempotent backfill. Only mark
+      # done. when the manifest proves a successful write.
+      status="$(dfx::done::manifest_field "$manifest_abs" status)"
+      if [ "$status" = "success" ] || [ "$status" = "empty" ]; then
+        rows="$(dfx::done::manifest_field "$manifest_abs" rows)"
+        prefix="$(dfx::done::prefix_for_exit 0 "$rows")"
+        dfx::log "BACKFILL ${unit_tag}: manifest verified, writing ${prefix}"
+        # The original batch invocation is unknowable from raw/manifest; mark
+        # this as a rebuild instead of attributing a stale cmd to the unit.
+        rebuilt=1
+        cmd_json="[]"
+        exit_code=0
+      else
+        dfx::log::warn "${unit_tag}: exit 6 without a success manifest"
+      fi
+      ;;
+    5) prefix="skip." ;;
+    130) prefix="" ;;              # interrupted: no record
+    *) prefix="fail." ;;
+  esac
+
+  if [ -n "$prefix" ] && [ "$dry_run" -eq 0 ]; then
+    record_path="$(dfx::done::write "$base" "$filename" "$prefix" "fetch" \
+      "$source" "$ftype" "$manifest_rel" "$manifest_abs" "$exit_code" \
+      "$started_at" "$finished_at" "$cmd_json" "$data_rel" "$rebuilt")"
+    dfx::log "DONE ${unit_tag}: ${prefix}"
+
+    # D25: fire-and-forget only on done. (normal 0 or exit-6 backfill).
+    # empty./fail./skip. and 130 never reach here; a disabled queue is a no-op.
+    if [ "$prefix" = "done." ] && [ -n "$record_path" ]; then
+      if [ "$rebuilt" -eq 1 ]; then
+        dfx::event::emit_done "$unit_tag" "backfill" "$record_path" \
+          "$manifest_abs" "$finished_at"
+      else
+        dfx::event::emit_done "$unit_tag" "fetch" "$record_path" \
+          "$manifest_abs" "$finished_at"
+      fi
+    fi
+  fi
+
+  echo -e "WRAPPER_RESULT\t${exit_code}\t${prefix:-none}\t${unit_tag}"
+  return "$exit_code"
+}
+
 # Fast, hash-free variant of is_processed for the batch pre-filter.
 #
 # Terminal rules match is_processed (skip. always; empty. only outside the run

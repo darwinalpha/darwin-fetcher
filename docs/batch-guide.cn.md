@@ -68,6 +68,11 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
   写 `task_id|source|type|args`，不落盘、不执行。`--print-tasks` 可直接查看
   任务列表（不会抓数据），便于离线核对过滤与日历展开是否正确。
 - 日期/symbol 展开规则见下表；循环类型缺 `--symbols` 时报错退出（exit 2）。
+- **批量执行（可选）**：`--fetch-batch` 把同一个日期的所有 symbol 交给**一个**
+  `darwin-fetch --fetch-batch` 进程处理（协议 `id|type|date|symbol` →
+  `id|exit_code|data_rel|...`），记录仍由 `dfx::done::commit_unit` 写，与默认路径
+  逐字节一致。收益来自把 pandas 导入与适配器登录摊到整批（实测 5 个单元
+  48.7s → 24.1s）。不加该旗标时行为与之前完全相同。
 
 ## 4. 单元展开规则（编排层）
 

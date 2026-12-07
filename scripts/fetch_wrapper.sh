@@ -196,59 +196,12 @@ set -e
 FINISHED_AT="$(dfx::now_iso)"
 
 # ---- 5. write the checkpoint: pure function of (exit code, manifest) ----
-PREFIX=""
-REBUILT=0
-case "$EXIT_CODE" in
-  0)
-    ROWS="$(dfx::done::manifest_field "$MANIFEST_ABS" rows)"
-    PREFIX="$(dfx::done::prefix_for_exit 0 "$ROWS")"
-    ;;
-  6)
-    # Parquet existed from an earlier run: idempotent backfill. Only mark
-    # done. when the manifest proves a successful write.
-    STATUS="$(dfx::done::manifest_field "$MANIFEST_ABS" status)"
-    if [ "$STATUS" = "success" ] || [ "$STATUS" = "empty" ]; then
-      ROWS="$(dfx::done::manifest_field "$MANIFEST_ABS" rows)"
-      PREFIX="$(dfx::done::prefix_for_exit 0 "$ROWS")"
-      dfx::log "BACKFILL ${UNIT_TAG}: manifest verified, writing ${PREFIX}"
-      # The original batch invocation is unknowable from raw/manifest; mark
-      # this as a rebuild instead of attributing a stale cmd to the unit.
-      REBUILT=1
-      CMD_JSON="[]"
-      EXIT_CODE=0
-    else
-      dfx::log::warn "${UNIT_TAG}: exit 6 without a success manifest"
-    fi
-    ;;
-  5)
-    PREFIX="skip."
-    ;;
-  130)
-    PREFIX=""   # interrupted: no record
-    ;;
-  *)
-    PREFIX="fail."
-    ;;
-esac
-
-if [ -n "$PREFIX" ] && [ "$DRY_RUN" -eq 0 ]; then
-  RECORD_PATH="$(dfx::done::write "$DONE_BASE" "$FILENAME" "$PREFIX" "fetch" \
-    "$SOURCE" "$FTYPE" "$MANIFEST_REL" "$MANIFEST_ABS" "$EXIT_CODE" \
-    "$STARTED_AT" "$FINISHED_AT" "$CMD_JSON" "$DATA_REL" "$REBUILT")"
-  dfx::log "DONE ${UNIT_TAG}: ${PREFIX}"
-
-  # D25: fire-and-forget only on done. (normal 0 or exit-6 backfill).
-  # empty./fail./skip. and 130 never reach here; disabled queue is a no-op.
-  if [ "$PREFIX" = "done." ] && [ -n "$RECORD_PATH" ]; then
-    if [ "$REBUILT" -eq 1 ]; then
-      dfx::event::emit_done "$UNIT_TAG" "backfill" "$RECORD_PATH" \
-        "$MANIFEST_ABS" "$FINISHED_AT"
-    else
-      dfx::event::emit_done "$UNIT_TAG" "fetch" "$RECORD_PATH" \
-        "$MANIFEST_ABS" "$FINISHED_AT"
-    fi
-  fi
-fi
-
-echo -e "WRAPPER_RESULT\t${EXIT_CODE}\t${PREFIX:-none}\t${UNIT_TAG}"
+# The rules live in lib/done.sh so the batch tier (--fetch-batch) commits
+# units with exactly the same code instead of a copy.
+set +e
+dfx::done::commit_unit "$ROOT" "$SOURCE" "$FTYPE" "$UNIT_TAG" "$DONE_BASE" \
+  "$FILENAME" "$MANIFEST_REL" "$MANIFEST_ABS" "$DATA_REL" "$EXIT_CODE" \
+  "$STARTED_AT" "$FINISHED_AT" "$CMD_JSON" "$DRY_RUN"
+EXIT_CODE=$?
+set -e
 exit "$EXIT_CODE"

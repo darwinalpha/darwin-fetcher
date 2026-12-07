@@ -2229,3 +2229,46 @@ skip-non-trading-day 周六跳过/不加 flag 照跑、proxy 导出到子进程�
 - `uv build` 已产出 `darwin_calendar-0.1.1-py3-none-any.whl`；`uv publish` 报
   `Missing credentials for https://upload.pypi.org/legacy/`（也没有 OIDC/受信发布环境）。
   需要 `UV_PUBLISH_TOKEN`（PyPI API token）或先在 CI 里配 trusted publishing。
+
+### 14.18 方案 A 骨架：`--fetch-batch`（一进程服务一个日期的全部 symbol）
+
+**背景**：`AdapterManager` 本来就按 `(source, key)` 缓存适配器实例（`get_adapter`），
+所以"每单元一次 login"完全是"一单元一进程"造成的。方案 A 让一个进程服务整个
+(source, type, date)，把 import 与登录摊薄，不改任何适配器。
+
+**形态（纯增量，默认不启用）**
+- `darwin-fetch --fetch-batch`：stdin 读 `id|type|date|symbol`，stdout 每单元一行
+  `id|exit_code|data_rel|manifest_rel|date_key|filename|elapsed_ms|started_at|finished_at|error`；
+  日志走 stderr/日志文件，stdout 只有协议。单单元路径 `run_fetch(args)` 行为不变，
+  只多了一个 `manager=` 关键字参数（默认 None → 照旧自建）。
+- `fetch_batch.sh --fetch-batch`：对每个日期一次调用，逐行读结果，然后用
+  **`dfx::done::commit_unit`** 写记录——这个函数是从 wrapper 里原样抽出来的
+  （`lib/done.sh`），wrapper 现在也调它，所以两条路径的记录**逐字节一致**，
+  checkpoint 规则只有一份。
+- 没启 `--fetch-batch` 时：`FETCH_BATCH=0`，代码路径与之前完全相同（有测试守着
+  "不加旗标仍然是每 symbol 一个 wrapper"）。
+
+**实测（baostock / stock_index_hist / 同一日期 / --dry-run，排除网络与落盘）**
+
+| 单元数 | 默认（每单元一 wrapper） | `--fetch-batch` |
+| --- | --- | --- |
+| 3 | 29.0 s | 15.3 s |
+| 5 | 48.7 s | 24.1 s |
+
+每单元边际成本 9.7 s → 4.4 s（省 ~5.3 s）。剩下的 4.4 s 里约 6 s 是 baostock 自己配的
+`rate_limit.interval`（同一天内的串行节流，两条路径都要付），所以真正的节省来自
+"登录 + 解释器启动"被摊到整批。
+
+**踩的两个坑**
+1. `set -u` + `export`：worker 是**新进程**（`export -f fetch_unit_handler`），
+   所以 `FETCH_BATCH` 与 `BATCH_CMD_JSON` 都必须 `export`，否则 handler 里
+   `unbound variable` 会让整批静默变成 other=。
+2. **不要用 TAB 当协议分隔符**：bash 的 `read` 把 TAB 当 IFS 空白，连续 TAB 会被
+   折叠，空字段（fail 单元的 data_rel/manifest_rel）会让后面所有字段左移——
+   记录写到了 `.../7/fail.S.json` 这种鬼路径。改成 `|`（也契合任务表的既有约定）。
+
+**尚未做（下一步）**
+- 跨 section 单元（daily/meta/snapshot）仍走每单元一 wrapper；它们一天只有 1 个单元，
+  批量意义不大，若要覆盖需要把 `--fetch-batch` 的粒度从"日期"提到"类型"。
+- 合批（一个 HTTP 请求带多个标的）属于 adapter 层（`collect_many`），需要逐源验证。
+- 常驻 daemon（方案 B）暂不做：`--fetch-batch` 已经覆盖 loop 类的主要收益。
