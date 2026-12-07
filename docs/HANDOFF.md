@@ -2301,3 +2301,44 @@ skip-non-trading-day 周六跳过/不加 flag 照跑、proxy 导出到子进程�
 
 **数据**：开发期数据不可信，已按用户要求清空 `data/{raw,done,clean,select,cache,queue}`
 （`data/logs` 保留），旧 `D_D` 目录不再存在，无需迁移。
+
+### 14.20 常驻 worker：架构不变，只把 wrapper 里的 python 调用换成请求
+
+**为什么不是"batch 直接调 python"**：那条路我做过一版，被否了——batch 的 A×B 循环
+调 wrapper，wrapper 负责断点；让 batch 直接调 python 并自己 commit，等于在 wrapper
+之外又造一个单元编排者，done 的决定权变成了两份。正确的位置是 **wrapper 与 python
+之间**：wrapper 逻辑、任务、产物都不变，只是"起一个进程"变成"问一个已经热着的进程"。
+
+**库侧（darwin-shell v0.2.0，可被 clean/select/derive 复用）**
+- `darwin_shell/worker_server.py`：通用请求循环，handler 用 `module:function` 注入，
+  与业务无关；spool 文件传输（`req/<id>.req` → `res/<id>.res`），不监听端口
+  （沙箱/CI 常禁）；先响应再消费请求、原子写；`--max-units/--max-age/--idle-timeout`
+  自回收。
+- `share/worker.sh`：`dsh::worker::start/request/stop/alive/base`；超时 7、handler
+  异常 8、worker 不在 9。
+- 坑：Windows 上 bash 的 `$!` 与 python 的 `os.getpid()` 不是同一套 pid，混用会让
+  存活检查永远为假（表现：start 成功、立刻"死"）。改为 launcher 写 `pid`、服务端写
+  `pid.python` 只作诊断。
+
+**fetcher 侧**
+- `darwin_fetcher/worker.py`：`handle(payload)` 支持 `resolve` / `fetch` 两个 op，
+  都走同一个 `run_fetch`，因此 worker 与一次性路径不会漂移。
+- **关键修复**：`run_fetch` 以前无条件 `manager.close()`，于是每单元都 logout
+  （baostock 实测 logout 1.68 s、下次还要再 login 1.46 s）。现在只有"自己创建的
+  manager"才关闭；借用来的（worker 传入）保持存活。
+- `fetch_wrapper.sh`：`DFX_WORKER_DIR/DFX_WORKER_NAME` 存在且 alive 时，resolve 与
+  fetch 都走请求；任何失败（超时/异常/worker 死）**回落到原来的一次性路径**并告警。
+- `fetch_batch.sh`：每个 source 组起停一个 worker（`WORKER=1` 默认，`--no-worker`
+  关闭，`DFX_FETCH_NO_WORKER=1` 供测试），起点失败只告警并回落；INT/TERM trap 也会
+  停 worker。`--fetch-batch` 那条错路径连同 python 侧实现已删除。
+
+**实测（baostock etf_daily，4 个日期，--dry-run）**
+| 模式 | 墙钟 |
+| --- | --- |
+| `--no-worker`（每单元一个 python） | 51.1 s |
+| worker（默认） | **40.1 s** |
+
+后台单测层面更明显：同一进程内连续三次 `fetch` 由 5.3 s → **0 ms**（第二次开始不再
+登录、不再关连接）。批处理端剩余的开销主要落在 wrapper 自身（bash+dsh ~3.4 s/单元，
+其中 `command_json` 0.38 s、`done::write` 0.30 s）与 spool 轮询（Git Bash 的
+`sleep 0.02` 实际 ~0.16 s）——这是下一步要压缩的地方，与 worker 无关。

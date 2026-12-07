@@ -104,135 +104,6 @@ def _fetch_error_label(exc: FetchError) -> str:
     return "FAIL"
 
 
-def _run_fetch_batch(
-    args: Dict[str, Any], *, source: str, manager: "AdapterManager | None" = None
-) -> int:
-    """Serve many units in ONE process (``--fetch-batch``, opt-in).
-
-    Protocol is TSV, mirroring ``--resolve-paths --items-stdin`` (a shell
-    helper, no JSON dependency on the caller side):
-
-        stdin   id | type | date | symbol | start | end
-        stdout  id | exit_code | data_rel | manifest_rel | date_key |
-                filename | elapsed_ms | started_at | finished_at | error
-
-    ``date`` is empty for range units (hist): the range IS their date
-    dimension, so it rides in ``start``/``end``.
-
-    Why ``|`` and not TAB: bash's ``read`` treats TAB as IFS whitespace and
-    collapses runs of it, so an empty field would shift every later field.
-
-    ``symbol`` may be empty (cross-section units). stdout carries the protocol
-    ONLY: anything a unit prints is diverted to stderr, and logging already
-    goes through the logger, so a caller can pipe the stream safely.
-
-    Why this exists: a fresh process per unit re-imports pandas (~2s) and
-    re-runs the adapter's login (baostock ~6.5s measured). One process per
-    (source, date) pays that once and reuses the manager's cached adapter,
-    which is exactly the process-lifetime cache darwin-collector already has.
-
-    A unit that fails stays a unit: FetchError maps to its own exit code, an
-    unexpected exception to EXIT_ERROR, and the loop continues. The shell still
-    derives done./empty./skip./fail. from (exit code, manifest), so checkpoint
-    ownership does not move.
-    """
-    import contextlib
-    import io
-    import time
-
-    config.load_config()
-    root = Path(args.get("root") or Path.cwd()).resolve()
-    # Windows text stdout would translate \n to \r\n and hand the shell a
-    # trailing CR on every protocol line.
-    sys.stdout.reconfigure(newline="\n")
-
-    if source not in config.sources():
-        LOG.error("Unsupported source: %s", source)
-        return EXIT_UNSUPPORTED
-
-    if manager is None:
-        from darwin_collector import AdapterManager
-
-        manager = AdapterManager()
-        _register_adapters(manager)
-
-    flags = {
-        key: args.get(key)
-        for key in ("overwrite", "dry-run", "csv", "outfile", "manifest")
-        if args.get(key) is not None
-    }
-
-    for raw in sys.stdin:
-        line = raw.rstrip("\r\n")
-        if not line.strip():
-            continue
-        fields = line.split("|")
-        while len(fields) < 6:
-            fields.append("")
-        unit_id, fetch_type, unit_date, unit_symbol, unit_start, unit_end = fields[:6]
-
-        unit_args: Dict[str, Any] = {
-            "source": source,
-            "type": fetch_type,
-            "root": str(root),
-            **flags,
-        }
-        if unit_date:
-            unit_args["date"] = unit_date
-        if unit_start:
-            unit_args["start-date"] = unit_start
-        if unit_end:
-            unit_args["end-date"] = unit_end
-        if unit_symbol:
-            unit_args["symbol"] = unit_symbol
-
-        started = time.monotonic()
-        started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        exit_code = EXIT_ERROR
-        error = ""
-        paths: Dict[str, Any] = {}
-        sink = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(sink):
-                exit_code = run_fetch(unit_args, manager=manager)
-            paths = _batch_unit_paths(
-                unit_args, source=source, fetch_type=fetch_type, root=root
-            )
-            error = str(paths.pop("error", "") or "")
-        except FetchError as exc:
-            exit_code = exit_code_for_exception(exc)
-            error = str(exc)
-        except Exception as exc:  # noqa: BLE001 - one unit must not kill the batch
-            LOG.error("batch unit %s failed: %s", unit_id or fetch_type, exc)
-            exit_code = EXIT_ERROR
-            error = str(exc)
-        elapsed_ms = int((time.monotonic() - started) * 1000)
-        finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-        diverted = sink.getvalue()
-        if diverted:
-            sys.stderr.write(diverted)
-        print(
-            "|".join(
-                [
-                    unit_id,
-                    str(exit_code),
-                    str(paths.get("data_path") or ""),
-                    str(paths.get("manifest_path") or ""),
-                    str(paths.get("date_key") or ""),
-                    str(paths.get("filename") or ""),
-                    str(elapsed_ms),
-                    started_at,
-                    finished_at,
-                    error.replace("|", "/").replace("\n", " "),
-                ]
-            ),
-            flush=True,
-        )
-
-    return EXIT_OK
-
-
 def _batch_unit_paths(
     args: Dict[str, Any], *, source: str, fetch_type: str, root: Path
 ) -> Dict[str, Any]:
@@ -295,9 +166,10 @@ def run_fetch(
     """Fetch one unit. ``manager`` lets a caller reuse one adapter set.
 
     A fresh ``AdapterManager`` caches its adapter instances (and therefore the
-    SDK login) for the life of the process; ``--fetch-batch`` passes its own so
-    a whole date's symbols share a single login. Single-unit callers pass
-    nothing and keep the original one-manager-per-process behaviour.
+    SDK login) for the life of the process; the resident worker passes its own
+    so every unit it serves shares one login. Single-unit callers pass nothing
+    and keep the original one-manager-per-process behaviour -- including the
+    teardown: a manager this call created is closed, a borrowed one is not.
     """
     started = datetime.now(timezone.utc)
     # Diagnostics below go through the leveled logger; make sure a console
@@ -316,13 +188,6 @@ def run_fetch(
         return EXIT_OK
 
     source = str(args.get("source") or "").lower()
-
-    if args.get("fetch-batch"):
-        # Opt-in multi-unit mode: one process serves every unit of a
-        # (source, date) -- or a whole source -- so the adapter instance (and
-        # its login) is created once instead of once per unit. The default
-        # single-unit path below is untouched.
-        return _run_fetch_batch(args, source=source, manager=manager)
 
     fetch_type = str(args.get("type") or "")
 
@@ -403,7 +268,7 @@ def run_fetch(
         # run that straddles local midnight still resolves to a single
         # {datex_c} directory and a single trading day.
         print(
-            "|".join(
+            "\t".join(
                 [
                     _rel(root, data_path),
                     _rel(root, manifest_path),
@@ -433,6 +298,7 @@ def run_fetch(
             "root", "outfile", "manifest", "resolve-paths", "list-types", "help",
         }
     }
+    owns_manager = manager is None
     if manager is None:
         manager = AdapterManager()
         _register_adapters(manager)
@@ -562,7 +428,12 @@ def run_fetch(
         LOG.error("FAIL fetch: %s: %s", type(exc).__name__, exc)
         return code
     finally:
-        manager.close()
+        # Only tear the adapters down when this call owns them. A caller that
+        # passes ``manager`` (the resident worker) keeps the adapter -- and its
+        # login -- alive across units; closing it here would make every unit
+        # pay a login *and* a logout (measured: 1.5 s + 1.7 s for baostock).
+        if owns_manager:
+            manager.close()
 
 
 __all__ = ["run_fetch", "resolve_paths", "_register_adapters"]

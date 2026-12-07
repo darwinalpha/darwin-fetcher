@@ -135,6 +135,10 @@ def env(tmp_path: Path, stub_bin: Path) -> dict:
     e = os.environ.copy()
     e["DARWIN_FETCHER_BIN"] = stub_bin.as_posix()
     e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
+    # These tests drive a stub CLI, so the resident worker (which runs the real
+    # darwin-fetch inside the python process) must stay off: its whole point is
+    # to avoid starting the CLI, which is exactly what the stub replaces.
+    e["DFX_FETCH_NO_WORKER"] = "1"
     return e
 
 
@@ -832,122 +836,21 @@ class TestBatch:
             "proxy=http://127.0.0.1:8118"
         )
 
-    def test_fetch_batch_serves_a_date_in_one_process(self, tmp_path, stub_bin, env):
-        """--fetch-batch: one python process per date, same records as the wrapper."""
+    def test_worker_start_failure_falls_back_to_one_process_per_unit(
+        self, tmp_path, stub_bin, env
+    ):
+        """A broken worker must not cost units: the wrapper path takes over."""
         root = tmp_path / "root"; root.mkdir()
-        r = run(
-            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
-            "--date", "2026-12-04", "--symbols", "AAA,BBB,CCC",
-            "--root", root.as_posix(), "--no-clean", "--fetch-batch", env=env,
-        )
-        assert r.returncode == 0, r.stderr + r.stdout
-        assert "SUMMARY source=baostock total=3 done=3 empty=0 skip=0 fail=0" in r.stderr
-        # One service call, not one per symbol.
-        assert len((root / ".stub_batches").read_text(encoding="utf-8").splitlines()) == 1
-        # The default per-unit wrapper never ran.
-        assert not (root / ".stub_calls").exists()
-        # Records are written by commit_unit, same as the wrapper path.
-        done_dir = root / "data/done/fetch/baostock/stock_index_single/20261204"
-        assert sorted(p.name for p in done_dir.glob("done.*.json")) == [
-            "done.AAA.json", "done.BBB.json", "done.CCC.json"
-        ]
-
-    def test_fetch_batch_commits_exit_codes_like_the_wrapper(self, tmp_path, stub_bin, env):
-        """A failed unit still gets a fail. record; the batch stays green."""
-        root = tmp_path / "root"; root.mkdir()
-        strict = tmp_path / "batch_fail.sh"
-        strict.write_text(
-            "#!/usr/bin/env bash\n"
-            'if [ "$1" = "--fetch-batch" ] || printf "%s " "$@" | grep -q -- "--fetch-batch"; then\n'
-            '  while IFS="|" read -r id type date sym start end; do\n'
-            '    [ -n "$id" ] || continue\n'
-            '    printf "%s|1|||20261204|%s|7|S|F|pboom\\n" "$id" "$id"\n'
-            "  done\n"
-            "  exit 0\n"
-            "fi\n"
-            "exit 0\n",
-            encoding="utf-8", newline="\n",
-        )
-        strict.chmod(0o755)
-        env["DARWIN_FETCHER_BIN"] = strict.as_posix()
-        r = run(
-            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
-            "--date", "2026-12-04", "--symbols", "AAA", "--root", root.as_posix(),
-            "--no-clean", "--fetch-batch", env=env,
-        )
-        assert r.returncode != 0, r.stderr + r.stdout
-        assert "SUMMARY source=baostock total=1 done=0 empty=0 skip=0 fail=1" in r.stderr
-        assert (root / "data/done/fetch/baostock/stock_index_single/20261204/fail.AAA.json").is_file()
-
-    def test_fetch_batch_is_opt_in(self, tmp_path, stub_bin, env):
-        """Without the flag the batch still spawns one wrapper per symbol."""
-        root = tmp_path / "root"; root.mkdir()
+        env.pop("DFX_FETCH_NO_WORKER", None)          # worker allowed
+        env["DFX_FETCH_WORKER_HANDLER"] = "no.such.module:handle"
         r = run(
             self.BATCH, "--source", "baostock", "--types", "stock_index_single",
             "--date", "2026-12-04", "--symbols", "AAA,BBB",
             "--root", root.as_posix(), "--no-clean", env=env,
         )
         assert r.returncode == 0, r.stderr + r.stdout
-        assert not (root / ".stub_batches").exists()
-        assert len((root / ".stub_calls").read_text(encoding="utf-8").splitlines()) == 2
-
-    def test_fetch_batch_serves_a_date_in_one_process(self, tmp_path, stub_bin, env):
-        """--fetch-batch: one python process per date, same records as the wrapper."""
-        root = tmp_path / "root"; root.mkdir()
-        r = run(
-            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
-            "--date", "2026-12-04", "--symbols", "AAA,BBB,CCC",
-            "--root", root.as_posix(), "--no-clean", "--fetch-batch", env=env,
-        )
-        assert r.returncode == 0, r.stderr + r.stdout
-        assert "SUMMARY source=baostock total=3 done=3 empty=0 skip=0 fail=0" in r.stderr
-        # One service call, not one per symbol.
-        assert len((root / ".stub_batches").read_text(encoding="utf-8").splitlines()) == 1
-        # The default per-unit wrapper never ran.
-        assert not (root / ".stub_calls").exists()
-        # Records are written by commit_unit, same as the wrapper path.
-        done_dir = root / "data/done/fetch/baostock/stock_index_single/20261204"
-        assert sorted(p.name for p in done_dir.glob("done.*.json")) == [
-            "done.AAA.json", "done.BBB.json", "done.CCC.json"
-        ]
-
-    def test_fetch_batch_commits_exit_codes_like_the_wrapper(self, tmp_path, stub_bin, env):
-        """A failed unit still gets a fail. record; the batch stays green."""
-        root = tmp_path / "root"; root.mkdir()
-        strict = tmp_path / "batch_fail.sh"
-        strict.write_text(
-            "#!/usr/bin/env bash\n"
-            'if [ "$1" = "--fetch-batch" ] || printf "%s " "$@" | grep -q -- "--fetch-batch"; then\n'
-            '  while IFS="|" read -r id type date sym start end; do\n'
-            '    [ -n "$id" ] || continue\n'
-            '    printf "%s|1|||20261204|%s|7|S|F|pboom\\n" "$id" "$id"\n'
-            "  done\n"
-            "  exit 0\n"
-            "fi\n"
-            "exit 0\n",
-            encoding="utf-8", newline="\n",
-        )
-        strict.chmod(0o755)
-        env["DARWIN_FETCHER_BIN"] = strict.as_posix()
-        r = run(
-            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
-            "--date", "2026-12-04", "--symbols", "AAA", "--root", root.as_posix(),
-            "--no-clean", "--fetch-batch", env=env,
-        )
-        assert r.returncode != 0, r.stderr + r.stdout
-        assert "SUMMARY source=baostock total=1 done=0 empty=0 skip=0 fail=1" in r.stderr
-        assert (root / "data/done/fetch/baostock/stock_index_single/20261204/fail.AAA.json").is_file()
-
-    def test_fetch_batch_is_opt_in(self, tmp_path, stub_bin, env):
-        """Without the flag the batch still spawns one wrapper per symbol."""
-        root = tmp_path / "root"; root.mkdir()
-        r = run(
-            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
-            "--date", "2026-12-04", "--symbols", "AAA,BBB",
-            "--root", root.as_posix(), "--no-clean", env=env,
-        )
-        assert r.returncode == 0, r.stderr + r.stdout
-        assert not (root / ".stub_batches").exists()
+        assert "WORKER start failed for baostock" in r.stderr
+        assert "SUMMARY source=baostock total=2 done=2" in r.stderr
         assert len((root / ".stub_calls").read_text(encoding="utf-8").splitlines()) == 2
 
     def test_locked_units_are_skips_not_failures(self, tmp_path, stub_bin, env):

@@ -597,7 +597,7 @@ provides-extras = ["test"]
 
 [[package]]
 name = "darwin-shell"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "../darwin-shell" }
 
 [package.metadata]

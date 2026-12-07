@@ -104,6 +104,26 @@ resolve_args=(--source "$SOURCE" --type "$FTYPE" --resolve-paths --root "$ROOT")
 [ -n "$START" ]  && resolve_args+=(--start-date "$START")
 [ -n "$END" ]    && resolve_args+=(--end-date "$END")
 
+# Resident worker (opt-in): when the batch started one for this source, both
+# the resolve and the fetch become requests to that warm process instead of a
+# fresh `python -m darwin_fetcher...` per unit. The wrapper keeps the
+# checkpoint logic unchanged; a worker that is missing, dies or times out
+# silently falls back to the one-shot path below.
+WORKER_READY=0
+if [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ]; then
+  if dfx::dsh::use worker >/dev/null 2>&1 \
+      && dsh::worker::alive "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR"; then
+    WORKER_READY=1
+  fi
+fi
+
+# One payload shape for both ops: op|source|type|date|symbol|board|start|end|root|ow|csv|dry
+worker_payload() {  # <op>
+  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$1" "$SOURCE" "$FTYPE" \
+    "$DATE" "$SYMBOL" "$BOARD" "$START" "$END" "$ROOT" \
+    "$OVERWRITE" "$CSV" "$DRY_RUN"
+}
+
 # B1: reuse the batch's resolve. --resolve-paths costs ~0.5s (interpreter +
 # config) per unit; the batch already ran it once for the whole item list, so a
 # loop run reads its own row instead of starting python again. Any mismatch
@@ -115,9 +135,22 @@ fi
 if [ -n "$PLAN_ROW" ]; then
   IFS=$'\t' read -r _plan_item DATA_REL MANIFEST_REL DATE_KEY FILENAME DATEX RESOLVED_DATE <<< "$PLAN_ROW"
 else
-  if ! resolved=$($DARWIN_FETCHER_BIN "${resolve_args[@]}" 2>/dev/null); then
-    echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"
-    exit 2
+  resolved=""
+  if [ "$WORKER_READY" -eq 1 ]; then
+    if ! dsh::worker::request "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" \
+        --payload "$(worker_payload resolve)" --timeout "${DFX_WORKER_TIMEOUT:-120}" \
+        --into resolved; then
+      # A worker that cannot answer must not fail the unit: degrade loudly and
+      # let the one-shot path below do the work.
+      dfx::log::warn "WORKER ${UNIT_TAG}: resolve request failed, falling back"
+      WORKER_READY=0
+    fi
+  fi
+  if [ "$WORKER_READY" -eq 0 ]; then
+    if ! resolved=$($DARWIN_FETCHER_BIN "${resolve_args[@]}" 2>/dev/null); then
+      echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"
+      exit 2
+    fi
   fi
   IFS=$'\t' read -r DATA_REL MANIFEST_REL DATE_KEY FILENAME DATEX RESOLVED_DATE <<< "$resolved"
 fi
@@ -190,8 +223,22 @@ fetch_args=(--source "$SOURCE" --type "$FTYPE" --root "$ROOT")
 STARTED_AT="$(dfx::now_iso)"
 dfx::log "RUN ${UNIT_TAG}"
 set +e
-$DARWIN_FETCHER_BIN "${fetch_args[@]}"
-EXIT_CODE=$?
+if [ "$WORKER_READY" -eq 1 ]; then
+  worker_rc=""
+  if dsh::worker::request "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" \
+      --payload "$(worker_payload fetch)" --timeout "${DFX_WORKER_TIMEOUT:-900}" \
+      --into worker_rc && [ -n "$worker_rc" ]; then
+    EXIT_CODE="$worker_rc"
+  else
+    dfx::log::warn "WORKER ${UNIT_TAG}: fetch request failed, falling back"
+    WORKER_READY=0
+    $DARWIN_FETCHER_BIN "${fetch_args[@]}"
+    EXIT_CODE=$?
+  fi
+else
+  $DARWIN_FETCHER_BIN "${fetch_args[@]}"
+  EXIT_CODE=$?
+fi
 set -e
 FINISHED_AT="$(dfx::now_iso)"
 
