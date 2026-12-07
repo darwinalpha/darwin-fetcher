@@ -79,6 +79,17 @@ def test_tail_marker_counts_as_complete_whatever_the_verdicts(root: Path):
     assert slice_gate.incomplete(root, "hist") == []
 
 
+def test_cross_section_clean_type_is_never_gated(tmp_path: Path):
+    """No loop func = written whole in one pass = nothing to wait for."""
+    # stk_fundamental is fed by a cross-section type (no loop).
+    target = _clean_dir(tmp_path, "stk_fundamental", "tushare", "20241204")
+    for path in target.glob("*.parquet"):
+        path.unlink()
+    (target / "20241204.parquet").write_bytes(b"x")
+    assert slice_gate.producers("stk_fundamental", "tushare") == []
+    assert slice_gate.incomplete(tmp_path, "hist") == []
+
+
 def test_no_fetch_bookkeeping_passes_through(root: Path):
     """Fixtures / manual clean runs have no done tree: judge nothing."""
     assert slice_gate.incomplete(root, "hist") == []

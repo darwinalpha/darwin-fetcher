@@ -24,6 +24,7 @@ import pandas as pd
 import pytest
 
 from darwin_fetcher.derive import (
+    DeriveSkipError,
     DeriveConfigError,
     FormulaError,
     compile_formula,
@@ -315,21 +316,26 @@ class TestDeriveEndToEnd:
         with pytest.raises(DeriveConfigError):
             derive(bad, "20261203", select_tree)
 
-    def test_missing_lag1_files_raise_formula_error(self, select_tree: Path):
-        """No t-1 select output at all -> lag-1 deps align to empty frames.
+    def test_missing_lag1_files_are_a_skipped_gap(self, select_tree: Path):
+        """No t-1 select output -> GAP, skip (exit 5), not a formula failure.
 
-        old-fetch's _align_deps returns a column-less frame for an absent dep,
-        so `_deps["ct@lag1"]["field"]` raises KeyError and the stage reports a
-        formula failure (exit 1, retriable). `on_prev_missing` does not invent
-        NaN columns; it only documents that a missing t-1 leaves the unit
-        underivable that day. The engine must reproduce exactly this.
+        Deliberate change from old-fetch (which let the KeyError surface as a
+        formula failure): a missing t-1 means some earlier day was never
+        selected -- its fetch/clean/slice has not finished -- so the unit is
+        "not derivable *yet*", not broken. Skipping keeps the batch moving and
+        the date is recomputed by itself once the gap is filled (the input
+        fingerprint changes). The message names the missing tables so the
+        operator sees which day to backfill.
         """
         import shutil
 
         shutil.rmtree(select_tree / "20261202")
-        with pytest.raises(FormulaError) as excinfo:
+        with pytest.raises(DeriveSkipError) as excinfo:
             derive(dict(STK_CLOSE_CONTRACT), "20261203", select_tree)
-        assert "stk_ohlcv@lag1" in str(excinfo.value)
+        message = str(excinfo.value)
+        assert "GAP" in message
+        assert "stk_ohlcv@lag1" in message
+        assert "20261202" in message
 
     def test_partial_symbol_missing_in_lag1_yields_nan_and_flag(self, select_tree: Path):
         """A lag-1 file exists but lacks one symbol -> that row is NaN + flagged.

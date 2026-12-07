@@ -202,18 +202,31 @@ class TestSelectBatchDiff:
         assert "SUMMARY (select) total=1 done=0 empty=0 skip=0 fail=1 other=0" in r.stderr
         assert (root / "data/done/select/20261123/fail.stk_ohlcv.json").is_file()
 
-    def test_exit7_quarantines_ct(self, tmp_path, env):
+    def test_exit7_is_per_date_not_per_ct(self, tmp_path, env):
+        """A corrupt (source, date_key) must not cancel the ct's other dates."""
         root = tmp_path / "root"; root.mkdir()
         make_clean_tree(root, "stk_ohlcv", ["20261123", "20261124", "20261125"])
         env["STUB_SELECT_EXIT"] = "7"
-        # jobs=1 so the quarantine (written after the first failure) is
-        # observed by the remaining dates instead of racing parallel workers
         r = run(SELECT_BATCH, "--clean-type", "stk_ohlcv", "--jobs", "1",
                 "--root", root.as_posix(), env=env)
         assert r.returncode == 1, r.stderr  # fail records were written
-        assert "quarantined ct" in r.stderr
+        assert "CACHE-SKIPPED stk_ohlcv: 3 date(s) unusable" in r.stderr
+        assert "BREAKER" not in r.stderr          # 3 < default 5
         calls = (root / ".stub_select_calls").read_text(encoding="utf-8").splitlines()
-        assert len(calls) == 1  # only the newest date ran before the quarantine
+        assert len(calls) == 3                    # every date was attempted
+
+    def test_consecutive_cache_failures_trip_the_breaker(self, tmp_path, env):
+        """N in a row means the ct's cache as a whole is broken: stop it."""
+        root = tmp_path / "root"; root.mkdir()
+        make_clean_tree(root, "stk_ohlcv", ["20261123", "20261124", "20261125"])
+        env["STUB_SELECT_EXIT"] = "7"
+        r = run(SELECT_BATCH, "--clean-type", "stk_ohlcv", "--jobs", "1",
+                "--max-cache-fails", "2",
+                "--root", root.as_posix(), env=env)
+        assert r.returncode == 1, r.stderr
+        assert "BREAKER tripped for: stk_ohlcv" in r.stderr
+        calls = (root / ".stub_select_calls").read_text(encoding="utf-8").splitlines()
+        assert len(calls) == 2                    # third date skipped by the breaker
 
 
 class TestDeriveBatch:

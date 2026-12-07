@@ -540,6 +540,24 @@ def derive(
 
     # 3. load deps + pick base.
     deps_df, deps_info = _load_deps(deps, trade_date, prev_date, select_base, warnings)
+
+    # A t-1 input that should exist but has no rows is a *gap*, not a formula
+    # bug: some earlier day was never selected (its fetch/clean/slice never
+    # finished). Skip the unit so the batch keeps going, and say which table is
+    # missing -- when the gap is later filled the fingerprint changes and this
+    # date is recomputed by itself.
+    if prev_date is not None:
+        gaps = [
+            key
+            for key, info in deps_info.items()
+            if key.endswith("@lag1") and not info.get("rows")
+        ]
+        if gaps:
+            raise DeriveSkipError(
+                f"{contract.get('clean_type', '?')} @ {trade_date}: GAP -- t-1 "
+                f"({prev_date}) has no rows for {', '.join(gaps)}"
+            )
+
     base, base_key = _pick_base(deps, deps_df)
     if base is None or base.empty:
         raise DeriveSkipError(

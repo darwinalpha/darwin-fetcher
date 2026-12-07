@@ -66,6 +66,7 @@ dfx::cli::value select_batch date --into DATES_SPEC --help 'Run dates'
 dfx::cli::value select_batch start-date --into START_DATE --help 'Range start'
 dfx::cli::value select_batch end-date --into END_DATE --help 'Range end'
 dfx::cli::value select_batch limit --into LIMIT --help 'Unit cap'
+dfx::cli::value select_batch max-cache-fails --into MAX_CACHE_FAILS --help 'Consecutive slice-cache failures before a ct is skipped (default 5)'
 dfx::cli::value select_batch jobs --into JOBS --help 'Parallel source groups'
 dfx::cli::value select_batch root --into ROOT --help 'Project root'
 dfx::cli::flag  select_batch all --into ALL_FLAG --help 'Reselect fresh units'
@@ -208,16 +209,26 @@ fi
 # max-failures so one broken unit cannot abort the sweep. A ct that exits 7
 # (slice cache unavailable) is quarantined: the rest of that ct's dates skip
 # this batch instead of hammering the same wall one by one.
-CT_QUARANTINE="$RESULTS_DIR/ct_quarantine.txt"
-: > "$CT_QUARANTINE"
+# Slice-cache failures are handled per DATE, not per clean type: a corrupt
+# (source, date_key) directory says nothing about the other dates of the same ct,
+# and blacklisting the whole ct turned "3 dates unsupported" into "0 dates
+# processed". What still needs a guard is hammering the same wall: after
+# MAX_CACHE_FAILS consecutive exit-7 units of one ct we stop that ct for the run.
+# (unsliced dirs are not failures at all -- they are excluded, see selector.)
+CACHE_SKIPS="$RESULTS_DIR/cache_skips.txt"    # ct	date	detail
+CT_BREAKER="$RESULTS_DIR/ct_breaker.txt"      # cts stopped by the breaker
+CT_CACHE_LOG="$RESULTS_DIR/ct_cache_log.txt"  # ct	ok|fails, append-only
+: > "$CACHE_SKIPS"; : > "$CT_BREAKER"; : > "$CT_CACHE_LOG"
+# Consecutive exit-7 units of one ct before the breaker stops that ct.
+MAX_CACHE_FAILS="${MAX_CACHE_FAILS:-5}"
 
 select_unit_handler() {  # <task_id> <task_line>
   local task_id="$1" line="$2"
   local d ct m extra_args=()
   IFS=$'\t' read -r d ct m <<< "$line"
 
-  if grep -qxF "$ct" "$CT_QUARANTINE" 2>/dev/null; then
-    dfx::log::debug "SKIP ${ct}@${d}: ct quarantined (cache unavailable)"
+  if grep -qxF "$ct" "$CT_BREAKER" 2>/dev/null; then
+    dfx::log::debug "SKIP ${ct}@${d}: ct stopped by the cache-failure breaker"
     return 5
   fi
 
@@ -234,23 +245,35 @@ select_unit_handler() {  # <task_id> <task_line>
   local rc=$?
 
   if [ "$rc" -eq 7 ]; then
-    printf '%s\n' "$ct" >> "$CT_QUARANTINE"
     # The engine names the culprits ("... cache: <source>/<date_key> ..."), so
-    # surface them here instead of a bare "cache unavailable": the operator
-    # needs to know which date_key to fix, not just which clean type.
+    # the summary can say which date_key to fix instead of which ct to blame.
     local missing=""
     missing="$(grep -a -m1 "no usable time-slice cache" "$out" 2>/dev/null \
       | sed -E 's/.*cache: //; s/ -- run .*//')"
-    if [ -n "$missing" ]; then
-      dfx::log::warn "QUARANTINE ${ct}: slice cache unavailable (exit 7) for ${missing}; skipping this ct's remaining dates -- run scripts/utils/slice_hist.sh --clean_type $ct first"
+    printf '%s\t%s\t%s\n' "$ct" "$d" "${missing:-cache broken}" >> "$CACHE_SKIPS"
+    printf '%s\tfails\n' "$ct" >> "$CT_CACHE_LOG"
+
+    # Breaker: N consecutive exit-7 of the same ct. Consecutive matters -- a few
+    # scattered failures are local damage and the remaining dates are still
+    # worth running; a run of them means the ct's cache as a whole is broken.
+    local streak
+    streak="$(awk -F'\t' -v want="$ct" '
+      { if ($1 == want) { if ($2 == "fails") n++; else n = 0 } }
+      END { print n + 0 }' "$CT_CACHE_LOG")"
+    if [ "$streak" -ge "$MAX_CACHE_FAILS" ]; then
+      printf '%s\n' "$ct" >> "$CT_BREAKER"
+      dfx::log::warn "BREAKER ${ct}: ${streak} consecutive slice-cache failures -- skipping this ct's remaining dates (run scripts/utils/slice_hist.sh --clean_type $ct first)"
     else
-      dfx::log::warn "QUARANTINE ${ct}: slice cache unavailable (exit 7); skipping this ct's remaining dates -- run scripts/utils/slice_hist.sh --clean_type $ct first"
+      dfx::log::warn "CACHE-FAIL ${ct}@${d}: ${missing:-slice cache broken} -- continuing (${streak}/${MAX_CACHE_FAILS} before the breaker trips)"
     fi
+  else
+    # Any other verdict (done/empty/skip) resets the consecutive counter.
+    [ "$rc" -ne 7 ] && printf '%s\tok\n' "$ct" >> "$CT_CACHE_LOG"
   fi
   return "$rc"
 }
 export -f select_unit_handler
-export WRAPPER ROOT ALL DRY_RUN RESULTS_DIR CT_QUARANTINE
+export WRAPPER ROOT ALL DRY_RUN RESULTS_DIR CACHE_SKIPS CT_BREAKER CT_CACHE_LOG MAX_CACHE_FAILS
 
 if [ "$CHECK" -eq 0 ]; then
 if [ "$UNITS" -eq 0 ]; then
@@ -298,11 +321,22 @@ done
 dfx::stats::summary "(select)" "$UNITS" "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER"
 [ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
 
-# Surface quarantined cts (slice cache unavailable).
-if [ -s "$CT_QUARANTINE" ]; then
-  bad_cts="$(sort -u "$CT_QUARANTINE" | paste -sd, -)"
-  dfx::log::error "quarantined ct (slice cache unavailable, exit 7): $bad_cts"
-  dfx::log::error "fix: scripts/utils/slice_hist.sh --clean_type $bad_cts --mode all, then re-run this batch"
+# Slice-cache failures: one line per ct listing the affected dates, so the
+# operator sees the real scope (a few dates) instead of "the whole ct failed".
+if [ -s "$CACHE_SKIPS" ]; then
+  awk -F'\t' '
+    { dates[$1] = (dates[$1] == "" ? $2 : dates[$1] "," $2); n[$1]++ }
+    END { for (ct in dates) printf "%s\t%d\t%s\n", ct, n[ct], dates[ct] }
+  ' "$CACHE_SKIPS" | sort | while IFS=$'\t' read -r ct n dates; do
+    shown="$(printf '%s' "$dates" | cut -d, -f1-5)"
+    extra=""
+    [ "$n" -gt 5 ] && extra=" (+$((n - 5)) more)"
+    dfx::log::warn "CACHE-SKIPPED ${ct}: ${n} date(s) unusable -- ${shown}${extra}"
+  done
+  dfx::log::warn "fix: scripts/utils/slice_hist.sh --clean_type <ct> --mode all, then re-run this batch"
+fi
+if [ -s "$CT_BREAKER" ]; then
+  dfx::log::error "BREAKER tripped for: $(sort -u "$CT_BREAKER" | paste -sd, -) (>=${MAX_CACHE_FAILS} consecutive cache failures)"
 fi
 
 if [ "$WORKER_RC" -ne 0 ] || [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then

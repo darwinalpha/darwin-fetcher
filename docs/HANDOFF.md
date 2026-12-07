@@ -2687,3 +2687,23 @@ domain 从"区间内多个交易日"缩成"一天"。因此：
 - 收尾时按 ct 汇总打印"哪些 date_key 因缓存损坏被跳过"（每 ct 一条 WARN，不刷屏）；
 - 保留熔断，但改成阈值：同一 ct 连续 N 次（如 5）exit 7 才停它——既挡住撞墙，又不
   因为单点损坏放弃整轮。
+
+### 15.13 闸门判据改为"该 type 有 loop func"；缓存失败按日期处理；t-1 缺口降级（2026-12-08）
+
+1. **闸门判据**：只看 producer **有没有 `loop`**。有 loop 才会"一天 N 个 symbol 文件"，
+   才可能出现"半市场"；截面类型（无 loop）一次写完整天，没有可等待的状态，也就没有
+   marker 可查。`slice_gate.producers()` 因此先过滤 `type_config(...).get("loop")`。
+   ——比原来"映射到该 clean type 的 fetch 类型"更本质，也解释了为什么 daily 永远不需要 gate。
+
+2. **缓存失败不再拉黑整个 ct**：`exit 7`（缓存损坏）按**日期**处理——
+   - 单元照常记 other/fail，批处理继续下一个日期；
+   - 收尾按 ct 汇总一行 `CACHE-SKIPPED <ct>: N date(s) unusable -- <前5个 date_key>`；
+   - **有界熔断**：同一 ct **连续** `--max-cache-fails`（默认 5）次 exit 7 才停该 ct，
+     并打 `BREAKER tripped for: <ct>`。"连续"是关键：散布的失败是局部损坏，值得继续；
+     连续的失败说明整 ct 缓存坏了。任何非 7 的结论都会重置计数。
+
+3. **派生 t-1 缺口降级为 skip（GAP）**：`prev_date` 存在但其 select 输出为空/缺失时，
+   以前会以 `FormulaError`（exit 1）失败；现在抛 `DeriveSkipError`（exit 5）并写明
+   `GAP -- t-1 (D) has no rows for <ct>@lag1`。理由：那不是公式错误，是**某天没被
+   select 过**（fetch/clean/slice 尚未完成）；跳过让批次继续，补齐后 fingerprint 变化
+   会自动重算。这是相对 old-fetch 的**有意偏离**（旧行为是公式失败），已在测试注释里写明。

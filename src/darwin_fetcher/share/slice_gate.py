@@ -59,13 +59,21 @@ def _iter_clean_dirs(clean_base: Path, mode: str) -> Iterator[Candidate]:
 
 
 def producers(clean_type: str, source: str) -> list[str]:
-    """Fetch types that *can* map to this clean type for this source."""
+    """Loop-driven fetch types that can map to this clean type for this source.
+
+    Only a loop type writes N symbol files for one date dimension, and only such
+    a group can be "partially downloaded". A cross-section type (no ``loop``)
+    writes its whole day in one file, so there is nothing to wait for and no
+    marker to look for -- that is the gate criterion: **has a loop func**.
+    """
     from .. import config
 
     config.load_config()
     found: list[str] = []
     for fetch_type in config.list_types(source):
         try:
+            if not config.type_config(source, fetch_type).get("loop"):
+                continue
             mapped = config.clean_map_for(source, fetch_type)
         except Exception:  # noqa: BLE001 - a broken type must not gate others
             continue
@@ -101,7 +109,9 @@ def incomplete(root: Path, mode: str, clean_types: set[str] | None = None) -> li
         if clean_types and candidate.clean_type not in clean_types:
             continue
         ftypes = producers(candidate.clean_type, candidate.source)
-        if not ftypes:  # nothing declares this clean type: judge nothing
+        if not ftypes:
+            # No loop type feeds this clean type: it is written whole in one
+            # pass, so there is no "half a market" state to guard against.
             continue
         # Only the producers that actually ran for this date_key matter: a
         # clean type can be fed by several fetch types (stk_ohlcv <- stock_daily
