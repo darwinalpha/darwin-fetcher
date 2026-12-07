@@ -235,7 +235,17 @@ select_unit_handler() {  # <task_id> <task_line>
 
   if [ "$rc" -eq 7 ]; then
     printf '%s\n' "$ct" >> "$CT_QUARANTINE"
-    dfx::log::warn "QUARANTINE ${ct}: slice cache unavailable (exit 7); skipping this ct's remaining dates -- run scripts/utils/slice_hist.sh --clean_type $ct first"
+    # The engine names the culprits ("... cache: <source>/<date_key> ..."), so
+    # surface them here instead of a bare "cache unavailable": the operator
+    # needs to know which date_key to fix, not just which clean type.
+    local missing=""
+    missing="$(grep -a -m1 "no usable time-slice cache" "$out" 2>/dev/null \
+      | sed -E 's/.*cache: //; s/ -- run .*//')"
+    if [ -n "$missing" ]; then
+      dfx::log::warn "QUARANTINE ${ct}: slice cache unavailable (exit 7) for ${missing}; skipping this ct's remaining dates -- run scripts/utils/slice_hist.sh --clean_type $ct first"
+    else
+      dfx::log::warn "QUARANTINE ${ct}: slice cache unavailable (exit 7); skipping this ct's remaining dates -- run scripts/utils/slice_hist.sh --clean_type $ct first"
+    fi
   fi
   return "$rc"
 }
