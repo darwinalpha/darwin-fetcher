@@ -12,7 +12,22 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from darwin_fetcher import selector
+from darwin_fetcher import config, selector
+
+
+def test_build_policy_uses_arbitration_config(monkeypatch):
+    monkeypatch.setattr(config, "select_tolerance", lambda: {"abs": 0.02, "rel": 0.002})
+    monkeypatch.setattr(config, "select_on_conflict", lambda: "null_if_conflict")
+    monkeypatch.setattr(config, "select_intra_penalty", lambda: 0.75)
+    monkeypatch.setattr(config, "select_min_lineages_for_consensus", lambda: 3)
+
+    policy = selector._build_policy("stk_ohlcv")
+
+    assert policy.on_conflict == "null_if_conflict"
+    assert policy.tolerance.abs == 0.02
+    assert policy.tolerance.rel == 0.002
+    assert policy.intra_penalty == 0.75
+    assert policy.min_lineages_for_consensus == 3
 
 
 def _touch(path: Path) -> Path:

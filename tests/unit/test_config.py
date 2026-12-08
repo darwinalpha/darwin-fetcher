@@ -313,6 +313,41 @@ def test_app_storage_paths_and_env_override(monkeypatch):
     assert config.setting("selector.storage.cache_dir") == "sandbox-data/cache"
 
 
+def test_selector_arbitration_is_grouped_and_complete():
+    arbitration = config.select_arbitration_config()
+    assert set(arbitration) >= {
+        "help",
+        "source_priority",
+        "on_conflict",
+        "weights",
+        "tolerance",
+        "intra_penalty",
+        "min_lineages_for_consensus",
+    }
+    assert config.setting("selector.filters.exclude_clean_types") == ["stk_xm"]
+    assert config.select_excluded_clean_types() == ["stk_xm"]
+    assert config.select_source_priority() == [
+        "tushare",
+        "baostock",
+        "ftshare",
+        "tickflow",
+        "ohlcvault",
+        "massive",
+        "finzdata",
+        "yfinance",
+        "zzshare",
+        "fuyao",
+    ]
+    assert config.select_on_conflict() == "take_priority_and_flag"
+    assert config.select_tolerance() == {"abs": 0.01, "rel": 0.0001}
+    assert config.select_intra_penalty() == 0.5
+    assert config.select_min_lineages_for_consensus() == 2
+    # No flat leftovers: all arbitration knobs live under one group.
+    assert config.setting("selector.source_priority") is None
+    assert config.setting("selector.weights") is None
+    assert config.setting("selector.on_conflict") is None
+
+
 def test_dump_config_export_honours_env():
     env = os.environ.copy()
     env["DFX_DATA_DIR"] = "exported-data"

@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 from darwin_config import add_config, get_config, init_config
 
 from .constants import CONFIG_DIR
+from .errors import ConfigError
 
 # Files that declare an in-file ``mount`` and therefore must go through
 # add_config(), in dependency order. Per-source files are globbed (below): each
@@ -300,9 +301,28 @@ def select_storage_config() -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def select_arbitration_config() -> Dict[str, Any]:
+    """Return the cross-source arbitration block from ``selector.json``."""
+    value = get_config("selector.arbitration") or {}
+    return value if isinstance(value, dict) else {}
+
+
+def _select_number(path: str, cast: Any) -> Optional[Any]:
+    """Read one optional numeric arbitration knob, rejecting bad values loudly."""
+    value = get_config(path)
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ConfigError(f"{path} must be a number, got {value!r}")
+    try:
+        return cast(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"{path} must be a number, got {value!r}") from exc
+
+
 def select_source_priority() -> List[str]:
-    """Return the configured cross-source priority order."""
-    value = get_config("selector.source_priority") or []
+    """Return the configured cross-source priority order (a weight ladder)."""
+    value = select_arbitration_config().get("source_priority") or []
     return [str(name) for name in value] if isinstance(value, list) else []
 
 
@@ -312,7 +332,7 @@ def select_source_weights() -> Dict[str, float]:
     darwin-merger ranks candidate value groups by independent-lineage support
     and effective weight; a source's default weight is the frame weight.
     """
-    value = get_config("selector.weights") or {}
+    value = select_arbitration_config().get("weights") or {}
     if not isinstance(value, dict):
         return {}
     weights: Dict[str, float] = {}
@@ -326,7 +346,7 @@ def select_source_weights() -> Dict[str, float]:
 
 def select_tolerance() -> Dict[str, float]:
     """Return the value-equality tolerance (abs / rel) for merge arbitration."""
-    value = get_config("selector.tolerance") or {}
+    value = select_arbitration_config().get("tolerance") or {}
     if not isinstance(value, dict):
         return {}
     tolerance: Dict[str, float] = {}
@@ -339,9 +359,41 @@ def select_tolerance() -> Dict[str, float]:
     return tolerance
 
 
+def select_on_conflict() -> str:
+    """Return the darwin-merger conflict strategy name (empty means default)."""
+    value = select_arbitration_config().get("on_conflict")
+    return str(value) if value is not None else ""
+
+
+def select_intra_penalty() -> Optional[float]:
+    """Return the effective-weight factor applied to intra-source conflicts."""
+    return _select_number("selector.arbitration.intra_penalty", float)
+
+
+def select_min_lineages_for_consensus() -> Optional[int]:
+    """Return the minimum independent lineages for a ``high`` confidence cell."""
+    raw = get_config("selector.arbitration.min_lineages_for_consensus")
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool) or (
+        isinstance(raw, float) and not raw.is_integer()
+    ):
+        raise ConfigError(
+            "selector.arbitration.min_lineages_for_consensus must be an integer, "
+            f"got {raw!r}"
+        )
+    try:
+        return int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(
+            "selector.arbitration.min_lineages_for_consensus must be an integer, "
+            f"got {raw!r}"
+        ) from exc
+
+
 def select_excluded_clean_types() -> List[str]:
     """Return clean types the select stage refuses (not consumed by trade date)."""
-    value = get_config("selector.exclude_clean_types") or []
+    value = get_config("selector.filters.exclude_clean_types") or []
     if isinstance(value, str):
         return [item.strip() for item in value.split(",") if item.strip()]
     return [str(name) for name in value] if isinstance(value, list) else []
@@ -426,9 +478,13 @@ __all__ = [
     "clean_field_rules",
     "clean_storage_config",
     "select_storage_config",
+    "select_arbitration_config",
     "select_source_priority",
     "select_source_weights",
     "select_tolerance",
+    "select_on_conflict",
+    "select_intra_penalty",
+    "select_min_lineages_for_consensus",
     "select_excluded_clean_types",
     "select_contract",
     "list_select_types",

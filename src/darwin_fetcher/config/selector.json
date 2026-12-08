@@ -49,25 +49,36 @@
     "done_dir": "${root.storage.done_root}/select",
     "cache_dir": "${root.storage.data}/cache"
   },
-  "exclude_clean_types": [
-    "stk_xm"
-  ],
-  "_exclude_help": "不按交易日消费 / 不走时间切片缓存的类型，select 直接拒绝（exit 2）。stk_xm（1m/5m 分钟级）待重写 clean 流程后再评估。",
-  "source_priority": [
-    "tushare",
-    "baostock",
-    "ftshare",
-    "tickflow",
-    "ohlcvault"
-  ],
-  "on_conflict": "take_priority_and_flag",
-  "_on_conflict_help": "冲突策略：take_priority 取优先值静默 / take_priority_and_flag 取优先值+标记 / null_if_conflict 冲突置空。裁决口径为 darwin-merger 的加权证据语义。",
-  "weights": {},
-  "_weights_help": "按源覆盖默认权重（默认 1.0）。darwin-merger 按独立血缘数 + 有效权重排序候选值组。",
-  "tolerance": {
-    "abs": 0.01,
-    "rel": 0.0001
+  "filters": {
+    "help": "select 输入过滤。exclude_clean_types 中的类型不按交易日消费 / 不走时间切片缓存，select 直接拒绝（exit 2）。stk_xm（1m/5m 分钟级）待重写 clean 流程后再评估。",
+    "exclude_clean_types": [
+      "stk_xm"
+    ]
   },
-  "intra_penalty": 0.5,
-  "min_lineages_for_consensus": 2
+  "arbitration": {
+    "help": "跨源裁决口径。darwin-merger 按独立血缘数 + 有效权重排序候选值组；source_priority 是权重阶梯而非硬顺序。",
+    "source_priority": [
+      "tushare",
+      "baostock",
+      "ftshare",
+      "tickflow",
+      "ohlcvault",
+      "massive",
+      "finzdata",
+      "yfinance",
+      "zzshare",
+      "fuyao"
+    ],
+    "_source_priority_help": "与 fetcher.sources 对齐：保留原有五源的相对顺序，新增源按 fetcher.sources 顺序追加。未列出的源权重为 1.0。",
+    "on_conflict": "take_priority_and_flag",
+    "_on_conflict_help": "冲突策略：take_priority 取优先值静默 / take_priority_and_flag 取优先值+标记 / null_if_conflict 冲突置空。",
+    "weights": {},
+    "_weights_help": "按源覆盖默认权重（默认 1.0）。",
+    "tolerance": {
+      "abs": 0.01,
+      "rel": 0.0001
+    },
+    "intra_penalty": 0.5,
+    "min_lineages_for_consensus": 2
+  }
 }

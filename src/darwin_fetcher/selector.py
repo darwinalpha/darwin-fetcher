@@ -30,7 +30,7 @@ conflict by *strict priority order* (first non-null source wins). darwin-merger
 resolves it by *weighted evidence*: candidate value groups are ranked by
 independent-lineage support, then by effective weight. The difference is
 deliberate (user-approved): a value agreed on by several lower-priority sources
-can outvote a lone high-priority source. ``selector.source_priority`` is
+can outvote a lone high-priority source. ``selector.arbitration.source_priority`` is
 therefore read as a *weight ladder* rather than a hard order -- see
 ``_source_weights``.
 
@@ -184,12 +184,12 @@ def _load_contract(clean_type: str) -> Dict[str, Any]:
 
 
 def _source_weights() -> Dict[str, float]:
-    """Map ``selector.source_priority`` onto a weight ladder.
+    """Map ``selector.arbitration.source_priority`` onto a weight ladder.
 
     The library arbitrates by effective weight, so a bare priority list has to
     be expressed as numbers to keep its intent: the first entry gets the
-    highest weight, the last the lowest. ``selector.weights`` overrides
-    individual sources; any source absent from both lists weighs 1.0.
+    highest weight, the last the lowest. ``selector.arbitration.weights``
+    overrides individual sources; any source absent from both lists weighs 1.0.
     """
     priority = config.select_source_priority()
     weights: Dict[str, float] = {}
@@ -203,9 +203,9 @@ def _source_weights() -> Dict[str, float]:
 def _build_policy(clean_type: str) -> MergePolicy:
     """Build the merge policy from ``selector.json``.
 
-    ``tolerance`` is the value-equality tolerance; ``on_conflict`` is passed
-    through to the library, which accepts the same three strategy names
-    old-fetch's ``selector.json`` declared.
+    Every knob comes from ``selector.arbitration``; unset knobs are omitted so
+    darwin-merger's own defaults apply. The library validates the numeric
+    ranges (``intra_penalty`` in (0, 1], consensus threshold >= 2).
     """
     tolerance = config.select_tolerance()
     kwargs: Dict[str, Any] = {}
@@ -214,9 +214,15 @@ def _build_policy(clean_type: str) -> MergePolicy:
             abs=float(tolerance.get("abs", Tolerance().abs)),
             rel=float(tolerance.get("rel", Tolerance().rel)),
         )
-    on_conflict = config.setting("selector.on_conflict")
+    on_conflict = config.select_on_conflict()
     if on_conflict:
-        kwargs["on_conflict"] = str(on_conflict)
+        kwargs["on_conflict"] = on_conflict
+    intra_penalty = config.select_intra_penalty()
+    if intra_penalty is not None:
+        kwargs["intra_penalty"] = intra_penalty
+    min_lineages = config.select_min_lineages_for_consensus()
+    if min_lineages is not None:
+        kwargs["min_lineages_for_consensus"] = min_lineages
     return MergePolicy(**kwargs)
 
 
@@ -718,7 +724,7 @@ def build_manifest(
         },
         "input_fingerprint": fingerprint,
         "merge": {
-            "on_conflict": config.setting("selector.on_conflict"),
+            "on_conflict": config.select_on_conflict(),
             "confidence_column": "_confidence",
             "confidence_counts": dict(report_dict.get("confidence_counts") or {}),
             "duplicates_removed": dict(report_dict.get("duplicates_removed") or {}),
@@ -1062,7 +1068,7 @@ def run_select(args: Dict[str, Any]) -> int:
         if clean_type in config.select_excluded_clean_types():
             raise SelectConfigError(
                 f"{clean_type} is excluded from select "
-                f"(selector.exclude_clean_types): it is not consumed per trade "
+                f"(selector.filters.exclude_clean_types): it is not consumed per trade "
                 f"date, so select refuses it"
             )
 
@@ -1130,7 +1136,7 @@ def run_select(args: Dict[str, Any]) -> int:
                         },
                         "expected_columns": list(contract["output"]) + ["_confidence"],
                         "source_priority": config.select_source_priority(),
-                        "on_conflict": config.setting("selector.on_conflict"),
+                        "on_conflict": config.select_on_conflict(),
                     },
                     indent=2,
                     ensure_ascii=False,
