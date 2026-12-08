@@ -39,9 +39,17 @@ def fetch_env(tmp_path: Path) -> dict:
 
 
 def run(script: Path, *args: str, env: dict) -> subprocess.CompletedProcess:
+    argv = ["bash", script.as_posix(), *args]
+    if script.name == "fetch_batch.sh" and "--no-worker" not in args:
+        # These tests stub the *python fetch tier* (DARWIN_FETCHER_BIN). The
+        # resident worker calls the real run_fetch in-process instead, so with
+        # the default-on worker the stub is bypassed: the pre-seeded raw
+        # parquet makes the real fetcher return 6 (EXISTS) with no manifest,
+        # commit_unit emits no prefix, and the batch counts a NO-RESULT.
+        # Keep the stub contract; the worker path has its own parity tests.
+        argv.append("--no-worker")
     return subprocess.run(
-        ["bash", script.as_posix(), *args],
-        env=env, cwd=str(REPO), capture_output=True, text=True, timeout=300,
+        argv, env=env, cwd=str(REPO), capture_output=True, text=True, timeout=300,
     )
 
 
