@@ -3057,31 +3057,21 @@ select → derive
 实测差异不显著（默认 2421 ms vs `--no-equivalence-check` 2397 ms）。工作列表发现
 按阶段分别是一次 jq/duckdb 扫描，成本来自进程启动与扫描本身，不是 JSON 解析。
 
-结论：阶段 3 若要做性能优化，目标是**进程/导入成本**（常驻 worker 或轻量扫描），
-而不是等价比较或 mtime 判据。
+### 15.20 worker 失败语义单点化：`--fail-codes`（2026-12-08）
 
-### 15.19 等价算法实现 + 三阶段性能基线（2026-12-08）
+**背景**：`FAIL\t<code>` 前缀在 4 处表达（server 熔断检测、fetch handler 生成、
+stage handler 生成、client 剥前缀），且语义分叉——fetch 用 `code != 0` 判失败，
+stages 用 0/5/6 白名单。前者意味着连续 6（EXISTS）就会误触熔断。
 
-**等价算法落地**（`selector._df_equal`，完整说明见 `docs/NON_PROPAGATION.md`）：
-列顺序/行数 → 键列顺序 → diff → 容差（tick 0.01 绝对、1e-4 相对，沿用 old-fetch
-`utils/values.py`）四步；NA 位置必须一致；异常按"变化"处理。`--no-equivalence-check`
-可从 batch / wrapper / python CLI 三层关闭比较（强制重写）。7 项单测覆盖：完全相同、
-浮点抖动、超容差、列换序、行换序、NA 位置、字符串严格比较。
+**决策**：失败语义归 server 单点持有。`darwin_shell.worker_server` 新增
+`--fail-codes`（支持 `1,2,3-4,7` 范围语法），解析响应第一列为退出码并判定是否
+计入连续失败熔断；未提供时保留 legacy `FAIL\t` 前缀以兼容未迁移调用方。
+`dfx::worker::start_stage` 默认传 `--fail-codes 1,2,3,4,7,130`（0/5/6/8 是正常
+业务结果），handler 与 wrapper 不再手写/剥离前缀。
 
-**check_fetch 修正**：未走完 loop 的组（`date_key` 目录无 `_complete.json`）不再计入
-`symbols.expected`；报告新增 `incomplete_groups`，并打印 `.expect suppressed`。
+**附带修复**：`--fetch-batch` 遗留的 2 个集成测试删除——该功能在 bb8036e
+（常驻 worker 替代方案）中已被有意移除，测试是历史遗留，非本次回归。
 
-**性能基线（Git Bash / Windows，小样本 fixture：8 个 clean done、4 个 select 单元）**：
-
-| 阶段 | 工作列表发现 | 每单元处理 |
-| --- | --- | --- |
-| clean | 4483 ms / 8 任务 | 2409–2790 ms |
-| select | 6794 ms / 4 任务 | 2324–2376 ms |
-| derive | 1012 ms / 0 任务（fixture 无可派生单元） | 2330–2350 ms |
-
-每单元 ~2.3–2.8 s，**几乎全是 Python 启动 + pandas/duckdb import**；等价比较本身
-实测差异不显著（默认 2421 ms vs `--no-equivalence-check` 2397 ms）。工作列表发现
-按阶段分别是一次 jq/duckdb 扫描，成本来自进程启动与扫描本身，不是 JSON 解析。
-
-结论：阶段 3 若要做性能优化，目标是**进程/导入成本**（常驻 worker 或轻量扫描），
-而不是等价比较或 mtime 判据。
+**验证**：darwin-shell 新增 fail-codes 熔断/白名单/legacy 三个测试，并清理
+`test_worker.py` 与 `handlers.py` 中重复定义的函数；fetcher 两侧 parity 测试改断言
+纯退出码；两端全量测试通过。

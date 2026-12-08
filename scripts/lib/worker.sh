@@ -98,14 +98,20 @@ dfx::worker::native_path() {  # <path>
 }
 
 # Start a stage resident worker and export DFX_WORKER_DIR / DFX_WORKER_NAME.
-# Usage: dfx::worker::start_stage <name> <dir> <handler> [max_units] [max_age] [on_exit]
+# Usage: dfx::worker::start_stage <name> <dir> <handler> [max_units] [max_age] [on_exit] [fail_codes]
 # Returns 0 on start (or when already disabled), 1 on failure (caller falls back).
+#
+# Failure codes are owned by the server (--fail-codes), not by each handler's
+# response prefix. 0/5/6 (OK/SKIP/EXISTS) and the legacy 8 are normal business
+# outcomes; 1/2/3/4/7/130 are real failures and count toward the breaker.
 dfx::worker::start_stage() {
   local name="$1" dir="$2" handler="$3"
   local max_units="${4:-500}" max_age="${5:-1800}" on_exit="${6:-}"
+  local fail_codes="${7:-1,2,3,4,7,130}"
   dfx::dsh::use worker >/dev/null 2>&1 || return 1
   local py="${DARWIN_FETCHER_PYTHON:-$DFX_PYTHON}"
   local cmd="$py -m darwin_shell.worker_server --handler $handler --max-consecutive-failures 5"
+  [ -n "$fail_codes" ] && cmd="$cmd --fail-codes $fail_codes"
   [ -n "$on_exit" ] && cmd="$cmd --on-exit $on_exit"
   if dsh::worker::start "$name" --dir "$dir" --cmd "$cmd" \
       --max-units "$max_units" --max-age "$max_age"; then
@@ -126,9 +132,8 @@ dfx::worker::stop_stage() {
 
 # Send a stage request ("clean|...", "select|...", "derive|...") and unpack the
 # response into <rc_var> and <out_var>.
-# Response format:
-#   <code>\t<stdout_line>
-#   FAIL\t<code>\t<stdout_line>
+# Response format: <code>\t<stdout_line>  -- the server owns failure semantics
+# via --fail-codes; there is no FAIL prefix to strip on the client side.
 # Returns 0 when the worker answered with a valid integer code, non-zero
 # otherwise (caller falls back to one-shot invocation).
 dfx::worker::stage_request() {  # <payload> <timeout> <rc_var> <out_var>
@@ -140,7 +145,6 @@ dfx::worker::stage_request() {  # <payload> <timeout> <rc_var> <out_var>
   dsh::worker::request "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" \
     --payload "$payload" --timeout "$timeout" --into raw || return 1
   [ -n "$raw" ] || return 1
-  raw="${raw#FAIL$'\t'}"
   local code="${raw%%$'\t'*}"
   local rest=""
   if [ "$raw" != "$code" ]; then

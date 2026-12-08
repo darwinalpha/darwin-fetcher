@@ -244,8 +244,7 @@ if [ "$WORKER_READY" -eq 1 ]; then
   if dsh::worker::request "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" \
       --payload "$(worker_payload fetch)" --timeout "${DFX_WORKER_TIMEOUT:-900}" \
       --into worker_rc && [ -n "$worker_rc" ]; then
-    worker_rc="${worker_rc#FAIL$'\t'}"   # server recycling hint -> plain exit code
-    EXIT_CODE="$worker_rc"
+    EXIT_CODE="$worker_rc"               # server owns failure semantics via --fail-codes
   else
     dfx::log::warn "WORKER ${UNIT_TAG}: fetch request failed, falling back"
     WORKER_READY=0

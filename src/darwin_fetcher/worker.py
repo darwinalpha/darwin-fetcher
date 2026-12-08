@@ -97,9 +97,9 @@ def handle(payload: str) -> str:
 
     if op == "fetch":
         code = int(fetcher.run_fetch(args, manager=manager))
-        # The server counts consecutive "FAIL\t" responses and recycles the
-        # process; the client strips the prefix before using the exit code.
-        return f"FAIL\t{code}" if code != 0 else str(code)
+        # Plain exit code: the server's --fail-codes decides which codes count
+        # as failures for its breaker, so no handler-side prefix is needed.
+        return str(code)
 
     raise ValueError(f"fetch worker: unknown op {op!r}")
 

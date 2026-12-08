@@ -294,10 +294,11 @@ Notes:
   worker teardown; a failed start downgrades the whole batch to one-shot CLI.
 - The handler reuses `cleaner.run_clean` / `selector.run_select`, captures the
   `CLEAN_RESULT` / `SELECT_RESULT` machine line, and returns `<code>\t<line>`.
-  Exit codes 0/5/6 (OK/SKIP/EXISTS) are normal business outcomes and are **not**
-  prefixed with `FAIL\t`, so a run of GAP skips cannot trip the worker's
-  consecutive-failure breaker. Only real failures (1/2/7/…) carry the prefix;
-  the wrapper strips it and passes the code through unchanged.
+  Failure semantics are owned by the server: `start_stage` passes
+  `--fail-codes 1,2,3,4,7,130`, so only real failures count toward the
+  consecutive-failure breaker. A streak of 0/5/6 (OK/SKIP/EXISTS) business
+  outcomes can never recycle the worker; no handler prefix and no client-side
+  stripping is involved.
 - Setting `DARWIN_CLEAN_BIN` / `DARWIN_SELECT_BIN` (test stubs) bypasses the
   worker; a failed worker request always falls back to the one-shot CLI, so the
   batch never loses a unit because of a worker transport problem.

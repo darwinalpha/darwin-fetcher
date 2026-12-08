@@ -21,11 +21,10 @@ capture stdout so the wrapper still receives the ``CLEAN_RESULT`` /
 ``SELECT_RESULT`` machine line, and return::
 
     <code>\t<stdout_line_or_empty>
-    FAIL\t<code>\t<stdout_line_or_empty>   (when code != 0)
 
-``worker_server`` triggers consecutive-failure recycling on the ``FAIL\t``
-prefix; the wrapper strips ``FAIL\t`` and splits on the first tab into
-``exit_code`` and ``result_line``.
+Failure semantics live in ``worker_server --fail-codes`` (configured once by
+the batch tier), not in a handler-side prefix. The wrapper splits on the first
+tab into ``exit_code`` and ``result_line``.
 """
 
 from __future__ import annotations
@@ -35,13 +34,8 @@ import io
 from typing import Any, Dict
 
 from . import cleaner, config, selector
-from .constants import EXIT_EXISTS, EXIT_OK, EXIT_SKIP
 
 _CONFIG_READY = False
-
-# Exit codes that represent normal business outcomes (not worker failures),
-# so they must NOT trip the worker_server consecutive-failure breaker.
-_NON_FAILURE_CODES = frozenset({EXIT_OK, EXIT_SKIP, EXIT_EXISTS})
 
 
 def _ensure_config() -> None:
@@ -53,11 +47,8 @@ def _ensure_config() -> None:
 
 
 def _format_response(code: int, stdout_text: str) -> str:
-    """Encode (exit_code, stdout) with the server's FAIL\\t breaker prefix."""
-    line = stdout_text.strip()
-    if code not in _NON_FAILURE_CODES:
-        return f"FAIL\t{code}\t{line}"
-    return f"{code}\t{line}"
+    """Encode (exit_code, stdout); failure policy is the server's --fail-codes."""
+    return f"{code}\t{stdout_text.strip()}"
 
 
 def _clean_args_from(fields: list[str]) -> Dict[str, Any]:

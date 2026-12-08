@@ -1504,6 +1504,8 @@ class TestWorker:
         assert "--handler darwin_fetcher.worker:handle" in cmd, cmd
         assert "--on-exit darwin_fetcher.worker:shutdown" in cmd, cmd
         assert "--max-consecutive-failures 5" in cmd, cmd
+        # Failure semantics owned by the server, not by handler prefixes.
+        assert "--fail-codes 1,2,3,4,7,130" in cmd, cmd
 
 
 class TestCommonLib:

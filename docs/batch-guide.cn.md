@@ -278,9 +278,10 @@ select_batch.sh --worker-handler darwin_fetcher.worker_stages:handle ...
   `--on-exit darwin_fetcher.worker:shutdown`，把 SDK 会话回收放在 worker 退出时做一次；
   启动失败则整批降级为一次性 CLI。
 - handler 复用 `cleaner.run_clean` / `selector.run_select`，捕获 `CLEAN_RESULT` /
-  `SELECT_RESULT` 机器行，返回 `<code>\t<line>`。退出码 0/5/6（OK/SKIP/EXISTS）属正常
-  业务结果，**不**加 `FAIL\t` 前缀，因此连续 GAP 跳过不会误触 worker 的连续失败熔断；
-  只有真实失败（1/2/7/…）才加前缀，wrapper 剥掉前缀后原样透传退出码。
+  `SELECT_RESULT` 机器行，返回 `<code>\t<line>`。失败语义由 server 单点持有：
+  `start_stage` 传 `--fail-codes 1,2,3,4,7,130`，只有真实失败计入连续失败熔断；
+  连续 0/5/6（OK/SKIP/EXISTS）业务结果不会回收 worker，无需 handler 加前缀、
+  也无需 client 剥前缀。
 - 设置 `DARWIN_CLEAN_BIN` / `DARWIN_SELECT_BIN`（测试 stub）会绕过 worker；worker
   请求失败时一律回退到一次性 CLI，保证批次不会因传输问题丢单元。
 - MSYS/Git Bash 下 payload 里的 `ROOT` 经 `cygpath -w` 转为 Windows 路径——shell 不会

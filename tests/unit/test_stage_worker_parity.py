@@ -126,8 +126,6 @@ def _write_adj_clean_fixture(root: Path, date_key: str) -> str:
 
 
 def _parse_resp(resp: str) -> tuple[int, str]:
-    if resp.startswith("FAIL\t"):
-        resp = resp[len("FAIL\t"):]
     code_str, line = resp.split("\t", 1)
     return int(code_str), line
 
@@ -231,18 +229,12 @@ def test_select_and_derive_worker_match_one_shot(tmp_path: Path) -> None:
     assert one_out["data_hash"] == warm_out["data_hash"]
 
 
-def test_stage_worker_marks_nonzero_with_fail_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Non-failure business outcomes (0, 5=SKIP, 6=EXISTS) must NOT carry FAIL\t
-    monkeypatch.setattr(cleaner_module, "run_clean", lambda args: 5)
-    assert worker_stages.handle("clean|a|b|1|0|0|") == "5\t"
+def test_stage_worker_returns_plain_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every outcome is a plain <code>\\t<line>; failure policy is server-side."""
+    for code in (0, 5, 6, 1, 7):
+        monkeypatch.setattr(cleaner_module, "run_clean", lambda args, c=code: c)
+        assert worker_stages.handle("clean|a|b|1|0|0|") == f"{code}\t"
 
-    monkeypatch.setattr(selector_module, "run_select", lambda args: 6)
-    assert worker_stages.handle("select|stk_ohlcv|20261127|/tmp|1|0|0|") == "6\t"
-
-    # Real failures (1, 2, 7, ...) carry FAIL\t so the server breaker counts them
-    monkeypatch.setattr(cleaner_module, "run_clean", lambda args: 1)
-    assert worker_stages.handle("clean|a|b|1|0|0|") == "FAIL\t1\t"
-
-    monkeypatch.setattr(selector_module, "run_select", lambda args: 7)
-    assert worker_stages.handle("select|stk_ohlcv|20261127|/tmp|1|0|0|") == "FAIL\t7\t"
-    assert worker_stages.handle("derive|stk_close|20261127|/tmp|1|0|1|") == "FAIL\t7\t"
+        monkeypatch.setattr(selector_module, "run_select", lambda args, c=code: c)
+        assert worker_stages.handle("select|stk_ohlcv|20261127|/tmp|1|0|0|") == f"{code}\t"
+        assert worker_stages.handle("derive|stk_close|20261127|/tmp|1|0|1|") == f"{code}\t"

@@ -320,53 +320,13 @@ def test_resolve_paths_items_stdin_resolves_each_item(tmp_path, monkeypatch, cap
     assert all(line.split("\t")[0] for line in lines)
 
 
-def test_fetch_batch_serves_units_in_one_process(tmp_path, offline_manager, monkeypatch, capsys):
-    """--fetch-batch: N units in, N result lines out, one process.
-
-    The mode exists so a date's symbols share one adapter instance (and its
-    login); the per-unit path stays the default for everything else.
-    """
-    import io
-    import sys
-
-    monkeypatch.setattr(
-        sys, "stdin",
-        io.StringIO("u1|stock_daily|2026-11-27|\nu2|stock_daily|2026-11-27|\n"),
-    )
-    rc = fetcher_module.run_fetch({
-        "source": "baostock", "type": None, "root": str(tmp_path),
-        "overwrite": False, "dry-run": False, "csv": False,
-        "fetch-batch": True,
-    })
-    assert rc == EXIT_OK
-    lines = capsys.readouterr().out.strip().splitlines()
-    assert len(lines) == 2
-    first = lines[0].split("|")
-    # id | exit_code | data_rel | manifest_rel | date_key | filename | ...
-    assert first[0] == "u1"
-    assert first[1] == "0"
-    assert first[2] == "data/raw/baostock/stock_daily/20261127/20261127.parquet"
-    assert first[4] == "20261127" and first[5] == "20261127"
-    # The same unit twice: the second sees the parquet and reports "exists".
-    assert lines[1].split("|")[1] == str(EXIT_EXISTS)
-
-
-def test_fetch_batch_keeps_going_after_a_bad_unit(tmp_path, offline_manager, monkeypatch, capsys):
-    import io
-    import sys
-
-    monkeypatch.setattr(sys, "stdin", io.StringIO("bad\n\nu2|stock_daily|2026-11-27|\n"))
-    rc = fetcher_module.run_fetch({
-        "source": "baostock", "type": None, "root": str(tmp_path),
-        "overwrite": False, "dry-run": False, "csv": False,
-        "fetch-batch": True,
-    })
-    assert rc == EXIT_OK
-    lines = capsys.readouterr().out.strip().splitlines()
-    assert len(lines) == 2                      # blank line skipped, bad kept
-    assert lines[0].split("|")[0] == "bad"
-    assert lines[0].split("|")[1] != "0"        # empty type -> unsupported
-    assert lines[1].split("|")[1] == "0"
+# NOTE: the old --fetch-batch (one python process serving a date's symbols via
+# stdin/TSV) was removed in bb8036e when the resident worker took over that
+# role. `worker.py` + fetch_wrapper.sh now provide the same adapter-login reuse
+# without a second in-python batch protocol. Its two integration tests were
+# left behind and kept failing on fetcher.py's unconditional --type check;
+# they are deleted rather than "fixed" -- reviving the mode would restore the
+# duplicate protocol the worker was introduced to remove.
 
 
 def test_adapter_manager_caches_one_instance_per_source():

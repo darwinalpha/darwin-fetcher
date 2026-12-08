@@ -100,21 +100,11 @@ def test_worker_resolve_matches_cli_resolve(tmp_path: Path, offline_manager):
     assert worker_module.handle(payload) == cli_line
 
 
-def test_failed_unit_is_marked_fail_for_the_worker_breaker(monkeypatch):
-    """A non-zero exit becomes FAIL\t<code>: the server counts and recycles."""
+def test_failed_unit_returns_plain_exit_code(monkeypatch):
+    """The handler returns a plain code; the server's --fail-codes decides."""
     monkeypatch.setattr(fetcher_module, "run_fetch", lambda args, **kwargs: 3)
     payload = "|".join([
         "fetch", "baostock", "stock_daily", "2026-11-27", "", "", "", "",
         "/tmp/unused", "0", "0", "0",
     ])
-    assert worker_module.handle(payload) == "FAIL\t3"
-
-
-def test_failed_unit_is_marked_fail_for_the_worker_breaker(monkeypatch):
-    """A non-zero exit becomes FAIL\t<code>: the server counts and recycles."""
-    monkeypatch.setattr(fetcher_module, "run_fetch", lambda args, **kwargs: 3)
-    payload = "|".join([
-        "fetch", "baostock", "stock_daily", "2026-11-27", "", "", "", "",
-        "/tmp/unused", "0", "0", "0",
-    ])
-    assert worker_module.handle(payload) == "FAIL\t3"
+    assert worker_module.handle(payload) == "3"
