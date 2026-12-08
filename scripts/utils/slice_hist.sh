@@ -95,14 +95,14 @@
 # Usage: scripts/utils/slice_hist.sh [options]
 #
 # Filters (also used by tests to pin one directory):
-#   --clean_type ct1,ct2         only these clean types
-#   --no_clean_type ct1,ct2      exclude these clean types (default stk_xm; see
+#   --clean-type ct1,ct2         only these clean types
+#   --no-clean-type ct1,ct2      exclude these clean types (default stk_xm; see
 #                                SLICE_SKIP_TYPES)
 #   --auto-skip-intraday         auto-exclude clean types whose contract output
 #                                contains trade_time
 #   --source src1,src2           only these sources
 #   --no_source src3,src4        exclude these sources
-#   --date_key dk                only this date_key (e.g. 19901219_20260731)
+#   --date-key dk                only this date_key (e.g. 19901219_20260731)
 #   --scan DIR                   scan root (default data/clean)
 #   --cache DIR                  cache root (default data/cache, mirrors clean)
 #
@@ -118,7 +118,7 @@
 #                                is its own python process with its own
 #                                memory_limit and spill directory, so N needs
 #                                roughly N*1.5GB of free memory
-#   --memory_limit SIZE          duckdb memory_limit (default 1GB, spillable)
+#   --memory-limit SIZE          duckdb memory_limit (default 1GB, spillable)
 #   --threads N                  duckdb threads (default 2)
 #   --notify                     send a notification
 #   -h|--help                    show help
@@ -217,8 +217,8 @@ calc_auto_parallel() {
 parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
-      --clean_type) _save_arg "$@"; CLEAN_TYPE="$2"; shift 2 ;;
-      --no_clean_type | --skip_clean_type)
+      --clean-type | --clean-type) _save_arg "$@"; CLEAN_TYPE="$2"; shift 2 ;;
+      --no-clean-type | --skip-clean-type | --no-clean-type | --skip_clean_type)
         _save_arg "$@"
         if [ -z "$2" ]; then
           NO_CLEAN_TYPE=""
@@ -231,16 +231,16 @@ parse_args() {
         ;;
       --auto-skip-intraday) AUTO_SKIP_INTRADAY=1; shift ;;
       --source) _save_arg "$@"; SOURCE="$2"; shift 2 ;;
-      --no_source) _save_arg "$@"; NO_SOURCE="$2"; shift 2 ;;
-      --date_key) _save_arg "$@"; DATE_KEY="$2"; shift 2 ;;
-      --scan | --base_dir) _save_arg "$@"; CLEAN_BASE_DIR="$2"; shift 2 ;;
+      --no-source | --no_source) _save_arg "$@"; NO_SOURCE="$2"; shift 2 ;;
+      --date-key | --date-key) _save_arg "$@"; DATE_KEY="$2"; shift 2 ;;
+      --scan | --base-dir | --base-dir) _save_arg "$@"; CLEAN_BASE_DIR="$2"; shift 2 ;;
       --cache) _save_arg "$@"; CACHE_BASE_DIR="$2"; shift 2 ;;
       --mode) _save_arg "$@"; MODE="$2"; shift 2 ;;
       --no-require-complete) _save_arg "$@"; REQUIRE_COMPLETE=0; shift ;;
       --require-complete) _save_arg "$@"; REQUIRE_COMPLETE=1; shift ;;
       --limit) _save_arg "$@"; LIMIT="$2"; shift 2 ;;
       --max-parallel) _save_arg "$@"; MAX_PARALLEL="$2"; shift 2 ;;
-      --memory_limit | --memory-limit) _save_arg "$@"; MEMORY_LIMIT="$2"; shift 2 ;;
+      --memory-limit | --memory-limit) _save_arg "$@"; MEMORY_LIMIT="$2"; shift 2 ;;
       --threads) _save_arg "$@"; THREADS="$2"; shift 2 ;;
       --root) _save_arg "$@"; ROOT_ARG="$2"; shift 2 ;;
       --force) FORCE=1; shift ;;
@@ -518,13 +518,13 @@ _slice_once() {
   mkdir -p "$(dirname "$tmp")"
 
   dfx::py "$SLICE_PY" \
-    --input_dir "$dir" \
-    --out_dir "$tmp" \
-    --clean_type "$ct" \
+    --input-dir "$dir" \
+    --out-dir "$tmp" \
+    --clean-type "$ct" \
     --source "$src" \
-    --date_key "$dk" \
-    --src_max_mtime_ns "${mt#T}" \
-    --memory_limit "$MEMORY_LIMIT" \
+    --date-key "$dk" \
+    --src-max-mtime-ns "${mt#T}" \
+    --memory-limit "$MEMORY_LIMIT" \
     --threads "$THREADS" \
     >>"${DFX_LOG_FILE:-/dev/null}" 2>&1
   local rc=$?
@@ -758,11 +758,11 @@ main() {
   dfx::log::info "========== slice_hist start =========="
   dfx::log::info "scan: $CLEAN_BASE_DIR -> cache: $CACHE_BASE_DIR"
   dfx::log::info "  mode: --mode $MODE (memory_limit=$MEMORY_LIMIT threads=$THREADS)"
-  [ -n "$CLEAN_TYPE" ] && dfx::log::info "  filter: --clean_type $CLEAN_TYPE"
-  [ -n "$NO_CLEAN_TYPE" ] && dfx::log::info "  exclude: --no_clean_type $NO_CLEAN_TYPE"
+  [ -n "$CLEAN_TYPE" ] && dfx::log::info "  filter: --clean-type $CLEAN_TYPE"
+  [ -n "$NO_CLEAN_TYPE" ] && dfx::log::info "  exclude: --no-clean-type $NO_CLEAN_TYPE"
   [ -n "$SOURCE" ] && dfx::log::info "  filter: --source $SOURCE"
   [ -n "$NO_SOURCE" ] && dfx::log::info "  exclude: --no_source $NO_SOURCE"
-  [ -n "$DATE_KEY" ] && dfx::log::info "  filter: --date_key $DATE_KEY"
+  [ -n "$DATE_KEY" ] && dfx::log::info "  filter: --date-key $DATE_KEY"
   [ "$FORCE" -eq 1 ] && dfx::log::info "  mode: --force (ignore the staleness test)"
   [ "$DRY_RUN" -eq 1 ] && dfx::log::info "  mode: --dry_run"
 

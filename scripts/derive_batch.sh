@@ -96,8 +96,8 @@ fi
 # Pure function of the select done tree, the derive done tree and the
 # mounted derive contracts, plus the batch filters.
 dfx::derive::scan() {
-  local scan_args=(--base_dir "$ROOT/data/done/select"
-                   --derive_base_dir "$ROOT/data/done/derive")
+  local scan_args=(--base-dir "$ROOT/data/done/select"
+                   --derive-base-dir "$ROOT/data/done/derive")
   [ -n "$CLEAN_TYPES" ] && scan_args+=(--clean-type "$CLEAN_TYPES")
   [ -n "$DATES_SPEC" ]  && scan_args+=(--date "$DATES_SPEC")
   [ -n "$START_DATE" ]  && scan_args+=(--start-date "$START_DATE")

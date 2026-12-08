@@ -113,9 +113,9 @@ E_TMP="$(mktemp)"
 D_TMP="$(mktemp)"
 trap 'rm -f "$TASKS_FILE" "$E_TMP" "$D_TMP"; rm -rf "$RESULTS_DIR"' EXIT
 
-E_TSV="$(dfx::py "$CLEAN_SCAN" --base_dir "$ROOT/data/clean" 2>/dev/null)" || {
+E_TSV="$(dfx::py "$CLEAN_SCAN" --base-dir "$ROOT/data/clean" 2>/dev/null)" || {
   dfx::log::error "clean parquet scan failed"; exit 2; }
-D_TSV="$(dfx::py "$DONE_SCAN" --base_dir "$ROOT/data/done/select" 2>/dev/null)" || {
+D_TSV="$(dfx::py "$DONE_SCAN" --base-dir "$ROOT/data/done/select" 2>/dev/null)" || {
   dfx::log::error "select done scan failed"; exit 2; }
 
 # Windows Python prints CRLF; strip it so the awk numeric diff stays clean.
@@ -196,7 +196,7 @@ CTS_CSV="$(cut -f2 "$TASKS_FILE" | sort -u | paste -sd, -)"
 if [ -n "$CTS_CSV" ] && [ "$CHECK" -eq 0 ]; then
   dfx::log "Stage 0: prepare slice cache for ct: $CTS_CSV"
   SLICE_RC=0
-  bash "$SLICE_HIST" --clean_type "$CTS_CSV" --root "$ROOT" >>"${DFX_LOG_FILE:-/dev/null}" 2>&1 || SLICE_RC=$?
+  bash "$SLICE_HIST" --clean-type "$CTS_CSV" --root "$ROOT" >>"${DFX_LOG_FILE:-/dev/null}" 2>&1 || SLICE_RC=$?
   case "$SLICE_RC" in
     0) dfx::log "Stage 0: slice cache ready" ;;
     7) dfx::log::warn "Stage 0: another slice_hist is running (rc=7); missing caches will exit 7 in select" ;;
@@ -262,7 +262,7 @@ select_unit_handler() {  # <task_id> <task_line>
       END { print n + 0 }' "$CT_CACHE_LOG")"
     if [ "$streak" -ge "$MAX_CACHE_FAILS" ]; then
       printf '%s\n' "$ct" >> "$CT_BREAKER"
-      dfx::log::warn "BREAKER ${ct}: ${streak} consecutive slice-cache failures -- skipping this ct's remaining dates (run scripts/utils/slice_hist.sh --clean_type $ct first)"
+      dfx::log::warn "BREAKER ${ct}: ${streak} consecutive slice-cache failures -- skipping this ct's remaining dates (run scripts/utils/slice_hist.sh --clean-type $ct first)"
     else
       dfx::log::warn "CACHE-FAIL ${ct}@${d}: ${missing:-slice cache broken} -- continuing (${streak}/${MAX_CACHE_FAILS} before the breaker trips)"
     fi
@@ -333,7 +333,7 @@ if [ -s "$CACHE_SKIPS" ]; then
     [ "$n" -gt 5 ] && extra=" (+$((n - 5)) more)"
     dfx::log::warn "CACHE-SKIPPED ${ct}: ${n} date(s) unusable -- ${shown}${extra}"
   done
-  dfx::log::warn "fix: scripts/utils/slice_hist.sh --clean_type <ct> --mode all, then re-run this batch"
+  dfx::log::warn "fix: scripts/utils/slice_hist.sh --clean-type <ct> --mode all, then re-run this batch"
 fi
 if [ -s "$CT_BREAKER" ]; then
   dfx::log::error "BREAKER tripped for: $(sort -u "$CT_BREAKER" | paste -sd, -) (>=${MAX_CACHE_FAILS} consecutive cache failures)"

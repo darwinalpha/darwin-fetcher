@@ -148,12 +148,12 @@ def main() -> int:
         description="Scan every clean parquet -> (date, ct, max_mtime)"
     )
     parser.add_argument(
-        "--base_dir",
+        "--base-dir", "--base_dir",
         default=None,
         help="data/clean directory (default data/clean)",
     )
     parser.add_argument(
-        "--clean_type",
+        "--clean-type", "--clean_type",
         default=None,
         help="only this clean type (default: all)",
     )

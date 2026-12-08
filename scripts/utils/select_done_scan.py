@@ -107,7 +107,7 @@ def main() -> int:
         description="Scan the select done tree -> (date, ct, input_latest_mtime)"
     )
     parser.add_argument(
-        "--base_dir",
+        "--base-dir", "--base_dir",
         default=None,
         help="select done directory (default data/done/select)",
     )

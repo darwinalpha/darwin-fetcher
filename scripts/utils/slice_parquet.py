@@ -116,31 +116,31 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         description="Split a clean directory into per-trade-date day files "
         "(pure slicing; no freshness decision)"
     )
-    p.add_argument("--input_dir", required=True, help="clean directory (*.parquet inside)")
-    p.add_argument("--out_dir", required=True, help="output directory (must not exist; promotion is the caller's job)")
-    p.add_argument("--clean_type", required=True, help="clean_type (written to the marker)")
-    p.add_argument("--source", required=True, help="data source (written to the marker)")
-    p.add_argument("--date_key", required=True, help="date_key directory name (written to the marker)")
+    p.add_argument("--input-dir", "--input_dir", required=True, help="clean directory (*.parquet inside)")
+    p.add_argument("--out-dir", "--out_dir", required=True, help="output directory (must not exist; promotion is the caller's job)")
+    p.add_argument("--clean-type", "--clean_type", required=True, help="clean_type (written to the marker)")
+    p.add_argument("--source", "--source", required=True, help="data source (written to the marker)")
+    p.add_argument("--date-key", "--date_key", required=True, help="date_key directory name (written to the marker)")
     p.add_argument(
-        "--src_max_mtime_ns",
+        "--src-max-mtime-ns", "--src_max_mtime_ns",
         default=None,
         help="max input mtime as a nanosecond string; defaults to what this script stats",
     )
-    p.add_argument("--memory_limit", default="1GB", help="duckdb memory_limit (default 1GB)")
-    p.add_argument("--threads", type=int, default=2, help="duckdb threads (default 2)")
+    p.add_argument("--memory-limit", "--memory_limit", default="1GB", help="duckdb memory_limit (default 1GB)")
+    p.add_argument("--threads", "--threads", type=int, default=2, help="duckdb threads (default 2)")
     p.add_argument(
-        "--temp_dir",
+        "--temp-dir", "--temp_dir",
         default=None,
         help="duckdb spill directory (default <system tmp>/duckdb_slice/<pid>)",
     )
-    p.add_argument("--compression", default="zstd", help="parquet compression (default zstd)")
+    p.add_argument("--compression", "--compression", default="zstd", help="parquet compression (default zstd)")
     p.add_argument(
-        "--allow_intraday",
+        "--allow-intraday", "--allow_intraday",
         action="store_true",
         help="allow minute-level data carrying trade_time (default: refuse, since minute bars must not be split by day)",
     )
     p.add_argument(
-        "--keep_out_of_range",
+        "--keep-out-of-range", "--keep_out_of_range",
         action="store_true",
         help=(
             "keep data outside the date_key interval (default: drop it, only in-range trade "

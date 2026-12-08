@@ -800,7 +800,7 @@ class TestBatch:
             "--root", root.as_posix(), env=env, sleep_sec=None,
         )
         assert r.returncode == 0, r.stderr + r.stdout
-        assert "SLEEP default from type interval: 6s" in r.stderr
+        assert "SLEEP baostock/stock_hist: 6s from type interval" in r.stderr
 
     def test_sleep_between_units_and_validation(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()

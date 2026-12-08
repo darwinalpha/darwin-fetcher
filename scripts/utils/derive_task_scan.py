@@ -170,8 +170,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Stage-2 diff set: derive done vs select deps"
     )
-    parser.add_argument("--base_dir", default="data/done/select")
-    parser.add_argument("--derive_base_dir", default="data/done/derive")
+    parser.add_argument("--base-dir", "--base_dir", default="data/done/select")
+    parser.add_argument("--derive-base-dir", "--derive_base_dir", default="data/done/derive")
     parser.add_argument("--clean-type", default="")
     parser.add_argument("--date", default="")
     parser.add_argument("--start-date", default="")

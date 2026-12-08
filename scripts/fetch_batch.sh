@@ -343,27 +343,34 @@ dfx::log "BATCH sources=[${SOURCES[*]}] $START..${END:-<per-calendar>}: $UNITS u
 [ "$UNITS" -eq 0 ] && { dfx::log "nothing to do"; exit 0; }
 
 # Pacing lives here, after each unit, so it works with AND without the worker.
-# The SDK tier no longer sleeps before calls; the type's `rate_limit.interval`
-# is instead the default for this batch-level gap (explicit --sleep wins).
+# The SDK tier no longer sleeps before calls. Resolve every (source,type)'s
+# interval ONCE into a file; each unit then uses its OWN type's value (a batch
+# can mix a 6 s source with a 0.5 s source). Explicit --sleep overrides all.
+TYPE_INTERVAL_FILE="$RESULTS_DIR/type_interval.tsv"
+: > "$TYPE_INTERVAL_FILE"
 if [ -z "$SLEEP_SEC" ]; then
-  SLEEP_SEC="$(dfx::py - "${SOURCES[*]}" "${TYPES_SPEC:-}" <<'PYEOF'
+  dfx::py - "${SOURCES[*]}" "${TYPES_SPEC:-}" > "$TYPE_INTERVAL_FILE" <<'PYEOF' || : > "$TYPE_INTERVAL_FILE"
 import sys
 from darwin_fetcher import config
 
+# Windows python prints CRLF; sleep would then see "6\r" and fail.
+sys.stdout.reconfigure(newline="\n")
 config.load_config()
 sources = [s for s in sys.argv[1].split(",") if s]
 types = [t for t in sys.argv[2].split(",") if t]
-best = 0.0
 for source in sources:
     for ftype in types:
         type_config = config.type_config(source, ftype) or {}
-        best = max(best, float(config.rate_limit(source, type_config).get("interval") or 0))
-print(f"{best:g}")
+        interval = float(config.rate_limit(source, type_config).get("interval") or 0)
+        print(f"{source}\t{ftype}\t{interval:g}")
 PYEOF
-)" || SLEEP_SEC=0
-  [ -n "$SLEEP_SEC" ] || SLEEP_SEC=0
-  dfx::log "SLEEP default from type interval: ${SLEEP_SEC}s (override with --sleep)"
+  while IFS=$'\t' read -r _is _it _iv; do
+    _iv="${_iv%$'\r'}"
+    [ -n "${_iv:-}" ] || continue
+    dfx::log "SLEEP ${_is}/${_it}: ${_iv}s from type interval"
+  done < "$TYPE_INTERVAL_FILE"
 fi
+export TYPE_INTERVAL_FILE
 
 # ---- 2. one serial group per source, groups run through worker_run ----
 # fetch_wrapper.sh emits WRAPPER_RESULT as its last stdout line. The handler
@@ -431,10 +438,22 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
 
   # Rate control: --sleep is the minimum gap between actual requests, so only
   # units that really ran (5/6/8 are "not run") pay it.
-  if [ "${SLEEP_SEC:-0}" != "0" ]; then
+  # Per-unit gap: explicit --sleep wins; otherwise this unit's own
+  # (source,type) interval from the config-derived table.
+  local pause="$SLEEP_SEC"
+  if [ -z "$pause" ] && [ -f "$TYPE_INTERVAL_FILE" ]; then
+    while IFS=$'\t' read -r ps pt pv; do
+      pv="${pv%$'\r'}"
+      if [ "$ps" = "$src" ] && [ "$pt" = "$ftype" ]; then
+        pause="$pv"
+        break
+      fi
+    done < "$TYPE_INTERVAL_FILE"
+  fi
+  if [ -n "${pause:-0}" ] && [ "$pause" != "0" ]; then
     case "$rc" in
       5|6|8) ;;
-      *) sleep "$SLEEP_SEC" ;;
+      *) sleep "$pause" ;;
     esac
   fi
 
