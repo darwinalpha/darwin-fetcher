@@ -66,7 +66,8 @@ dfx::cli::flag  derive_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  derive_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
 dfx::cli::flag  derive_batch check --into CHECK_FLAG --help 'Print diff set only'
 dfx::cli::flag  derive_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
-dfx::cli::finish derive_batch usage NOTIFY_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG -- "$@" || exit $?
+dfx::cli::flag  derive_batch no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)'
+dfx::cli::finish derive_batch usage NOTIFY_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 # Git Bash hands /d/... paths to Windows Python, which resolves them as
@@ -153,6 +154,7 @@ while IFS= read -r line; do
   local_extra_args=()
   [ "$ALL" -eq 1 ]     && local_extra_args+=(--overwrite)
   [ "$DRY_RUN" -eq 1 ] && local_extra_args+=(--dry-run)
+  [ "$NO_EQUIV_FLAG" = 1 ] && local_extra_args+=(--no-equivalence-check)
   dfx::log "RUN [$IDX/$UNITS] derive ${ct}@${d} (deps_mtime=$m)"
   set +e
   DEPS_LATEST_MTIME="$m" \

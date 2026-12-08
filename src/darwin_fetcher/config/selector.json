@@ -37,6 +37,10 @@
     "list-types": {
       "type": "bool",
       "help": "列出所有可用的 clean_type"
+    },
+    "no-equivalence-check": {
+      "type": "bool",
+      "help": "Skip result equivalence comparison: always rewrite the output (slower but explicit)"
     }
   },
   "output": {

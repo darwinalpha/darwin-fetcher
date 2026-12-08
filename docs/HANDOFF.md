@@ -3033,3 +3033,29 @@ select → derive
 两个 select 阶段共用它；判据必须写进契约，避免"看起来没变但被吞掉"的静默错误。
 
 **一句话**：上游变化只触发一层重算；重算结果不变就原地不动，变化才向下传播。
+
+### 15.19 等价算法实现 + 三阶段性能基线（2026-12-08）
+
+**等价算法落地**（`selector._df_equal`，完整说明见 `docs/NON_PROPAGATION.md`）：
+列顺序/行数 → 键列顺序 → diff → 容差（tick 0.01 绝对、1e-4 相对，沿用 old-fetch
+`utils/values.py`）四步；NA 位置必须一致；异常按"变化"处理。`--no-equivalence-check`
+可从 batch / wrapper / python CLI 三层关闭比较（强制重写）。7 项单测覆盖：完全相同、
+浮点抖动、超容差、列换序、行换序、NA 位置、字符串严格比较。
+
+**check_fetch 修正**：未走完 loop 的组（`date_key` 目录无 `_complete.json`）不再计入
+`symbols.expected`；报告新增 `incomplete_groups`，并打印 `.expect suppressed`。
+
+**性能基线（Git Bash / Windows，小样本 fixture：8 个 clean done、4 个 select 单元）**：
+
+| 阶段 | 工作列表发现 | 每单元处理 |
+| --- | --- | --- |
+| clean | 4483 ms / 8 任务 | 2409–2790 ms |
+| select | 6794 ms / 4 任务 | 2324–2376 ms |
+| derive | 1012 ms / 0 任务（fixture 无可派生单元） | 2330–2350 ms |
+
+每单元 ~2.3–2.8 s，**几乎全是 Python 启动 + pandas/duckdb import**；等价比较本身
+实测差异不显著（默认 2421 ms vs `--no-equivalence-check` 2397 ms）。工作列表发现
+按阶段分别是一次 jq/duckdb 扫描，成本来自进程启动与扫描本身，不是 JSON 解析。
+
+结论：阶段 3 若要做性能优化，目标是**进程/导入成本**（常驻 worker 或轻量扫描），
+而不是等价比较或 mtime 判据。

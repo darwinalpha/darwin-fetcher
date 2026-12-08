@@ -60,7 +60,8 @@ dfx::cli::value derive_wrapper date --into DATE --help 'Run date'
 dfx::cli::value derive_wrapper root --into ROOT --help 'Project root'
 dfx::cli::flag  derive_wrapper overwrite --into OVERWRITE_FLAG --help 'Force rederive'
 dfx::cli::flag  derive_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
-dfx::cli::finish derive_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG -- "$@" || exit $?
+dfx::cli::flag  derive_wrapper no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)'
+dfx::cli::finish derive_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
 
 [ -n "$CT" ] && [ -n "$DATE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
@@ -98,6 +99,7 @@ fi
 # Same binary as select (run_select routes to derive by contract); stale
 # re-runs must replace the previous outputs, so --overwrite is always passed.
 select_args=(--clean-type "$CT" --date "$DATE_COMPACT" --root "$ROOT" --overwrite)
+[ "$NO_EQUIV_FLAG" = 1 ] && select_args+=(--no-equivalence-check)
 [ "$DRY_RUN" -eq 1 ] && select_args+=(--check)
 
 STARTED_AT="$(dfx::now_iso)"

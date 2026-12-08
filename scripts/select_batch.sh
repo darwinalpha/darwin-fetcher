@@ -74,7 +74,8 @@ dfx::cli::flag  select_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  select_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
 dfx::cli::flag  select_batch check --into CHECK_FLAG --help 'Print diff set only'
 dfx::cli::flag  select_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
-dfx::cli::finish select_batch usage NOTIFY_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG -- "$@" || exit $?
+dfx::cli::flag  select_batch no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)'
+dfx::cli::finish select_batch usage NOTIFY_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 # Git Bash hands /d/... paths to Windows Python, which resolves them as
@@ -234,6 +235,7 @@ select_unit_handler() {  # <task_id> <task_line>
 
   [ "$ALL" -eq 1 ]     && extra_args+=(--overwrite)
   [ "$DRY_RUN" -eq 1 ] && extra_args+=(--dry-run)
+  [ "$NO_EQUIV_FLAG" = 1 ] && extra_args+=(--no-equivalence-check)
 
   # Per-unit output + metadata sidecar: no shared aggregate file, so parallel
   # workers can never interleave results. The main tier aggregates after wait.
@@ -273,7 +275,7 @@ select_unit_handler() {  # <task_id> <task_line>
   return "$rc"
 }
 export -f select_unit_handler
-export WRAPPER ROOT ALL DRY_RUN RESULTS_DIR CACHE_SKIPS CT_BREAKER CT_CACHE_LOG MAX_CACHE_FAILS
+export WRAPPER ROOT ALL DRY_RUN NO_EQUIV_FLAG RESULTS_DIR CACHE_SKIPS CT_BREAKER CT_CACHE_LOG MAX_CACHE_FAILS
 
 if [ "$CHECK" -eq 0 ]; then
 if [ "$UNITS" -eq 0 ]; then

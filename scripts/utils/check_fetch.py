@@ -114,6 +114,20 @@ def check(root: Path, source: str, ftype: str, since: float, until: float) -> li
                 details[key]["suspicious_empty"].append(label)
             attempts[key][int(meta.get("params", {}).get("attempts") or 1)] += 1
 
+    # A source/type with only an .expect file must still appear in the report
+    # (it is exactly the "not downloaded yet" case the checker is for).
+    if done_root.is_dir():
+        for expect_file in done_root.glob("*/*/.expect"):
+            parts = expect_file.relative_to(done_root).parts
+            if len(parts) != 3:
+                continue
+            src, typ = parts[0], parts[1]
+            if source and src != source:
+                continue
+            if ftype and typ != ftype:
+                continue
+            buckets[(src, typ)]  # create the key, no records
+
     # Raw without any done record.
     for rel, (src, typ) in raw_paths.items():
         if source and src != source:
@@ -140,6 +154,22 @@ def check(root: Path, source: str, ftype: str, since: float, until: float) -> li
         expect_obj = _load_json(expect) if expect.is_file() else {}
         symbols = expect_obj.get("symbols") or {}
         expected = symbols.get("expected") if isinstance(symbols, dict) else None
+        # A group that has not walked its loop to the end is not a valid
+        # denominator: counting its .expect symbols overstates coverage (the
+        # symbols simply have not been requested yet). Only report expected
+        # when at least one date_key of this group is marked complete.
+        group_root = done_root / src / typ
+        markers = list(group_root.glob("*/_complete.json")) if group_root.is_dir() else []
+        if not markers:
+            expected = None
+        incomplete = 0
+        if group_root.is_dir():
+            incomplete = sum(
+                1 for d in group_root.iterdir()
+                if d.is_dir() and len(d.name) in (8, 17)
+                and d.name.replace("_", "").isdigit()
+                and not (d / "_complete.json").is_file()
+            )
         report.append({
             "source": src,
             "type": typ,
@@ -150,6 +180,7 @@ def check(root: Path, source: str, ftype: str, since: float, until: float) -> li
             "suspicious_empty": counts.get("suspicious_empty", 0),
             "attempts": dict(sorted(attempts[key].items())),
             "expect_expected": expected,
+            "incomplete_groups": incomplete,
             "examples": {name: values[:5] for name, values in details[key].items()},
         })
     return report
@@ -184,7 +215,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"attempts={row['attempts']}"
             )
             if row["expect_expected"] is not None:
-                print(f"  .expect symbols.expected={row['expect_expected']}")
+                print(f"  .expect symbols.expected={row['expect_expected']} "
+                      f"(incomplete groups excluded: {row['incomplete_groups']})")
+            elif row["incomplete_groups"]:
+                print(f"  .expect suppressed: {row['incomplete_groups']} group(s) not loop-complete")
             for name, examples in row["examples"].items():
                 if examples:
                     print(f"  {name}: {', '.join(examples[: args.max_examples])}")

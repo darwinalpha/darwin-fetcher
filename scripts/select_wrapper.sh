@@ -63,7 +63,8 @@ dfx::cli::value select_wrapper date --into DATE --help 'Run date'
 dfx::cli::value select_wrapper root --into ROOT --help 'Project root'
 dfx::cli::flag  select_wrapper overwrite --into OVERWRITE_FLAG --help 'Force reselect'
 dfx::cli::flag  select_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
-dfx::cli::finish select_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG -- "$@" || exit $?
+dfx::cli::flag  select_wrapper no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)'
+dfx::cli::finish select_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
 
 [ -n "$CT" ] && [ -n "$DATE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
@@ -102,6 +103,7 @@ fi
 # The wrapper owns the decision to select; stale re-runs must replace the
 # previous outputs, so --overwrite is always passed past the gate.
 select_args=(--clean-type "$CT" --date "$DATE_COMPACT" --root "$ROOT" --overwrite)
+[ "$NO_EQUIV_FLAG" = 1 ] && select_args+=(--no-equivalence-check)
 [ "$DRY_RUN" -eq 1 ] && select_args+=(--check)
 
 STARTED_AT="$(dfx::now_iso)"

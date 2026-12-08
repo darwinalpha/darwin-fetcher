@@ -48,6 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 from darwin_merger import (
     InputFrame,
@@ -749,13 +750,55 @@ def _input_fingerprint(inputs: List[Dict[str, Any]]) -> str:
     return hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()
 
 
+# Statistical equivalence tolerances, ported from old-fetch's
+# src/darwin_fetch/utils/values.py: an A-share tick (0.01) and a 1e-4 relative
+# tolerance for large integers (volume/amount) whose float tails wobble.
+_TICK_SIZE = 0.01
+_REL_TOL = 1e-4
+
+
 def _df_equal(old: pd.DataFrame, new: pd.DataFrame) -> bool:
-    """Exact result comparison: columns, length and values all equal."""
-    if list(old.columns) != list(new.columns) or len(old) != len(new):
-        return False
+    """Result equivalence: same schema/order, then row diff within tolerance.
+
+    Steps (see HANDOFF §15.19):
+      1. columns AND their order, and row count, must match -- a column
+         reorder would otherwise make every row look different;
+      2. if key columns exist (symbol / trade_date), their order must match;
+         a reorder is a change (we do not silently sort results);
+      3. diff the frames; numeric differences inside the two-level tolerance
+         count as equal, NA positions must agree, other types compare strictly.
+    Any comparison fault is conservative -> "changed" (write and propagate).
+    """
     try:
-        return old.equals(new)
-    except Exception:  # noqa: BLE001 - any comparison fault means "not equal"
+        if list(old.columns) != list(new.columns) or len(old) != len(new):
+            return False
+        keys = [column for column in ("symbol", "trade_date") if column in old.columns]
+        if keys and not old[keys].equals(new[keys]):
+            return False
+
+        for column in old.columns:
+            left, right = old[column], new[column]
+            na_l, na_r = pd.isna(left), pd.isna(right)
+            if not na_l.equals(na_r):
+                return False
+            if pd.api.types.is_numeric_dtype(left) and pd.api.types.is_numeric_dtype(right):
+                a = left.to_numpy(dtype="float64", na_value=float("nan"))
+                b = right.to_numpy(dtype="float64", na_value=float("nan"))
+                present = ~(np.isnan(a) | np.isnan(b))
+                if present.any():
+                    diff = np.abs(a[present] - b[present])
+                    denom = np.maximum(np.abs(a[present]), np.abs(b[present]))
+                    rel = np.divide(
+                        diff, denom, out=np.zeros_like(diff), where=denom > 0
+                    )
+                    bad = (diff > _TICK_SIZE) & (rel > _REL_TOL)
+                    if bad.any():
+                        return False
+            else:
+                if not left.equals(right):
+                    return False
+        return True
+    except Exception:  # noqa: BLE001 - a fault means "changed", never swallow
         return False
 
 
@@ -890,7 +933,7 @@ def _run_derive(
             LOG.warning("cannot read existing output (treating as absent): %s", exc)
             old_frame = None
 
-    if old_frame is not None and _df_equal(old_frame, frame):
+    if not args.get("no-equivalence-check") and old_frame is not None and _df_equal(old_frame, frame):
         changed = False
         LOG.info(
             "output unchanged (update suppressed): %s", _relative_to_root(output_path)
@@ -1123,7 +1166,7 @@ def run_select(args: Dict[str, Any]) -> int:
                 LOG.warning("cannot read existing output (treating as absent): %s", exc)
                 old_frame = None
 
-        if old_frame is not None and _df_equal(old_frame, merged):
+        if not args.get("no-equivalence-check") and old_frame is not None and _df_equal(old_frame, merged):
             changed = False
             LOG.info("output unchanged (update suppressed): %s", _relative_to_root(output_path))
         else:

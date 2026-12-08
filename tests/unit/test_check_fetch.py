@@ -57,3 +57,31 @@ def test_empty_with_raw_and_suspicious_empty(tmp_path: Path):
     assert rows[0]["records"]["empty."] == 1
     assert rows[0]["empty_with_raw"] == 1
     assert rows[0]["suspicious_empty"] == 1
+
+
+def test_incomplete_group_does_not_count_toward_expect(tmp_path: Path):
+    base = tmp_path / "data/done/fetch/baostock/stock_hist"
+    _write(base / ".expect", {"symbols": {"expected": 300}})
+    (base / "20241204_20241204").mkdir(parents=True, exist_ok=True)
+    rows = check(tmp_path, "", "", 0, 0)
+    assert rows[0]["expect_expected"] is None
+    assert rows[0]["incomplete_groups"] == 1
+
+    (base / "20241204_20241204" / "_complete.json").write_text("{}", encoding="utf-8")
+    rows = check(tmp_path, "", "", 0, 0)
+    assert rows[0]["expect_expected"] == 300
+    assert rows[0]["incomplete_groups"] == 0
+
+
+def test_incomplete_group_does_not_count_toward_expect(tmp_path: Path):
+    base = tmp_path / "data/done/fetch/baostock/stock_hist"
+    _write(base / ".expect", {"symbols": {"expected": 300}})
+    (base / "20241204_20241204").mkdir(parents=True, exist_ok=True)
+    rows = check(tmp_path, "", "", 0, 0)
+    assert rows[0]["expect_expected"] is None
+    assert rows[0]["incomplete_groups"] == 1
+
+    (base / "20241204_20241204" / "_complete.json").write_text("{}", encoding="utf-8")
+    rows = check(tmp_path, "", "", 0, 0)
+    assert rows[0]["expect_expected"] == 300
+    assert rows[0]["incomplete_groups"] == 0
