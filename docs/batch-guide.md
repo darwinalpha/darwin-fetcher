@@ -266,6 +266,40 @@ scripts/utils/clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--m
 scripts/utils/clean_event_consumer.sh --rebuild [--root DIR]
 ```
 
+### 8.4.1 Resident stage worker (clean / select / derive)
+
+`clean_batch.sh`, `select_batch.sh` and `derive_batch.sh` start one resident
+`worker_server` process per run (handler `darwin_fetcher.worker_stages:handle`).
+The wrapper sends `clean|…` / `select|…` / `derive|…` requests over the shared
+file-spool transport instead of spawning a fresh `python -m` per unit, so the
+~2.5 s `pandas`/`duckdb` import cost is paid once per batch. A 19-unit smoke
+run measured 125 s → 94 s (~1.33x); larger single-day batches benefit more.
+
+```bash
+# Opt out: one python process per unit (the old behaviour)
+clean_batch.sh --no-worker ...
+select_batch.sh --no-worker ...
+derive_batch.sh --no-worker ...
+
+# Tune recycling (defaults: 500 units / 1800 s; 5 consecutive real failures)
+clean_batch.sh --worker-max-units 200 --worker-max-age 600 ...
+select_batch.sh --worker-handler darwin_fetcher.worker_stages:handle ...
+```
+
+Notes:
+
+- The handler reuses `cleaner.run_clean` / `selector.run_select`, captures the
+  `CLEAN_RESULT` / `SELECT_RESULT` machine line, and returns `<code>\t<line>`.
+  Exit codes 0/5/6 (OK/SKIP/EXISTS) are normal business outcomes and are **not**
+  prefixed with `FAIL\t`, so a run of GAP skips cannot trip the worker's
+  consecutive-failure breaker. Only real failures (1/2/7/…) carry the prefix;
+  the wrapper strips it and passes the code through unchanged.
+- Setting `DARWIN_CLEAN_BIN` / `DARWIN_SELECT_BIN` (test stubs) bypasses the
+  worker; a failed worker request always falls back to the one-shot CLI, so the
+  batch never loses a unit because of a worker transport problem.
+- Payloads embed `ROOT` via `cygpath -w` on MSYS/Git Bash — paths inside a
+  single pipe-delimited string are not auto-translated by the shell.
+
 ### 8.5 Events
 
 - Fetch side: `DFX_EVENT_QUEUE_DIR` queue emits `event_kind=fetch|backfill`

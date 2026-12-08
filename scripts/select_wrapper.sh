@@ -34,6 +34,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/done.sh"
 # shellcheck source=lib/select_done.sh
 . "$SCRIPT_DIR/lib/select_done.sh"
+# shellcheck source=lib/worker.sh
+. "$SCRIPT_DIR/lib/worker.sh"
 
 # Select CLI invocation. Override with DARWIN_SELECT_BIN (tests use a stub).
 if [ -z "${DARWIN_SELECT_BIN:-}" ]; then
@@ -42,6 +44,9 @@ if [ -z "${DARWIN_SELECT_BIN:-}" ]; then
   else
     DARWIN_SELECT_BIN="$DFX_PYTHON -m darwin_fetcher.share.select"
   fi
+  _DFX_SELECT_CUSTOM_BIN=0
+else
+  _DFX_SELECT_CUSTOM_BIN=1
 fi
 
 # Capture the invocation for the done record's cmd snapshot.
@@ -109,8 +114,20 @@ select_args=(--clean-type "$CT" --date "$DATE_COMPACT" --root "$ROOT" --overwrit
 STARTED_AT="$(dfx::now_iso)"
 dfx::log "RUN select ${UNIT_TAG}"
 set +e
-SELECT_OUT="$($DARWIN_SELECT_BIN "${select_args[@]}" 2>/dev/null)"
-EXIT_CODE=$?
+if [ "$_DFX_SELECT_CUSTOM_BIN" -eq 0 ] && [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ]; then
+  native_root="$(dfx::worker::native_path "$ROOT")"
+  payload="select|${CT}|${DATE_COMPACT}|${native_root}|1|${DRY_RUN}|${NO_EQUIV}|"
+  if dfx::worker::stage_request "$payload" "${DFX_WORKER_TIMEOUT:-900}" EXIT_CODE SELECT_OUT; then
+    :
+  else
+    dfx::log::warn "WORKER ${UNIT_TAG}: select request failed, falling back"
+    SELECT_OUT="$($DARWIN_SELECT_BIN "${select_args[@]}" 2>/dev/null)"
+    EXIT_CODE=$?
+  fi
+else
+  SELECT_OUT="$($DARWIN_SELECT_BIN "${select_args[@]}" 2>/dev/null)"
+  EXIT_CODE=$?
+fi
 set -e
 FINISHED_AT="$(dfx::now_iso)"
 

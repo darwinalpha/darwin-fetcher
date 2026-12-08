@@ -44,6 +44,11 @@ fetch_batch.sh        编排层：全局匹配 (source,type) → 按源分组并
   argv、`rebuilt` 标记）（D23）。
 - **展开与执行解耦**：`batch.sh` 纯输出任务列表（不落盘/不执行），`worker.sh` 封装统一
   执行器（darwin-shell `dsh::process::parallel`，fetch 组 `max-parallel=1` 保源内串行）（D24）。
+- **阶段常驻 worker**：clean/select/derive 批处理每批启动一个 `worker_server` 常驻进程
+  （handler `darwin_fetcher.worker_stages:handle`），把约 2.5s 的 `pandas`/`duckdb` 导入成本
+  从每单元一次摊薄到每批一次；handler 复用与 CLI 相同的 `run_clean`/`run_select`，输出与
+  `data_hash` 完全一致。`--no-worker` 可退回一次性 CLI；`--worker-max-units` /
+  `--worker-max-age` 控制进程自动回收。
 - **出口事件**：wrapper 仅在成功写 `done.` 后（含 exit 6 补录）向队列投递事件，其他场景
   都不投；只有生产者，暂无消费者（D25）。
 

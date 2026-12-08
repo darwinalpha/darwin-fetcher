@@ -853,6 +853,7 @@ def _run_derive(
     manifest_path: Path,
     overwrite: bool,
     check: bool,
+    no_equivalence_check: bool = False,
 ) -> int:
     """Derive one (derived_clean_type, trade_date) unit. Prints SELECT_RESULT.
 
@@ -933,7 +934,7 @@ def _run_derive(
             LOG.warning("cannot read existing output (treating as absent): %s", exc)
             old_frame = None
 
-    if not args.get("no-equivalence-check") and old_frame is not None and _df_equal(old_frame, frame):
+    if not no_equivalence_check and old_frame is not None and _df_equal(old_frame, frame):
         changed = False
         LOG.info(
             "output unchanged (update suppressed): %s", _relative_to_root(output_path)
@@ -1061,6 +1062,7 @@ def run_select(args: Dict[str, Any]) -> int:
                 manifest_path=manifest_path,
                 overwrite=overwrite,
                 check=check,
+                no_equivalence_check=bool(args.get("no-equivalence-check")),
             )
 
         contract = _load_contract(clean_type)

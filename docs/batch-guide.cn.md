@@ -252,6 +252,36 @@ scripts/utils/clean_event_consumer.sh --queue data/queue/clean [--root DIR] [--m
 scripts/utils/clean_event_consumer.sh --rebuild [--root DIR]
 ```
 
+### 8.4.1 阶段常驻 worker（clean / select / derive）
+
+`clean_batch.sh`、`select_batch.sh`、`derive_batch.sh` 每次运行启动一个常驻
+`worker_server` 进程（handler `darwin_fetcher.worker_stages:handle`）。wrapper 通过共享的
+文件 spool 通道发送 `clean|…` / `select|…` / `derive|…` 请求，不再为每单元拉起一个
+`python -m`，因此约 2.5s 的 `pandas`/`duckdb` 导入成本从每单元一次降为每批一次。
+19 单元冒烟实测 125s → 94s（约 1.33x），单日大批次收益更明显。
+
+```bash
+# 关闭：回到每单元一个 python 进程
+clean_batch.sh --no-worker ...
+select_batch.sh --no-worker ...
+derive_batch.sh --no-worker ...
+
+# 调整回收策略（默认 500 单元 / 1800 秒；连续 5 次真实失败回收）
+clean_batch.sh --worker-max-units 200 --worker-max-age 600 ...
+select_batch.sh --worker-handler darwin_fetcher.worker_stages:handle ...
+```
+
+注意：
+
+- handler 复用 `cleaner.run_clean` / `selector.run_select`，捕获 `CLEAN_RESULT` /
+  `SELECT_RESULT` 机器行，返回 `<code>\t<line>`。退出码 0/5/6（OK/SKIP/EXISTS）属正常
+  业务结果，**不**加 `FAIL\t` 前缀，因此连续 GAP 跳过不会误触 worker 的连续失败熔断；
+  只有真实失败（1/2/7/…）才加前缀，wrapper 剥掉前缀后原样透传退出码。
+- 设置 `DARWIN_CLEAN_BIN` / `DARWIN_SELECT_BIN`（测试 stub）会绕过 worker；worker
+  请求失败时一律回退到一次性 CLI，保证批次不会因传输问题丢单元。
+- MSYS/Git Bash 下 payload 里的 `ROOT` 经 `cygpath -w` 转为 Windows 路径——shell 不会
+  自动转换拼接在单个管道分隔字符串中的 POSIX 路径。
+
 ### 8.5 事件
 
 - fetch 侧：`DFX_EVENT_QUEUE_DIR` 队列投 `event_kind=fetch|backfill`

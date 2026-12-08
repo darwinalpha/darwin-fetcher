@@ -53,6 +53,11 @@ trap 'dfx::stats::on_signal TERM' TERM
 CLEAN_TYPES=""; DATES_SPEC=""; START_DATE=""; END_DATE=""; LIMIT=""
 JOBS="${DARWIN_FETCHER_JOBS:-4}"
 ROOT=""; ALL=0; DRY_RUN=0; PRINT_TASKS=0; CHECK=0
+WORKER=1; NO_WORKER=0; NO_WORKER_FLAG=0
+WORKER_MAX_UNITS="${WORKER_MAX_UNITS:-500}"
+WORKER_MAX_AGE="${WORKER_MAX_AGE:-1800}"
+WORKER_HANDLER="${WORKER_HANDLER:-darwin_fetcher.worker_stages:handle}"
+WORKER_DIR=""
 
 usage() {
   # Only the leading comment block is the user-facing help; inline comments
@@ -71,13 +76,18 @@ dfx::cli::value select_batch limit --into LIMIT --help 'Unit cap'
 dfx::cli::value select_batch max-cache-fails --into MAX_CACHE_FAILS --help 'Consecutive slice-cache failures before a ct is skipped (default 5)'
 dfx::cli::value select_batch jobs --into JOBS --help 'Parallel source groups'
 dfx::cli::value select_batch root --into ROOT --help 'Project root'
+dfx::cli::flag  select_batch no-worker --into NO_WORKER_FLAG --help 'Disable the resident python worker'
+dfx::cli::value select_batch worker-handler --into WORKER_HANDLER --help 'Worker handler module:function'
+dfx::cli::value select_batch worker-max-units --into WORKER_MAX_UNITS --help 'Recycle worker after N requests'
+dfx::cli::value select_batch worker-max-age --into WORKER_MAX_AGE --help 'Recycle worker after S seconds'
 dfx::cli::flag  select_batch all --into ALL_FLAG --help 'Reselect fresh units'
 dfx::cli::flag  select_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  select_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
 dfx::cli::flag  select_batch check --into CHECK_FLAG --help 'Print diff set only'
 dfx::cli::flag  select_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
 dfx::cli::flag  select_batch no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)'
-dfx::cli::finish select_batch usage NOTIFY_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
+dfx::cli::finish select_batch usage NOTIFY_FLAG NO_WORKER_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
+[ "$NO_WORKER" = 1 ] && WORKER=0
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 # Git Bash hands /d/... paths to Windows Python, which resolves them as
@@ -114,7 +124,7 @@ TASKS_FILE="$(mktemp)"
 RESULTS_DIR="$(mktemp -d)"
 E_TMP="$(mktemp)"
 D_TMP="$(mktemp)"
-trap 'rm -f "$TASKS_FILE" "$E_TMP" "$D_TMP"; rm -rf "$RESULTS_DIR"' EXIT
+trap 'dfx::worker::stop_stage; rm -f "$TASKS_FILE" "$E_TMP" "$D_TMP"; rm -rf "$RESULTS_DIR"' EXIT
 
 E_TSV="$(dfx::py "$CLEAN_SCAN" --base-dir "$ROOT/data/clean" 2>/dev/null)" || {
   dfx::log::error "clean parquet scan failed"; exit 2; }
@@ -285,9 +295,20 @@ if [ "$UNITS" -eq 0 ]; then
 else
 dfx::log "SELECT-BATCH: $UNITS units, flat jobs=$JOBS, mode=$([ "$ALL" -eq 1 ] && echo all || echo stale)"
 
+if [ "$WORKER" -eq 1 ] && [ -z "${DARWIN_SELECT_BIN:-}" ]; then
+  WORKER_DIR="${WORKER_DIR:-$ROOT/data/.run/worker}"
+  if dfx::worker::start_stage "select.$$" "$WORKER_DIR" "$WORKER_HANDLER" \
+      "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE"; then
+    dfx::log "WORKER start select.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
+  else
+    dfx::log::warn "WORKER start failed for select: falling back to one process per unit"
+  fi
+fi
+
 declare -A STATS=()
 dfx::worker::run "$TASKS_FILE" select_unit_handler "$JOBS" STATS "5,6"
 WORKER_RC=$?
+dfx::worker::stop_stage
 dfx::log "WORKER total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$WORKER_RC"
 
 # ---- 4. aggregate: prefix buckets overall ----

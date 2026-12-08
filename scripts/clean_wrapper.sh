@@ -48,6 +48,9 @@ if [ -z "${DARWIN_CLEAN_BIN:-}" ]; then
   else
     DARWIN_CLEAN_BIN="$DFX_PYTHON -m darwin_fetcher.share.clean"
   fi
+  _DFX_CLEAN_CUSTOM_BIN=0
+else
+  _DFX_CLEAN_CUSTOM_BIN=1
 fi
 
 # Clean-stage event queue (kept separate from the fetch-done queue so a
@@ -156,8 +159,20 @@ clean_args=(--fetch-done "$FETCH_DONE_REL" --root "$ROOT" --overwrite)
 STARTED_AT="$(dfx::now_iso)"
 dfx::log "RUN clean ${UNIT_TAG}"
 set +e
-CLEAN_OUT="$($DARWIN_CLEAN_BIN "${clean_args[@]}" 2>/dev/null)"
-EXIT_CODE=$?
+if [ "$_DFX_CLEAN_CUSTOM_BIN" -eq 0 ] && [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ]; then
+  native_root="$(dfx::worker::native_path "$ROOT")"
+  payload="clean|${FETCH_DONE_REL}|${native_root}|1|${CSV}|${DRY_RUN}|"
+  if dfx::worker::stage_request "$payload" "${DFX_WORKER_TIMEOUT:-900}" EXIT_CODE CLEAN_OUT; then
+    :
+  else
+    dfx::log::warn "WORKER ${UNIT_TAG}: clean request failed, falling back"
+    CLEAN_OUT="$($DARWIN_CLEAN_BIN "${clean_args[@]}" 2>/dev/null)"
+    EXIT_CODE=$?
+  fi
+else
+  CLEAN_OUT="$($DARWIN_CLEAN_BIN "${clean_args[@]}" 2>/dev/null)"
+  EXIT_CODE=$?
+fi
 set -e
 FINISHED_AT="$(dfx::now_iso)"
 

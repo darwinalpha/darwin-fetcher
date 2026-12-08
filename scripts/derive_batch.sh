@@ -47,6 +47,11 @@ trap 'dfx::stats::on_signal TERM' TERM
 
 CLEAN_TYPES=""; DATES_SPEC=""; START_DATE=""; END_DATE=""; LIMIT=""
 ROOT=""; ALL=0; DRY_RUN=0; PRINT_TASKS=0; CHECK=0
+WORKER=1; NO_WORKER=0; NO_WORKER_FLAG=0
+WORKER_MAX_UNITS="${WORKER_MAX_UNITS:-500}"
+WORKER_MAX_AGE="${WORKER_MAX_AGE:-1800}"
+WORKER_HANDLER="${WORKER_HANDLER:-darwin_fetcher.worker_stages:handle}"
+WORKER_DIR=""
 
 usage() {
   # Only the leading comment block is the user-facing help; inline comments
@@ -63,13 +68,18 @@ dfx::cli::value derive_batch start-date --into START_DATE --help 'Range start'
 dfx::cli::value derive_batch end-date --into END_DATE --help 'Range end'
 dfx::cli::value derive_batch limit --into LIMIT --help 'Unit cap'
 dfx::cli::value derive_batch root --into ROOT --help 'Project root'
+dfx::cli::flag  derive_batch no-worker --into NO_WORKER_FLAG --help 'Disable the resident python worker'
+dfx::cli::value derive_batch worker-handler --into WORKER_HANDLER --help 'Worker handler module:function'
+dfx::cli::value derive_batch worker-max-units --into WORKER_MAX_UNITS --help 'Recycle worker after N requests'
+dfx::cli::value derive_batch worker-max-age --into WORKER_MAX_AGE --help 'Recycle worker after S seconds'
 dfx::cli::flag  derive_batch all --into ALL_FLAG --help 'Rederive fresh units'
 dfx::cli::flag  derive_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  derive_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
 dfx::cli::flag  derive_batch check --into CHECK_FLAG --help 'Print diff set only'
 dfx::cli::flag  derive_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
 dfx::cli::flag  derive_batch no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)'
-dfx::cli::finish derive_batch usage NOTIFY_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
+dfx::cli::finish derive_batch usage NOTIFY_FLAG NO_WORKER_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
+[ "$NO_WORKER" = 1 ] && WORKER=0
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 # Git Bash hands /d/... paths to Windows Python, which resolves them as
@@ -116,7 +126,7 @@ if [ "$PRINT_TASKS" -eq 1 ]; then
 fi
 
 TASKS_FILE="$(mktemp)"
-trap 'rm -f "$TASKS_FILE"' EXIT
+trap 'dfx::worker::stop_stage; rm -f "$TASKS_FILE"' EXIT
 
 if ! dfx::derive::scan > "$TASKS_FILE"; then
   dfx::log::error "derive task scan failed"
@@ -145,6 +155,16 @@ fi
 
 dfx::log "DERIVE-BATCH: $UNITS units, serial (DAG order), mode=$([ "$ALL" -eq 1 ] && echo all || echo stale)"
 
+if [ "$WORKER" -eq 1 ] && [ -z "${DARWIN_SELECT_BIN:-}" ]; then
+  WORKER_DIR="${WORKER_DIR:-$ROOT/data/.run/worker}"
+  if dfx::worker::start_stage "derive.$$" "$WORKER_DIR" "$WORKER_HANDLER" \
+      "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE"; then
+    dfx::log "WORKER start derive.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
+  else
+    dfx::log::warn "WORKER start failed for derive: falling back to one process per unit"
+  fi
+fi
+
 # Serial by design: a derived ct can depend on another derived ct's output
 # (second-order factors), so units must land in dependency order; the scan's
 # ct-ASC sort is the weak topological order for one-level DAGs.
@@ -171,6 +191,7 @@ while IFS= read -r line; do
     *) FAIL=$((FAIL + 1)); dfx::log::error "FAIL derive ${ct}@${d} (exit=$rc)" ;;
   esac
 done < "$TASKS_FILE"
+dfx::worker::stop_stage
 
 dfx::log "SUMMARY (derive) total=$UNITS ok=$OK skip=$SKIP fail=$FAIL"
 # derive's legacy line uses `ok=` and omits empty/other; keep the text, record

@@ -48,6 +48,11 @@ fetch_batch.sh        orchestration: match (source,type) globally → parallel p
 - **Expansion/execution decoupled**: `batch.sh` emits a pure task list (no disk writes, no execution);
   `worker.sh` wraps the unified executor (darwin-shell `dsh::process::parallel`, fetch groups at
   `max-parallel=1` to keep within-source serial) (D24).
+- **Resident stage worker**: clean/select/derive batches boot one `worker_server` process per run
+  (handler `darwin_fetcher.worker_stages:handle`) so the ~2.5 s `pandas`/`duckdb` import cost is paid
+  once per batch, not once per unit. The handler calls the same `run_clean`/`run_select` as the CLI,
+  so outputs and `data_hash` are identical; `--no-worker` restores the one-shot path and workers
+  self-recycle after `--worker-max-units` requests or `--worker-max-age` seconds.
 - **Exit events**: the wrapper emits an event only after a successful `done.` write (including
   exit-6 backfill); no other case emits. Producer only — no consumer yet (D25).
 

@@ -81,3 +81,75 @@ dfx::worker::run() {
   # caller so wrapper WRAPPER_RESULT lines stay visible in the batch log.
   dsh::process::parallel "${opts[@]}"
 }
+
+# ---------------------------------------------------------------------------
+# Resident worker helpers (shared across fetch / clean / select / derive).
+# ---------------------------------------------------------------------------
+
+# Convert a POSIX path to native Windows form when cygpath is available
+# (MSYS does not translate paths embedded inside a single payload string).
+dfx::worker::native_path() {  # <path>
+  local p="$1" out=""
+  if command -v cygpath >/dev/null 2>&1; then
+    out="$(cygpath -w "$p" 2>/dev/null || true)"
+  fi
+  [ -n "$out" ] || out="$p"
+  printf '%s' "$out"
+}
+
+# Start a stage resident worker and export DFX_WORKER_DIR / DFX_WORKER_NAME.
+# Usage: dfx::worker::start_stage <name> <dir> <handler> [max_units] [max_age] [on_exit]
+# Returns 0 on start (or when already disabled), 1 on failure (caller falls back).
+dfx::worker::start_stage() {
+  local name="$1" dir="$2" handler="$3"
+  local max_units="${4:-500}" max_age="${5:-1800}" on_exit="${6:-}"
+  dfx::dsh::use worker >/dev/null 2>&1 || return 1
+  local py="${DARWIN_FETCHER_PYTHON:-$DFX_PYTHON}"
+  local cmd="$py -m darwin_shell.worker_server --handler $handler --max-consecutive-failures 5"
+  [ -n "$on_exit" ] && cmd="$cmd --on-exit $on_exit"
+  if dsh::worker::start "$name" --dir "$dir" --cmd "$cmd" \
+      --max-units "$max_units" --max-age "$max_age"; then
+    export DFX_WORKER_DIR="$dir" DFX_WORKER_NAME="$name"
+    return 0
+  fi
+  unset DFX_WORKER_DIR DFX_WORKER_NAME
+  return 1
+}
+
+# Stop the resident worker if DFX_WORKER_NAME/DFX_WORKER_DIR are set.
+dfx::worker::stop_stage() {
+  [ -n "${DFX_WORKER_NAME:-}" ] && [ -n "${DFX_WORKER_DIR:-}" ] || return 0
+  dfx::dsh::use worker >/dev/null 2>&1 || return 0
+  dsh::worker::stop "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" >/dev/null 2>&1 || true
+  unset DFX_WORKER_DIR DFX_WORKER_NAME
+}
+
+# Send a stage request ("clean|...", "select|...", "derive|...") and unpack the
+# response into <rc_var> and <out_var>.
+# Response format:
+#   <code>\t<stdout_line>
+#   FAIL\t<code>\t<stdout_line>
+# Returns 0 when the worker answered with a valid integer code, non-zero
+# otherwise (caller falls back to one-shot invocation).
+dfx::worker::stage_request() {  # <payload> <timeout> <rc_var> <out_var>
+  local payload="$1" timeout="${2:-900}" rc_var="$3" out_var="$4"
+  [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ] || return 1
+  dfx::dsh::use worker >/dev/null 2>&1 || return 1
+  dsh::worker::alive "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" || return 1
+  local raw=""
+  dsh::worker::request "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" \
+    --payload "$payload" --timeout "$timeout" --into raw || return 1
+  [ -n "$raw" ] || return 1
+  raw="${raw#FAIL$'\t'}"
+  local code="${raw%%$'\t'*}"
+  local rest=""
+  if [ "$raw" != "$code" ]; then
+    rest="${raw#*$'\t'}"
+  fi
+  case "$code" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  printf -v "$rc_var" '%s' "$code"
+  printf -v "$out_var" '%s' "$rest"
+  return 0
+}

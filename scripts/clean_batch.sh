@@ -56,6 +56,11 @@ SOURCE_SPEC=""; NO_SOURCE=""; TYPES_SPEC=""; NO_TYPES=""
 DATES_SPEC=""; CLEAN_TYPE=""; LIMIT=""
 JOBS="${DARWIN_FETCHER_JOBS:-4}"
 ROOT=""; ALL=0; DRY_RUN=0; CSV=0; PRINT_TASKS=0
+WORKER=1; NO_WORKER=0; NO_WORKER_FLAG=0
+WORKER_MAX_UNITS="${WORKER_MAX_UNITS:-500}"
+WORKER_MAX_AGE="${WORKER_MAX_AGE:-1800}"
+WORKER_HANDLER="${WORKER_HANDLER:-darwin_fetcher.worker_stages:handle}"
+WORKER_DIR=""
 
 usage() {
   # Only the leading comment block is the user-facing help; inline comments
@@ -73,12 +78,17 @@ dfx::cli::value clean_batch clean-type --into CLEAN_TYPE --help 'Clean contract 
 dfx::cli::value clean_batch limit --into LIMIT --help 'Unit cap'
 dfx::cli::value clean_batch jobs --into JOBS --help 'Parallel source groups'
 dfx::cli::value clean_batch root --into ROOT --help 'Project root'
+dfx::cli::flag  clean_batch no-worker --into NO_WORKER_FLAG --help 'Disable the resident python worker'
+dfx::cli::value clean_batch worker-handler --into WORKER_HANDLER --help 'Worker handler module:function'
+dfx::cli::value clean_batch worker-max-units --into WORKER_MAX_UNITS --help 'Recycle worker after N requests'
+dfx::cli::value clean_batch worker-max-age --into WORKER_MAX_AGE --help 'Recycle worker after S seconds'
 dfx::cli::flag  clean_batch all --into ALL_FLAG --help 'Ignore freshness'
 dfx::cli::flag  clean_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  clean_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
 dfx::cli::flag  clean_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
 dfx::cli::flag  clean_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
-dfx::cli::finish clean_batch usage NOTIFY_FLAG ALL_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG -- "$@" || exit $?
+dfx::cli::finish clean_batch usage NOTIFY_FLAG NO_WORKER_FLAG ALL_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG -- "$@" || exit $?
+[ "$NO_WORKER" = 1 ] && WORKER=0
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 WRAPPER="$SCRIPT_DIR/clean_wrapper.sh"
@@ -94,7 +104,7 @@ fi
 # ---- 1. pure scan: unit|source|fetch_done_rel ----
 TASKS_FILE="$(mktemp)"
 RESULTS_DIR="$(mktemp -d)"
-trap 'rm -f "$TASKS_FILE"; rm -rf "$RESULTS_DIR"' EXIT
+trap 'dfx::worker::stop_stage; rm -f "$TASKS_FILE"; rm -rf "$RESULTS_DIR"' EXIT
 
 dfx::clean::expand "$ROOT" "$ALL" "$SOURCE_SPEC" "$NO_SOURCE" \
   "$TYPES_SPEC" "$NO_TYPES" "$DATES_SPEC" "$CLEAN_TYPE" "$LIMIT" \
@@ -138,9 +148,20 @@ clean_unit_handler() {  # <task_id> <task_line>
 export -f clean_unit_handler
 export WRAPPER ROOT RESULTS_DIR ALL DRY_RUN CSV
 
+if [ "$WORKER" -eq 1 ] && [ -z "${DARWIN_CLEAN_BIN:-}" ]; then
+  WORKER_DIR="${WORKER_DIR:-$ROOT/data/.run/worker}"
+  if dfx::worker::start_stage "clean.$$" "$WORKER_DIR" "$WORKER_HANDLER" \
+      "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE"; then
+    dfx::log "WORKER start clean.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
+  else
+    dfx::log::warn "WORKER start failed for clean: falling back to one process per unit"
+  fi
+fi
+
 declare -A STATS=()
 dfx::worker::run "$TASKS_FILE" clean_unit_handler "$JOBS" STATS "5,6"
 WORKER_RC=$?
+dfx::worker::stop_stage
 dfx::log "WORKER total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$WORKER_RC"
 
 # ---- 3. aggregate: prefix buckets per source and overall ----
