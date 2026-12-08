@@ -181,7 +181,7 @@ def run_bash_inline(snippet: str, env: dict, libs: tuple[str, ...] = ("common.sh
 class TestSyntax:
     @pytest.mark.parametrize("script", [
         "lib/common.sh", "lib/done.sh", "lib/batch.sh", "lib/worker.sh",
-        "fetch_wrapper.sh", "fetch_batch.sh",
+        "fetch_wrapper.sh", "fetch_batch.sh", "utils/slice_hist.sh",
     ])
     def test_bash_syntax(self, script: str):
         subprocess.run(["bash", "-n", (SCRIPTS / script).as_posix()], check=True, timeout=60)
@@ -1773,6 +1773,64 @@ class TestCliHelper:
         )
         assert r.returncode == 0, r.stderr
         assert "csv=1 print=1" in r.stdout
+
+
+class TestSliceHistCli:
+    """slice_hist.sh rides the shared dfx::cli helper: kebab-only options,
+    help interception, unknown-argument rejection (no old-fetch aliases)."""
+
+    SCRIPT = SCRIPTS / "utils" / "slice_hist.sh"
+
+    def _env(self, tmp_path: Path, env: dict) -> dict:
+        e = dict(env)
+        # Keep the task/skip scratch off the machine-wide /tmp.
+        e["SLICE_SCRATCH_DIR"] = (tmp_path / "scratch").as_posix()
+        return e
+
+    def _root(self, tmp_path: Path) -> Path:
+        root = tmp_path / "root"
+        (root / "data" / "clean").mkdir(parents=True)
+        return root
+
+    def test_help_exits_zero_without_summary(self, tmp_path, env):
+        r = run(self.SCRIPT, "--help", env=self._env(tmp_path, env))
+        assert r.returncode == 0, r.stderr
+        assert "--no-clean-type" in r.stderr
+        assert "summary" not in r.stderr.lower()
+
+    def test_underscore_alias_is_rejected(self, tmp_path, env):
+        root = self._root(tmp_path)
+        r = run(
+            self.SCRIPT, "--no_source", "ftshare", "--root", root.as_posix(),
+            env=self._env(tmp_path, env),
+        )
+        assert r.returncode != 0
+        assert "unknown argument" in r.stderr.lower()
+
+    def test_dry_run_on_empty_root(self, tmp_path, env):
+        root = self._root(tmp_path)
+        # --scan/--cache pin the trees explicitly: the config-exported
+        # DFX_CLEAN_BASE_DIR points at the repo root, not this temp root.
+        r = run(
+            self.SCRIPT, "--dry-run",
+            "--scan", (root / "data" / "clean").as_posix(),
+            "--cache", (root / "data" / "cache").as_posix(),
+            "--root", root.as_posix(), env=self._env(tmp_path, env),
+        )
+        assert r.returncode == 0, r.stderr
+        assert "nothing to slice" in r.stderr
+
+    def test_flag_flag_sequence_parses(self, tmp_path, env):
+        """A flag followed by another flag must not trip value validation."""
+        root = self._root(tmp_path)
+        r = run(
+            self.SCRIPT, "--no-require-complete", "--force", "--dry-run",
+            "--scan", (root / "data" / "clean").as_posix(),
+            "--cache", (root / "data" / "cache").as_posix(),
+            "--root", root.as_posix(), env=self._env(tmp_path, env),
+        )
+        assert r.returncode == 0, r.stderr
+        assert "requires a value" not in r.stderr.lower()
 
 
 class TestLogging:

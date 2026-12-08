@@ -89,7 +89,7 @@
 #
 # Responsibility split:
 #   slice_hist.sh    -- find directories, decide freshness, concurrency, atomic
-#                       mv, mtime, stats, notify
+#                       mv, mtime, stats
 #   slice_parquet.py -- "one directory -> N day files" + range trim + row self-check
 #
 # Usage: scripts/utils/slice_hist.sh [options]
@@ -97,11 +97,11 @@
 # Filters (also used by tests to pin one directory):
 #   --clean-type ct1,ct2         only these clean types
 #   --no-clean-type ct1,ct2      exclude these clean types (default stk_xm; see
-#                                SLICE_SKIP_TYPES)
+#                                SLICE_SKIP_TYPES; an empty value clears the default)
 #   --auto-skip-intraday         auto-exclude clean types whose contract output
 #                                contains trade_time
 #   --source src1,src2           only these sources
-#   --no_source src3,src4        exclude these sources
+#   --no-source src3,src4        exclude these sources
 #   --date-key dk                only this date_key (e.g. 19901219_20260731)
 #   --scan DIR                   scan root (default data/clean)
 #   --cache DIR                  cache root (default data/cache, mirrors clean)
@@ -109,10 +109,16 @@
 # Modes:
 #   --mode hist|single|all       which date_key kind to process (default hist)
 #   --force                      ignore the staleness test, re-slice everything
-#   --dry_run|--dry-run|--fake   list the directories that would be sliced
+#   --dry-run                    list the directories that would be sliced
 #   --limit N                    process at most N directories
 #
+# Completeness gate:
+#   --no-require-complete        slice even when the fetch group has no
+#                                _complete.json (manual backfills, fixtures)
+#   --require-complete           require it (default)
+#
 # General:
+#   --root DIR                   project root (default DFX_PROJECT_DIR)
 #   --max-parallel N|auto        worker count (default 1; SLICE_MAX_PARALLEL
 #                                overrides). auto = min(4, nproc/2): each worker
 #                                is its own python process with its own
@@ -120,8 +126,6 @@
 #                                roughly N*1.5GB of free memory
 #   --memory-limit SIZE          duckdb memory_limit (default 1GB, spillable)
 #   --threads N                  duckdb threads (default 2)
-#   --notify                     send a notification
-#   -h|--help                    show help
 #
 # Exit codes:
 #   0  all succeeded / 1  some failed / 2  argument error / 7  another instance
@@ -176,7 +180,8 @@ SPILL_TTL_HOURS="${SLICE_SPILL_TTL_HOURS:-6}"
 LIMIT=""
 FORCE=0
 DRY_RUN=0
-NOTIFY=0
+ROOT_ARG=""
+NO_REQUIRE_COMPLETE=0
 
 # ---- stats ----
 # The worker runs each handler in a subshell, so handler-side counters cannot
@@ -185,15 +190,7 @@ NOTIFY=0
 SLICE_RESULTS_DIR=""
 
 usage() {
-  sed -n '2,/^set -uo pipefail$/p' "$0" | sed 's/^#\{1,2\} \{0,1\}//' >&2
-}
-
-# Validate "option requires a value" so an option never swallows the next --xxx.
-_save_arg() {
-  if [ $# -lt 2 ] || [[ "$2" =~ ^-- ]]; then
-    dfx::log::error "$1 requires a value"
-    exit 2
-  fi
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
 }
 
 cpu_count() {
@@ -216,72 +213,75 @@ calc_auto_parallel() {
   printf '%s\n' "$p"
 }
 
-parse_args() {
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --clean-type | --clean-type) _save_arg "$@"; CLEAN_TYPE="$2"; shift 2 ;;
-      --no-clean-type | --skip-clean-type | --no-clean-type | --skip_clean_type)
-        _save_arg "$@"
-        if [ -z "$2" ]; then
-          NO_CLEAN_TYPE=""
-        elif [ -n "$NO_CLEAN_TYPE" ]; then
-          NO_CLEAN_TYPE="$NO_CLEAN_TYPE,$2"
-        else
-          NO_CLEAN_TYPE="$2"
-        fi
-        shift 2
-        ;;
-      --auto-skip-intraday) AUTO_SKIP_INTRADAY=1; shift ;;
-      --source) _save_arg "$@"; SOURCE="$2"; shift 2 ;;
-      --no-source | --no_source) _save_arg "$@"; NO_SOURCE="$2"; shift 2 ;;
-      --date-key | --date-key) _save_arg "$@"; DATE_KEY="$2"; shift 2 ;;
-      --scan | --base-dir | --base-dir) _save_arg "$@"; CLEAN_BASE_DIR="$2"; shift 2 ;;
-      --cache) _save_arg "$@"; CACHE_BASE_DIR="$2"; shift 2 ;;
-      --mode) _save_arg "$@"; MODE="$2"; shift 2 ;;
-      --no-require-complete) _save_arg "$@"; REQUIRE_COMPLETE=0; shift ;;
-      --require-complete) _save_arg "$@"; REQUIRE_COMPLETE=1; shift ;;
-      --limit) _save_arg "$@"; LIMIT="$2"; shift 2 ;;
-      --max-parallel) _save_arg "$@"; MAX_PARALLEL="$2"; shift 2 ;;
-      --memory-limit | --memory-limit) _save_arg "$@"; MEMORY_LIMIT="$2"; shift 2 ;;
-      --threads) _save_arg "$@"; THREADS="$2"; shift 2 ;;
-      --root) _save_arg "$@"; ROOT_ARG="$2"; shift 2 ;;
-      --force) FORCE=1; shift ;;
-      --dry_run | --dry-run | --fake) DRY_RUN=1; shift ;;
-      --notify) NOTIFY=1; shift ;;
-      -h | --help) usage; trap - EXIT INT TERM; exit 0 ;;
-      *) dfx::log::error "unknown argument: $1"; usage; exit 2 ;;
-    esac
-  done
+# Declarative CLI spec via the shared dfx::cli helper -- the same template the
+# *_batch scripts use: help interception, missing-value validation and
+# unknown-argument rejection come from dsh::cli. Value options write straight
+# into their live variables, so an absent option keeps the preset default.
+dfx::cli::begin slice_hist
+dfx::cli::value slice_hist clean-type --into CLEAN_TYPE --help 'Only these clean types'
+dfx::cli::value slice_hist no-clean-type --into NO_CLEAN_TYPE_ARG --help 'Exclude these clean types'
+dfx::cli::value slice_hist source --into SOURCE --help 'Only these sources'
+dfx::cli::value slice_hist no-source --into NO_SOURCE --help 'Exclude these sources'
+dfx::cli::value slice_hist date-key --into DATE_KEY --help 'Only this date_key'
+dfx::cli::value slice_hist scan --into CLEAN_BASE_DIR --help 'Scan root (default data/clean)'
+dfx::cli::value slice_hist cache --into CACHE_BASE_DIR --help 'Cache root (default data/cache)'
+dfx::cli::value slice_hist mode --into MODE --help 'hist | single | all'
+dfx::cli::value slice_hist limit --into LIMIT --help 'Process at most N directories'
+dfx::cli::value slice_hist max-parallel --into MAX_PARALLEL --help 'N or auto'
+dfx::cli::value slice_hist memory-limit --into MEMORY_LIMIT --help 'duckdb memory_limit'
+dfx::cli::value slice_hist threads --into THREADS --help 'duckdb threads'
+dfx::cli::value slice_hist root --into ROOT_ARG --help 'Project root'
+dfx::cli::flag  slice_hist auto-skip-intraday --into AUTO_SKIP_INTRADAY_FLAG --help 'Auto-exclude minute-level clean types'
+dfx::cli::flag  slice_hist no-require-complete --into NO_REQUIRE_COMPLETE_FLAG --help 'Slice without _complete.json'
+dfx::cli::flag  slice_hist require-complete --into REQUIRE_COMPLETE_FLAG --help 'Require _complete.json (default)'
+dfx::cli::flag  slice_hist force --into FORCE_FLAG --help 'Re-slice everything'
+dfx::cli::flag  slice_hist dry-run --into DRY_RUN_FLAG --help 'List the directories that would be sliced'
+dfx::cli::finish slice_hist usage \
+  AUTO_SKIP_INTRADAY_FLAG NO_REQUIRE_COMPLETE_FLAG REQUIRE_COMPLETE_FLAG \
+  FORCE_FLAG DRY_RUN_FLAG -- "$@" || exit $?
 
-  CLEAN_BASE_DIR="${CLEAN_BASE_DIR%/}"
-  CACHE_BASE_DIR="${CACHE_BASE_DIR%/}"
+# --no-clean-type is three-state: absent keeps the SLICE_SKIP_TYPES default,
+# an empty value clears it, a value appends to it (dedup happens in
+# normalize_list before the scan).
+if [ -n "${NO_CLEAN_TYPE_ARG+x}" ]; then
+  if [ -z "$NO_CLEAN_TYPE_ARG" ]; then
+    NO_CLEAN_TYPE=""
+  else
+    NO_CLEAN_TYPE="$NO_CLEAN_TYPE${NO_CLEAN_TYPE:+,}$NO_CLEAN_TYPE_ARG"
+  fi
+fi
+if [ "$NO_REQUIRE_COMPLETE" -eq 1 ]; then
+  REQUIRE_COMPLETE=0
+fi
 
-  if [ "$MAX_PARALLEL" = "auto" ]; then
-    MAX_PARALLEL=$(calc_auto_parallel)
-    dfx::log::info "--max-parallel auto -> $MAX_PARALLEL (nproc=$(cpu_count))"
-  fi
-  if ! [[ "$MAX_PARALLEL" =~ ^[0-9]+$ ]] || [ "$MAX_PARALLEL" -lt 1 ]; then
-    dfx::log::error "--max-parallel must be a positive integer or auto, got $MAX_PARALLEL"
-    exit 2
-  fi
-  if ! [[ "$THREADS" =~ ^[0-9]+$ ]] || [ "$THREADS" -lt 1 ]; then
-    dfx::log::error "--threads must be a positive integer, got $THREADS"
-    exit 2
-  fi
-  if ! [[ "$SPILL_TTL_HOURS" =~ ^[0-9]+$ ]]; then
-    dfx::log::error "SLICE_SPILL_TTL_HOURS must be a non-negative integer, got $SPILL_TTL_HOURS"
-    exit 2
-  fi
-  if [ -n "$LIMIT" ] && ! [[ "$LIMIT" =~ ^[0-9]+$ ]]; then
-    dfx::log::error "--limit must be a non-negative integer, got $LIMIT"
-    exit 2
-  fi
-  case "$MODE" in
-    hist | single | all) ;;
-    *) dfx::log::error "--mode must be hist / single / all, got $MODE"; exit 2 ;;
-  esac
-  return 0
-}
+# Post-parse validation beyond dsh::cli's reach (ranges and enums).
+CLEAN_BASE_DIR="${CLEAN_BASE_DIR%/}"
+CACHE_BASE_DIR="${CACHE_BASE_DIR%/}"
+
+if [ "$MAX_PARALLEL" = "auto" ]; then
+  MAX_PARALLEL=$(calc_auto_parallel)
+  dfx::log::info "--max-parallel auto -> $MAX_PARALLEL (nproc=$(cpu_count))"
+fi
+if ! [[ "$MAX_PARALLEL" =~ ^[0-9]+$ ]] || [ "$MAX_PARALLEL" -lt 1 ]; then
+  dfx::log::error "--max-parallel must be a positive integer or auto, got $MAX_PARALLEL"
+  exit 2
+fi
+if ! [[ "$THREADS" =~ ^[0-9]+$ ]] || [ "$THREADS" -lt 1 ]; then
+  dfx::log::error "--threads must be a positive integer, got $THREADS"
+  exit 2
+fi
+if ! [[ "$SPILL_TTL_HOURS" =~ ^[0-9]+$ ]]; then
+  dfx::log::error "SLICE_SPILL_TTL_HOURS must be a non-negative integer, got $SPILL_TTL_HOURS"
+  exit 2
+fi
+if [ -n "$LIMIT" ] && ! [[ "$LIMIT" =~ ^[0-9]+$ ]]; then
+  dfx::log::error "--limit must be a non-negative integer, got $LIMIT"
+  exit 2
+fi
+case "$MODE" in
+  hist | single | all) ;;
+  *) dfx::log::error "--mode must be hist / single / all, got $MODE"; exit 2 ;;
+esac
 
 # ============================================================ intraday detection
 
@@ -708,12 +708,9 @@ slice_stats_summary() {
 # ============================================================ main
 
 main() {
-  ROOT_ARG=""
-  parse_args "$@"
-
   cd "${ROOT_ARG:-$DFX_PROJECT_DIR}" || exit 2
 
-  # Business logging: --dry_run stays stderr-only (a pure listing writes nothing).
+  # Business logging: --dry-run stays stderr-only (a pure listing writes nothing).
   local log_name="slice-hist"
   if [ "$DRY_RUN" -eq 1 ]; then
     dfx::log::init --root "${ROOT_ARG:-.}" --name "$log_name" --stderr-only || true
@@ -763,10 +760,10 @@ main() {
   [ -n "$CLEAN_TYPE" ] && dfx::log::info "  filter: --clean-type $CLEAN_TYPE"
   [ -n "$NO_CLEAN_TYPE" ] && dfx::log::info "  exclude: --no-clean-type $NO_CLEAN_TYPE"
   [ -n "$SOURCE" ] && dfx::log::info "  filter: --source $SOURCE"
-  [ -n "$NO_SOURCE" ] && dfx::log::info "  exclude: --no_source $NO_SOURCE"
+  [ -n "$NO_SOURCE" ] && dfx::log::info "  exclude: --no-source $NO_SOURCE"
   [ -n "$DATE_KEY" ] && dfx::log::info "  filter: --date-key $DATE_KEY"
   [ "$FORCE" -eq 1 ] && dfx::log::info "  mode: --force (ignore the staleness test)"
-  [ "$DRY_RUN" -eq 1 ] && dfx::log::info "  mode: --dry_run"
+  [ "$DRY_RUN" -eq 1 ] && dfx::log::info "  mode: --dry-run"
 
   # ---- enumerate + staleness test ----
   # The staleness test runs in a subshell; skips are written to disk and brought
@@ -831,6 +828,9 @@ main() {
 
   SLICE_RESULTS_DIR="$(mktemp -d "${SLICE_SCRATCH_DIR}/slice_hist.results.XXXXXX")"
   export SLICE_RESULTS_DIR
+  # The summary trap is armed only once results exist: an early exit (help,
+  # validation, dry run, nothing to slice) must not print an empty summary.
+  trap 'slice_stats_summary' EXIT
 
   declare -A STATS=()
   local worker_rc=0
@@ -856,8 +856,6 @@ dfx::slice::lock() {
   [ "$rc" -eq 7 ] && return 1
   return 0
 }
-
-trap 'slice_stats_summary' EXIT
 
 main "$@"
 exit $?

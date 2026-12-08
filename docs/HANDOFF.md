@@ -1938,6 +1938,9 @@ spec——自动生成 help、值校验、互斥组、`--` 透传。同时新增
   `clean_consumer`/`clean_event_consumer`；
 - `slice_hist.sh` 未动（`_save_arg` 重建命令逻辑与 dsh::cli remaining 语义不同，
   且无测试覆盖）；`common.sh` 的 while 是 .env 解析，非参数解析；
+- 2026-12-08 更新：`slice_hist.sh` 已迁 `dfx::cli`（未迁的理由随迁移消除；顺带修复
+  `--no-require-complete` 这类 flag 误用 `_save_arg` 会吞下一个选项的问题），
+  补 `TestSliceHistCli` 守卫测试；下划线别名层整体移除（见 §14.2 更新注记）。
 - 公共层新增 4 个测试（TestCliHelper）：别名归一化、help exit 0、未知参数拒绝、
   flag 折叠。
 
