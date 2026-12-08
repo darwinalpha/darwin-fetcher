@@ -2913,3 +2913,49 @@ select → derive
 
 三层的分工始终是：`*_batch` 决定**做什么**，`*_wrapper` 记住**做过没有**，
 `*.py` 负责**怎么做**（含限流、重试、网络抖动）。
+
+### 15.16 sleep 对齐 type、check_fetch 替代、参数命名统一（2026-12-08）
+
+1. **sleep 按单元对应 type**：batch 启动时把所选 (source,type) 的 `rate_limit.interval`
+   一次性解析到 `$RESULTS_DIR/type_interval.tsv`，每个单元按自己的 type 取 gap
+   （可以混合 6s 源与 0.5s 源），显式 `--sleep` 仍然覆盖全部。Windows 下 Python 的
+   CRLF 会在文件里留下 `\r`，已在写出侧 `reconfigure(newline="\n")` 与读取侧双重剥除。
+
+2. **check-fetch 移植结论：不移植旧脚本，改成只读的 `scripts/utils/check_fetch.py`**。
+   old-fetch 的 `check_fetch.sh` 有 1571 行，其中大部分是 jq 索引与 mtime join，另有
+   `--fix_*` **直接改 done/raw**——那会绕过 wrapper，形成第二个写检查点的入口，违反
+   §15.1 的分层。新工具只做对账报告（done/empty/fail/skip、done_no_raw、raw_no_done、
+   empty_with_raw、suspicious_empty、attempts 直方图、`.expect` 的 symbols.expected），
+   `--json` 可机读。**修复只有一条路径：重跑 fetch_batch，由 prefilter 依记录补单元。**
+   结构不一致时退出 1；`fail.` 是业务结果，不算检查器失败。
+
+3. **命令行参数统一为连字符**：`--clean-type / --no-clean-type / --skip-clean-type /
+   --no-source / --date-key / --base-dir / --memory-limit / --input-dir / --out-dir /
+   --src-max-mtime-ns / --derive-base-dir / --allow-intraday / --keep-out-of-range` 等。
+   下划线拼写保留为**兼容别名**（不打印警告，避免污染日志断言），权威写法只有连字符。
+
+### 15.17 执行流程总览（判断 → 动作，不展开实现）
+
+```
+fetch_batch         列工作列表（筛选/日期），每组起停 worker
+  └─ prefilter      done 终态存在 → skip，不产生请求
+      └─ wrapper    有 worker 且 alive → 请求；否则/失败 → 一次性 CLI
+          └─ run_fetch  SDK 内退避重试（网络/限流）；attempts 写 manifest
+              └─ 记录  exit 0/3/5/6 → done./fail./skip./processed
+          └─ sleep   按本单元 type 的 interval（或 --sleep 覆盖）
+
+clean_batch / consumer   扫 fetch done（对账）或消费事件（快路径）→ 同一个 clean_wrapper
+  └─ clean done 比 fetch done 旧 → 重洗；事件丢了对账补，重复被 exit 6 挡住
+
+select_batch Stage 0 → slice_hist
+  └─ gate：loop 走到尾部（最后两项之一有记录）→ 才有 _complete.json
+      └─ freshness：缓存 src_max_mtime_ns == 目录最大 mtime → 不重切
+          └─ 无缓存目录 → select 排除该源，继续其他源（hist 只是验证输入）
+
+select → derive
+  └─ 输入指纹变化 → 重算；缺 t-1 → GAP skip（等补齐）
+      └─ hist 补齐 → slice → 指纹变化 → select/derive 自动重跑 → 自动修复
+```
+
+三层的分工始终是：`*_batch` 决定**做什么**，`*_wrapper` 记住**做过没有**，
+`*.py` 负责**怎么做**（含限流、重试、网络抖动）。
