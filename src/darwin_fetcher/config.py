@@ -28,10 +28,10 @@ _MOUNTED_FILES = (
     "fetcher.json",
     "adapter.json",
     # Clean stage: global cleaner config, then contracts (clean.d/*.json),
-    # then per-source fetch-type -> clean-type mappings (cleaners/{source}.json).
-    # Both groups are globbed so adding a contract never needs a code edit
-    # (order matters: the "cleaner" root must exist before clean.d submounts
-    # onto "cleaner.clean_type").
+    # then per-source fetch-type -> clean-type mappings (cleaners/{source}.json,
+    # mounted at "cleaner.{source}"). Both groups are globbed so adding a
+    # contract never needs a code edit (order matters: the "cleaner" root must
+    # exist before submounts onto "cleaner.clean_type" / "cleaner.{source}").
     "cleaner.json",
     # Select stage (stage 1 multi-source merge): global settings only. The
     # derive-stage contracts live in derive.d/ and are NOT mounted here --
@@ -229,7 +229,7 @@ def clean_map_for(source: str, fetch_type: str) -> List[str]:
     with an ``outputs`` key (plus optional per-type ``mapping``/``transform``
     overrides). Empty list means the fetch type has no cleaning declared.
     """
-    value = get_config(f"adapter.{source.lower()}.clean.types.{fetch_type}")
+    value = get_config(f"cleaner.{source.lower()}.clean.types.{fetch_type}")
     if isinstance(value, list):
         return [str(name) for name in value]
     if isinstance(value, dict):
@@ -255,7 +255,7 @@ def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
     so it can never be used as a context column.
     Per-type overrides in ``clean.types.<ft>`` (merged dicts) take precedence
     over the source defaults. Reusing another type's raw declaration is a
-    config-level concern, not this function's: it is expressed in the adapter
+    config-level concern, not this function's: it is expressed in the cleaner
     JSON with darwin-config's ``merge`` directive (``"merge":
     "${this.clean.types.<other>}"``), which expands at load time, so by the
     time we read the tree the inheritance is already materialised. Only
@@ -263,9 +263,9 @@ def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
     be written that way -- ``merge`` resolves ``this.`` within one file only --
     which is why ``clean_type_config`` still unions it in code.
     """
-    source_field = get_config(f"adapter.{source.lower()}.clean.field") or {}
+    source_field = get_config(f"cleaner.{source.lower()}.clean.field") or {}
     per_type = get_config(
-        f"adapter.{source.lower()}.clean.types.{fetch_type}"
+        f"cleaner.{source.lower()}.clean.types.{fetch_type}"
     ) or {}
 
     merged: Dict[str, Any] = {}

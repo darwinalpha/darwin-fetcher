@@ -1,5 +1,5 @@
 {
-  "mount": "adapter.baostock",
+  "mount": "cleaner.baostock",
   "help": "Baostock fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; stock_calendar dropped: fetch type not in darwin-fetcher)",
   "clean": {
     "field": {

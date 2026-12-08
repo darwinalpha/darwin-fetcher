@@ -1,5 +1,5 @@
 {
-  "mount": "adapter.tushare",
+  "mount": "cleaner.tushare",
   "help": "Tushare fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; renames: stock_basic_*->stock_fundamentals_*, gold_sge_*->gold_*, stock_index_hist->stock_index_daily (D27 reverted: stock_index_daily->stock_index_hist, added stock_index_single); dropped: stock_calendar/stock_code/stock_corp/fund_*/stock_index/stock_code_hk - fetch types not in darwin-fetcher)",
   "clean": {
     "field": {

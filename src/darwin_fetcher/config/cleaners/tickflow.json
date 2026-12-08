@@ -1,5 +1,5 @@
 {
-  "mount": "adapter.tickflow",
+  "mount": "cleaner.tickflow",
   "help": "TickFlow fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; renames: stock_hist_hk->stock_hk_hist, stock_single_hk->stock_hk_single; dropped: stock_hist/stock_hist_us/stock_single_us/etf_code - fetch types not in darwin-fetcher)",
   "clean": {
     "types": {

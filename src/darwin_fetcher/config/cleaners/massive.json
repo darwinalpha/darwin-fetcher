@@ -1,5 +1,5 @@
 {
-  "mount": "adapter.massive",
+  "mount": "cleaner.massive",
   "help": "Massive (Polygon.io) fetch type -> clean type mapping. All enabled fetch types mapped (2026-12-06); stock_us_code_meta is superseded by darwin-symbols and disabled in fetch.",
   "clean": {
     "types": {

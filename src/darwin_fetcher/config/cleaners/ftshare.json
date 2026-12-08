@@ -1,5 +1,5 @@
 {
-  "mount": "adapter.ftshare",
+  "mount": "cleaner.ftshare",
   "help": "FTShare fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; rename: stock_realtime->stock_snapshot; dropped: types not in darwin-fetcher)",
   "clean": {
     "field": {

@@ -1,5 +1,5 @@
 {
-  "mount": "adapter.finzdata",
+  "mount": "cleaner.finzdata",
   "help": "FinzData fetch type -> clean type mapping. All fetch types mapped (2026-12-06).",
   "clean": {
     "field": {

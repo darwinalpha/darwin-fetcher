@@ -299,7 +299,9 @@ def test_clean_type_merge_is_resolved_before_read():
     from darwin_fetcher.config import clean_field_rules
     from darwin_config import get_config
 
-    raw = get_config("adapter.ftshare.clean.types.stock_index_global_single")
+    # Per-source clean mappings now live under cleaner.<source>, not adapter.*.
+    assert not get_config("adapter.ftshare.clean")
+    raw = get_config("cleaner.ftshare.clean.types.stock_index_global_single")
     assert "merge" not in raw
     assert "extends" not in raw
     # merged content is present statically, with the child's own values winning

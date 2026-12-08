@@ -139,7 +139,7 @@ src/darwin_fetcher/
     ├── adapters/*.json           十个源（glob 加载，加源不用改代码）
     ├── cleaner.json              mount="cleaner"：clean 输出布局 + cli_args
     ├── clean.d/*.json            clean 契约（glob）
-    └── cleaners/*.json           fetch type -> clean type 映射（glob）
+    └── cleaners/*.json           mount="cleaner.<source>"：fetch type -> clean type 映射（glob）
 tests/
 ├── conftest.py, fakes/fake_adapter.py
 ├── unit/{test_config,test_credentials,test_errors,test_request,test_writer}.py
@@ -151,7 +151,7 @@ tests/
 
 - 加载顺序**必须**是两步：`init_config(files=[str(app.json)])` → 再对每个带 `mount` 的文件 `add_config(str(path))`。用 `init_config(files=[...])` 加载全部会静默忽略 in-file `mount`。
 - `init_config(files=...)` 只接受 `str`，不接受 `pathlib.Path`（会报错）。
-- 加载顺序：`fetcher.json`、`adapter.json`、`cleaner.json`（三者固定），随后 `adapters/*.json`、`clean.d/*.json`、`cleaners/*.json` 三组按文件名排序 glob。每个 `adapters/<source>.json` 自己 `import ../adapter.json` 并 `mount` 自己的子树，所以组内顺序无关；加源/加契约都不用改 `config.py`。
+- 加载顺序：`fetcher.json`、`adapter.json`、`cleaner.json`（三者固定），随后 `adapters/*.json`、`clean.d/*.json`、`cleaners/*.json` 三组按文件名排序 glob。每个 `adapters/<source>.json` 自己 `import ../adapter.json` 并 `mount` 自己的子树；每个 `cleaners/<source>.json` `mount` 到 `cleaner.<source>`，所以组内顺序无关，加源/加契约都不用改 `config.py`。
 - DSL 支持 `mount`、`import`、`merge: ${this...}`、`${root...}`；用户配置文件最后加载以覆盖默认值。
 - 访问器：`config.type_config()` / `list_types()` / `sources()` / `setting()` / `auth_config()` / `cli_args()` / `other_args()` / `cli_constraints()`。
 

@@ -1,5 +1,5 @@
 {
-  "mount": "adapter.zzshare",
+  "mount": "cleaner.zzshare",
   "help": "Zzshare fetch type -> clean type mapping. Top-level shortcuts return snake_case columns; list-returning endpoints are normalized to DataFrames by the adapter. First-tier types only (D20c incremental sources).",
   "clean": {
     "field": {

@@ -1,5 +1,5 @@
 {
-  "mount": "adapter.fuyao",
+  "mount": "cleaner.fuyao",
   "help": "同花顺金融数据（fuyao）fetch type -> clean type 映射。source 级不设默认 mapping：每个类型的 raw 列差异较大，且这里只有 5 个类型，把映射写在各类型下比隐藏一份共用默认更好读",
   "clean": {
     "field": {

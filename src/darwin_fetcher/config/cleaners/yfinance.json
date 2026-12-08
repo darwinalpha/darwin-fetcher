@@ -1,5 +1,5 @@
 {
-  "mount": "adapter.yfinance",
+  "mount": "cleaner.yfinance",
   "help": "Yahoo Finance fetch type -> clean type mapping. All fetch types mapped (2026-12-06); stock_us_daily/hist have MultiIndex columns flattened by yfinance_flatten_columns middleware.",
   "clean": {
     "field": {
