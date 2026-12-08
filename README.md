@@ -52,7 +52,9 @@ fetch_batch.sh        orchestration: match (source,type) globally → parallel p
   (handler `darwin_fetcher.worker_stages:handle`) so the ~2.5 s `pandas`/`duckdb` import cost is paid
   once per batch, not once per unit. The handler calls the same `run_clean`/`run_select` as the CLI,
   so outputs and `data_hash` are identical; `--no-worker` restores the one-shot path and workers
-  self-recycle after `--worker-max-units` requests or `--worker-max-age` seconds.
+  self-recycle after `--worker-max-units` requests or `--worker-max-age` seconds. All four stages
+  (fetch included) share `dfx::worker::start_stage`/`stop_stage` in `scripts/lib/worker.sh` for
+  lifecycle; fetch passes `darwin_fetcher.worker:shutdown` as the on-exit hook.
 - **Exit events**: the wrapper emits an event only after a successful `done.` write (including
   exit-6 backfill); no other case emits. Producer only — no consumer yet (D25).
 

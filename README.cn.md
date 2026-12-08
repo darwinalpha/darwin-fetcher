@@ -48,7 +48,9 @@ fetch_batch.sh        编排层：全局匹配 (source,type) → 按源分组并
   （handler `darwin_fetcher.worker_stages:handle`），把约 2.5s 的 `pandas`/`duckdb` 导入成本
   从每单元一次摊薄到每批一次；handler 复用与 CLI 相同的 `run_clean`/`run_select`，输出与
   `data_hash` 完全一致。`--no-worker` 可退回一次性 CLI；`--worker-max-units` /
-  `--worker-max-age` 控制进程自动回收。
+  `--worker-max-age` 控制进程自动回收。四个阶段（含 fetch）统一复用
+  `scripts/lib/worker.sh` 的 `dfx::worker::start_stage`/`stop_stage` 管理生命周期；fetch
+  另传 `darwin_fetcher.worker:shutdown` 作为退出钩子回收 SDK 会话。
 - **出口事件**：wrapper 仅在成功写 `done.` 后（含 exit 6 补录）向队列投递事件，其他场景
   都不投；只有生产者，暂无消费者（D25）。
 

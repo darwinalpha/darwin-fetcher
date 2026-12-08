@@ -288,6 +288,10 @@ select_batch.sh --worker-handler darwin_fetcher.worker_stages:handle ...
 
 Notes:
 
+- Worker lifecycle is shared by all four stages through `dfx::worker::start_stage`
+  / `stop_stage` (`scripts/lib/worker.sh`). Fetch additionally passes
+  `--on-exit darwin_fetcher.worker:shutdown` so SDK sessions are closed once at
+  worker teardown; a failed start downgrades the whole batch to one-shot CLI.
 - The handler reuses `cleaner.run_clean` / `selector.run_select`, captures the
   `CLEAN_RESULT` / `SELECT_RESULT` machine line, and returns `<code>\t<line>`.
   Exit codes 0/5/6 (OK/SKIP/EXISTS) are normal business outcomes and are **not**

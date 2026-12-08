@@ -273,6 +273,10 @@ select_batch.sh --worker-handler darwin_fetcher.worker_stages:handle ...
 
 注意：
 
+- 四个阶段的 worker 生命周期统一走 `scripts/lib/worker.sh` 的
+  `dfx::worker::start_stage` / `stop_stage`。fetch 另传
+  `--on-exit darwin_fetcher.worker:shutdown`，把 SDK 会话回收放在 worker 退出时做一次；
+  启动失败则整批降级为一次性 CLI。
 - handler 复用 `cleaner.run_clean` / `selector.run_select`，捕获 `CLEAN_RESULT` /
   `SELECT_RESULT` 机器行，返回 `<code>\t<line>`。退出码 0/5/6（OK/SKIP/EXISTS）属正常
   业务结果，**不**加 `FAIL\t` 前缀，因此连续 GAP 跳过不会误触 worker 的连续失败熔断；

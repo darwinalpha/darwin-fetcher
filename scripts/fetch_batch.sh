@@ -103,8 +103,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/stats.sh"
 # Interrupt/terminate must still reach the operator (a killed cron run that
 # says nothing is indistinguishable from a silent failure).
-trap 'worker_stop_group "${DFX_WORKER_NAME:-}"; dfx::stats::on_signal INT' INT
-trap 'worker_stop_group "${DFX_WORKER_NAME:-}"; dfx::stats::on_signal TERM' TERM
+trap 'dfx::worker::stop_stage; dfx::stats::on_signal INT' INT
+trap 'dfx::worker::stop_stage; dfx::stats::on_signal TERM' TERM
 # shellcheck source=lib/notify.sh
 . "$SCRIPT_DIR/lib/notify.sh"
 
@@ -657,30 +657,21 @@ export DFX_WORKER_DIR DFX_WORKER_NAME
 # `darwin-fetch` start per unit. The wrapper still owns every checkpoint -- the
 # worker only answers questions -- so a worker-less run behaves exactly as
 # before, which is also the automatic fallback when this fails.
+#
+# Lifecycle goes through the shared dfx::worker::start_stage / stop_stage
+# (scripts/lib/worker.sh), same as clean/select/derive. The only fetch-specific
+# bits are the on-exit hook (SDK logout) and the global WORKER=0 downgrade so
+# later source groups do not retry a worker that failed to start.
 worker_start_group() {  # <src>
   [ "$WORKER" -eq 1 ] || return 0
   WORKER_DIR="${WORKER_DIR:-$ROOT/data/.run/worker}"
-  dfx::dsh::use worker >/dev/null 2>&1 || { dfx::log::warn "WORKER unavailable: darwin-shell worker module missing"; WORKER=0; return 0; }
-  # Handler is overridable so a stage (or a test) can point the same server at
-  # a different payload contract.
-  local handler="$WORKER_HANDLER"
-  local cmd="$DARWIN_FETCHER_PYTHON -m darwin_shell.worker_server --handler $handler --on-exit darwin_fetcher.worker:shutdown \
-    --max-consecutive-failures 5"
-  if dsh::worker::start "$1" --dir "$WORKER_DIR" --cmd "$cmd" \
-      --max-units "$WORKER_MAX_UNITS" --max-age "$WORKER_MAX_AGE"; then
-    export DFX_WORKER_DIR="$WORKER_DIR" DFX_WORKER_NAME="$1"
+  if dfx::worker::start_stage "$1" "$WORKER_DIR" "$WORKER_HANDLER" \
+      "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE" "darwin_fetcher.worker:shutdown"; then
     dfx::log "WORKER start $1 (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
   else
     WORKER=0
-    unset DFX_WORKER_DIR DFX_WORKER_NAME
     dfx::log::warn "WORKER start failed for $1: falling back to one process per unit"
   fi
-}
-
-worker_stop_group() {  # <src>
-  [ -n "${DFX_WORKER_NAME:-}" ] || return 0
-  dsh::worker::stop "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" >/dev/null 2>&1 || true
-  unset DFX_WORKER_DIR DFX_WORKER_NAME
 }
 
 run_group() {  # <source>
@@ -694,7 +685,7 @@ run_group() {  # <source>
   declare -A STATS=()
   dfx::worker::run "$group_file" fetch_unit_handler 1 STATS "5,6,8"
   local rc=$?
-  worker_stop_group "$src"
+  dfx::worker::stop_stage
   dfx::log "WORKER source=$src total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$rc"
 }
 

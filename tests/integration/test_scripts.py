@@ -1483,6 +1483,28 @@ class TestWorker:
             for b in tags[i + 1:]
         ), f"no overlapping task pair: {rows}"
 
+    def test_start_stage_forwards_on_exit_handler(self, tmp_path, env):
+        """fetch needs --on-exit for SDK logout; the shared helper must pass it.
+
+        Regression guard for the fetch_batch inline -> start_stage migration:
+        dropping the sixth argument would leak SDK sessions until process exit.
+        """
+        captured = tmp_path / "worker_cmd.txt"
+        snippet = (
+            'dsh::worker::start() { printf "%s" "$5" > ' + captured.as_posix() + '; }; '
+            'dfx::dsh::use() { return 0; }; '
+            'dfx::worker::start_stage unit.1 ' + tmp_path.as_posix() + ' '
+            'darwin_fetcher.worker:handle 500 1800 darwin_fetcher.worker:shutdown; '
+            'echo "RC $?"'
+        )
+        r = run_bash_inline(snippet, env, libs=("common.sh", "worker.sh"))
+        assert r.returncode == 0, r.stderr
+        assert "RC 0" in r.stdout, r.stdout + r.stderr
+        cmd = captured.read_text(encoding="utf-8")
+        assert "--handler darwin_fetcher.worker:handle" in cmd, cmd
+        assert "--on-exit darwin_fetcher.worker:shutdown" in cmd, cmd
+        assert "--max-consecutive-failures 5" in cmd, cmd
+
 
 class TestCommonLib:
     def test_env_file_loaded_and_existing_wins(self, tmp_path):
