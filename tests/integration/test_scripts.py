@@ -142,7 +142,8 @@ def env(tmp_path: Path, stub_bin: Path) -> dict:
 
 
 def run(
-    script: Path, *args: str, env: dict, cwd: Path | None = None, worker: bool = False
+    script: Path, *args: str, env: dict, cwd: Path | None = None, worker: bool = False,
+    sleep_sec: str | None = ""
 ) -> subprocess.CompletedProcess:
     """Run a script; fetch_batch gets --no-worker unless the test wants one.
 
@@ -151,8 +152,13 @@ def run(
     of on by default. No env backdoor: the flag is part of the real interface.
     """
     argv = ["bash", script.as_posix(), *args]
-    if script.name == "fetch_batch.sh" and not worker and "--no-worker" not in args:
-        argv.append("--no-worker")
+    if script.name == "fetch_batch.sh":
+        if not worker and "--no-worker" not in args:
+            argv.append("--no-worker")
+        # These tests drive a stub and must not inherit the source's real
+        # rate_limit.interval as a 6 s sleep between units.
+        if "--sleep" not in args and sleep_sec is not None:
+            argv.extend(("--sleep", "0"))
     return subprocess.run(
         argv, env=env, cwd=str(cwd or REPO), capture_output=True, text=True, timeout=180,
     )
@@ -784,6 +790,17 @@ class TestBatch:
         calls = (root / ".stub_calls").read_text(encoding="utf-8").splitlines()
         assert len(calls) == 1, calls
         assert "PREFILTER" not in r.stderr
+
+    def test_sleep_defaults_from_the_type_interval(self, tmp_path, stub_bin, env):
+        """One pacing layer: SDK does not sleep, batch inherits interval=6s."""
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.BATCH, "--source", "baostock", "--types", "stock_hist",
+            "--date", "2026-11-27", "--symbols", "AAA",
+            "--root", root.as_posix(), env=env, sleep_sec=None,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "SLEEP default from type interval: 6s" in r.stderr
 
     def test_sleep_between_units_and_validation(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()

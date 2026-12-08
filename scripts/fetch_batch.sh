@@ -157,7 +157,7 @@ WORKER_MAX_UNITS="${WORKER_MAX_UNITS:-500}"
 WORKER_MAX_AGE="${WORKER_MAX_AGE:-1800}"
 WORKER_HANDLER="${WORKER_HANDLER:-darwin_fetcher.worker:handle}"
 WORKER_DIR=""
-SLEEP_SEC=0
+SLEEP_SEC=""     # empty = derive from the types' rate_limit.interval; explicit 0 disables
 MAX_FAILURES=""
 PROXY=""
 PROXY=""
@@ -341,6 +341,29 @@ SOURCES=($(cut -d'|' -f1 "$TASKS_FILE" | sort -u))
 GROUP_COUNT=${#SOURCES[@]}
 dfx::log "BATCH sources=[${SOURCES[*]}] $START..${END:-<per-calendar>}: $UNITS units in $GROUP_COUNT group(s), jobs=$JOBS, config_skips=$CONFIG_SKIPS"
 [ "$UNITS" -eq 0 ] && { dfx::log "nothing to do"; exit 0; }
+
+# Pacing lives here, after each unit, so it works with AND without the worker.
+# The SDK tier no longer sleeps before calls; the type's `rate_limit.interval`
+# is instead the default for this batch-level gap (explicit --sleep wins).
+if [ -z "$SLEEP_SEC" ]; then
+  SLEEP_SEC="$(dfx::py - "${SOURCES[*]}" "${TYPES_SPEC:-}" <<'PYEOF'
+import sys
+from darwin_fetcher import config
+
+config.load_config()
+sources = [s for s in sys.argv[1].split(",") if s]
+types = [t for t in sys.argv[2].split(",") if t]
+best = 0.0
+for source in sources:
+    for ftype in types:
+        type_config = config.type_config(source, ftype) or {}
+        best = max(best, float(config.rate_limit(source, type_config).get("interval") or 0))
+print(f"{best:g}")
+PYEOF
+)" || SLEEP_SEC=0
+  [ -n "$SLEEP_SEC" ] || SLEEP_SEC=0
+  dfx::log "SLEEP default from type interval: ${SLEEP_SEC}s (override with --sleep)"
+fi
 
 # ---- 2. one serial group per source, groups run through worker_run ----
 # fetch_wrapper.sh emits WRAPPER_RESULT as its last stdout line. The handler
@@ -622,7 +645,8 @@ worker_start_group() {  # <src>
   # Handler is overridable so a stage (or a test) can point the same server at
   # a different payload contract.
   local handler="$WORKER_HANDLER"
-  local cmd="$DARWIN_FETCHER_PYTHON -m darwin_shell.worker_server --handler $handler --on-exit darwin_fetcher.worker:shutdown"
+  local cmd="$DARWIN_FETCHER_PYTHON -m darwin_shell.worker_server --handler $handler --on-exit darwin_fetcher.worker:shutdown \
+    --max-consecutive-failures 5"
   if dsh::worker::start "$1" --dir "$WORKER_DIR" --cmd "$cmd" \
       --max-units "$WORKER_MAX_UNITS" --max-age "$WORKER_MAX_AGE"; then
     export DFX_WORKER_DIR="$WORKER_DIR" DFX_WORKER_NAME="$1"

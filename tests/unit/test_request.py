@@ -189,7 +189,7 @@ def test_build_request_method_and_params():
     assert request.source == "baostock"
     assert request.method == "query_daily_history_k_AStock"
     assert request.params == {"date": "2026-11-27"}
-    assert request.policies.rate_limit.interval_ms == 6000
+    assert request.policies.rate_limit.interval_ms == 0  # pacing belongs to the batch
 
 
 def test_build_request_maps_retry_knobs_to_the_policy():
@@ -214,7 +214,9 @@ def test_build_request_maps_retry_knobs_to_the_policy():
     assert policy.max_attempts == 6
     assert policy.base_delay_ms == 2000
     assert policy.backoff == 1.5
-    assert request.policies.rate_limit.interval_ms == 500
+    # SDK-side pacing is off: the batch owns the gap (after the wrapper), so
+    # sleeping here too would double it. interval remains config metadata.
+    assert request.policies.rate_limit.interval_ms == 0
 
 
 def test_build_request_renders_hist_params():

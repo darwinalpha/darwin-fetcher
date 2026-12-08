@@ -309,8 +309,14 @@ def build_request(
     max_retries = int(rate_limit.get("max_retries") or 3)
     retry_interval = float(rate_limit.get("retry_interval") or 0.5)
     retry_backoff = float(rate_limit.get("retry_backoff") or 2.0)
+    # Pacing is owned by the batch: `fetch_batch --sleep SEC` runs after every
+    # unit (and therefore also in the non-worker path). Sleeping here as well
+    # would double the gap: interval (before each SDK call) + --sleep (after
+    # the wrapper). Keep the configured `interval` as the *source of truth* for
+    # the batch's default, but never sleep in the SDK tier. The reactive
+    # `on_rate_limit()` cooldown is different and stays enabled.
     policies = Policies(
-        rate_limit=RateLimitPolicy(interval_ms=int(interval * 1000)),
+        rate_limit=RateLimitPolicy(interval_ms=0),
         retry=RetryPolicy(
             # max_retries means retries AFTER the first call (see config.py),
             # while RetryPolicy counts total attempts -- hence +1.

@@ -2827,3 +2827,23 @@ worker 额外一条：handler 自身抛异常（非 SDK 错误）→ 服务器�
 **9. `marker/gate` 的归属**：`write_complete_marker` 与 `slice_gate` 都已在 `lib/`
 和 `share/slice_gate.py`，`fetch_batch.sh` 里只剩"算 date_key + 取 item 列表 + 调用"，
 属于编排职责，不再内联业务。
+
+### 15.15 单一节流层 + worker 连续失败自回收（2026-12-08）
+
+**节流只保留一层**：`fetch_batch --sleep SEC` 在**每个 wrapper 返回后**执行（worker 与
+非 worker 路径都适用）。SDK 层 `RateLimitPolicy.before_call()` 的 interval sleep **停掉**
+（`Request` 里 `interval_ms=0`），否则两套间隔叠加。
+- 按 type 的 `rate_limit.interval` 不再直接生效于 SDK，而是成为 batch 的默认 sleep：
+  未显式给 `--sleep` 时，batch 一次性解析所选 (source,type) 的 interval 最大值作为
+  `--sleep` 默认值；显式 `--sleep 0` 关闭节流。
+- 反应式 `on_rate_limit()` cooldown 保留（那是限流错误发生后的退避，与主动节流不同）。
+- 测试：`test_build_request` 断言 `interval_ms == 0`；batch 用例断言 baostock
+  stock_hist 默认 `SLEEP default from type interval: 6s`。
+
+**worker 连续失败自回收**：`worker_server` 新增 `--max-consecutive-failures N`
+（batch 固定传 5）。约定：handler 返回 `FAIL\t<code>` 表示单元失败——响应**照常送达**
+客户端（wrapper 剥掉前缀取 exit code），服务端只累计连续计数，达到 N 就退出，
+exit reason 写 `max-consecutive-failures`。这样 SDK 会话僵死时只会写 5 条 `fail.`，
+而不是 500 条，下一轮 batch 会重建 worker 并重跑失败单元。
+- `darwin_shell` 测试：handler 连续返回 3 次 FAIL → worker 在第三次后退出；
+- fetcher 测试：`run_fetch` 返回 3 时 `worker.handle` 返回 `FAIL\t3`。
