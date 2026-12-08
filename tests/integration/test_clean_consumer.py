@@ -139,7 +139,7 @@ class TestConsumer:
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--source", "baostock", "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(), env=fetch_env,
         )
         assert r.returncode == 0, r.stderr + r.stdout
@@ -158,7 +158,7 @@ class TestConsumer:
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--source", "baostock", "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(), "--no-clean", env=fetch_env,
         )
         assert r.returncode == 0, r.stderr + r.stdout

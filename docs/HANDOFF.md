@@ -1908,7 +1908,7 @@ jq（`tools/jq.exe`，jq 1.7.1），通过 `DARWIN_SH_TOOL_JQ` 覆盖，显式�
 
 **#2 CLI 参数解析**：`fetch_batch.sh` 手写 `while/case`（27 行）迁到 `dsh::cli` 声明式
 spec——自动生成 help、值校验、互斥组、`--` 透传。同时新增 `--month YYYY-MM` /
-`--last_month`，接 `dsh::datetime::{month_range,add,today}`（无 GNU-only `date -d`）。
+`--last-month`，接 `dsh::datetime::{month_range,add,today}`（无 GNU-only `date -d`）。
 
 关键实现点（踩坑记录）：
 - `dsh::cli::flag` 只写字面 `true`，每个布尔参数需独立 target 变量再折成 int；
@@ -1920,6 +1920,9 @@ spec——自动生成 help、值校验、互斥组、`--` 透传。同时新增
   否则拼写错误会静默降级成全量抓取；
 - `--help` 在 `dsh::cli` 返回 USAGE=2，解析前拦截以保留原来的 exit 0；
 - old-fetch 的下划线别名（`--last_month`/`--no_source` 等）在解析前归一化为 kebab。
+- 2026-12-08 更新：下划线别名层已按"CLI 一律 kebab"约定移除——下划线拼写直接按
+  unknown argument 拒绝；本段以下 `--start/--end` 等旧参数名已统一为
+  `--start-date`/`--end-date`（历史段落中的旧名保留原样以忠实记录当时行为）。
 
 `common.sh` 新增 `dfx::dsh_dir` / `dfx::dsh::use` 统一加载入口。
 验证：`test_scripts.py` **70 passed**（含 4 个新增 RED/GREEN 测试）。
@@ -2888,7 +2891,8 @@ exit reason 写 `max-consecutive-failures`。这样 SDK 会话僵死时只会写
 3. **命令行参数统一为连字符**：`--clean-type / --no-clean-type / --skip-clean-type /
    --no-source / --date-key / --base-dir / --memory-limit / --input-dir / --out-dir /
    --src-max-mtime-ns / --derive-base-dir / --allow-intraday / --keep-out-of-range` 等。
-   下划线拼写保留为**兼容别名**（不打印警告，避免污染日志断言），权威写法只有连字符。
+   下划线拼写曾保留为兼容别名；同日按"CLI 一律 kebab、不兼容 old-fetch"的约定整体移除——
+   下划线拼写一律按 unknown argument 拒绝，权威写法只有连字符。
 
 ### 15.17 执行流程总览（判断 → 动作，不展开实现）
 
@@ -2934,7 +2938,8 @@ select → derive
 3. **命令行参数统一为连字符**：`--clean-type / --no-clean-type / --skip-clean-type /
    --no-source / --date-key / --base-dir / --memory-limit / --input-dir / --out-dir /
    --src-max-mtime-ns / --derive-base-dir / --allow-intraday / --keep-out-of-range` 等。
-   下划线拼写保留为**兼容别名**（不打印警告，避免污染日志断言），权威写法只有连字符。
+   下划线拼写曾保留为兼容别名；同日按"CLI 一律 kebab、不兼容 old-fetch"的约定整体移除——
+   下划线拼写一律按 unknown argument 拒绝，权威写法只有连字符。
 
 ### 15.17 执行流程总览（判断 → 动作，不展开实现）
 

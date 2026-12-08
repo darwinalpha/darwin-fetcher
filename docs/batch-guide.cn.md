@@ -29,15 +29,15 @@ bash scripts/fetch_wrapper.sh --source tushare --type stock_hist \
     --symbol 600000.SH --start-date 2026-01-01 --end-date 2026-01-31 --root /data
 
 # 批量：一条命令匹配所有启用的类型（跨源；按源并行、源内串行）
-bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data
+bash scripts/fetch_batch.sh --start-date 2026-11-25 --end-date 2026-11-27 --root /data
 
 # 批量：过滤器缩小范围（--source/--no-source/--types/--no-types，逗号分隔）
 bash scripts/fetch_batch.sh --source ftshare,tushare --types stock_snapshot,stock_daily \
-    --start 2026-11-25 --end 2026-11-27 --root /data
+    --start-date 2026-11-25 --end-date 2026-11-27 --root /data
 
 # 批量：hist 类型（--symbols auto 从 darwin-symbols 取清单）
 bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
-    --start 2026-12-01 --end 2026-12-31 --symbols auto --root /data
+    --start-date 2026-12-01 --end-date 2026-12-31 --symbols auto --root /data
 ```
 
 环境变量：`DARWIN_FETCHER_PYTHON`（解释器）、`DARWIN_FETCHER_BIN`
@@ -79,7 +79,7 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
 | 类型形态 | 单元粒度 | 日期来源 | symbol 来源 |
 |---|---|---|---|
 | 截面（配置无 `loop` 键） | 1 类型 × 1 交易日 | `trading_days_in_range(start, end, calendar)` | 不需要 |
-| loop 型（配置带 `loop` 键） | 1 类型 × 1 symbol × 1 区间（hist）/ 1 日（single） | hist：`--start/--end` **原样**作为一个 date_key（`S_E`），不按交易日拆；single：单日 | `--symbols auto`（darwin-symbols，region 按 type 名前缀 cn/hk/us 推导；loop 名含 index/etf 时取 index/etf 清单）/ 文件 / 逗号清单 |
+| loop 型（配置带 `loop` 键） | 1 类型 × 1 symbol × 1 区间（hist）/ 1 日（single） | hist：`--start-date/--end-date` **原样**作为一个 date_key（`S_E`），不按交易日拆；single：单日 | `--symbols auto`（darwin-symbols，region 按 type 名前缀 cn/hk/us 推导；loop 名含 index/etf 时取 index/etf 清单）/ 文件 / 逗号清单 |
 
 日历按 type 区域自动推导：cn→SSE、hk→HKEX、us→NYSE（`--calendar` 或
 `DARWIN_FETCHER_CALENDAR` 可覆盖）。disabled 类型自动跳过（`SKIP-TYPE`），

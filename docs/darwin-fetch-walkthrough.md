@@ -295,7 +295,7 @@ Key differences to bridge when delegating:
 2. `fetch_load_types()` → invoke `fetch.py --list_types`, capture machine-readable lines from
    after the `---` separator:
    `source:category:type:interval=,retry_interval=,max_retries=,retry_backoff=,loop=,item_arg=,exchange=,enabled=`
-3. `fetch_match_types()` → filter by `--source`, `--no_source`, `--type`, `--no_type`, `--cat`.
+3. `fetch_match_types()` → filter by `--source`, `--no-source`, `--type`, `--no-type`, `--cat`.
 4. `fetch_run_batch()` → `batch_parallel --groups "$SOURCES" --group-handler fetch_handle_group`.
 5. `fetch_handle_group(source)` → group matched types by `category`, then by `exchange`; for each
    group resolve dates by category; run `batch_run` with three loops:

@@ -34,15 +34,15 @@ bash scripts/fetch_wrapper.sh --source tushare --type stock_hist \
 
 # Batch: match every enabled type (across sources; sources in parallel,
 # units serial within each source)
-bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data
+bash scripts/fetch_batch.sh --start-date 2026-11-25 --end-date 2026-11-27 --root /data
 
 # Batch: narrow with filters (--source/--no-source/--types/--no-types, comma lists)
 bash scripts/fetch_batch.sh --source ftshare,tushare --types stock_snapshot,stock_daily \
-    --start 2026-11-25 --end 2026-11-27 --root /data
+    --start-date 2026-11-25 --end-date 2026-11-27 --root /data
 
 # Batch: hist types (--symbols auto pulls the list from darwin-symbols)
 bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
-    --start 2026-12-01 --end 2026-12-31 --symbols auto --root /data
+    --start-date 2026-12-01 --end-date 2026-12-31 --symbols auto --root /data
 ```
 
 Environment variables: `DARWIN_FETCHER_PYTHON` (interpreter),
@@ -75,7 +75,7 @@ back to `python -m darwin_fetcher.share.fetch`), `DARWIN_FETCHER_DONE_DIR` (defa
 | Shape | Unit granularity | Dates | Symbols |
 |---|---|---|---|
 | Cross-section (no `loop` key) | 1 type x 1 trading day | `trading_days_in_range(start, end, calendar)` | n/a |
-| Loop (`loop` key in config) | 1 type x 1 symbol (whole range in one call) | `--start/--end` passed through | `--symbols auto` (darwin-symbols; region from the type-name prefix cn/hk/us; loop names containing index/etf pull the index/etf lists) / file / comma list |
+| Loop (`loop` key in config) | 1 type x 1 symbol (whole range in one call) | `--start-date/--end-date` passed through | `--symbols auto` (darwin-symbols; region from the type-name prefix cn/hk/us; loop names containing index/etf pull the index/etf lists) / file / comma list |
 
 Calendars derive from the type region: cn->SSE, hk->HKEX, us->NYSE
 (`--calendar` / `DARWIN_FETCHER_CALENDAR` override). Disabled types are

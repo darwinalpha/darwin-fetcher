@@ -84,18 +84,18 @@ Batch chain (recommended entry point):
 
 ```bash
 # Expand to a task list (offline, no disk side effects), for review
-bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data --print-tasks
+bash scripts/fetch_batch.sh --start-date 2026-11-25 --end-date 2026-11-27 --root /data --print-tasks
 
 # Full batch (match all enabled (source,type); parallel per source, serial within)
-bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data
+bash scripts/fetch_batch.sh --start-date 2026-11-25 --end-date 2026-11-27 --root /data
 
 # Filters (comma-separated)
 bash scripts/fetch_batch.sh --source ftshare,tushare --types stock_snapshot,stock_daily \
-  --start 2026-11-25 --end 2026-11-27 --root /data
+  --start-date 2026-11-25 --end-date 2026-11-27 --root /data
 
 # Hist types: --symbols auto pulls the list from darwin-symbols
 bash scripts/fetch_batch.sh --source tushare --types stock_hist \
-  --start 2026-12-01 --end 2026-12-31 --symbols auto --root /data
+  --start-date 2026-12-01 --end-date 2026-12-31 --symbols auto --root /data
 ```
 
 Output: daily `<root>/data/raw/<source>/<type>/<YYYYMMDD>/<YYYYMMDD>.parquet`; hist under

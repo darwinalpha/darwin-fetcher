@@ -908,10 +908,10 @@ class TestBatch:
         assert "2026-11-02" in r.stdout and "2026-11-30" in r.stdout
 
     def test_last_month_expands_to_previous_month(self, tmp_path, env):
-        """--last_month resolves the previous calendar month, no system date -d."""
+        """--last-month resolves the previous calendar month, no system date -d."""
         root = tmp_path / "root"; root.mkdir()
         r = run(self.BATCH, "--source", "baostock", "--types", "stock_daily",
-                "--last_month", "--root", root.as_posix(),
+                "--last-month", "--root", root.as_posix(),
                 "--print-tasks", env=env)
         assert r.returncode == 0, r.stderr
         assert "--month" not in r.stdout
@@ -938,7 +938,7 @@ class TestBatch:
         r = run(
             self.BATCH,
             "--source", "baostock", "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-30",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-30",
             "--jobs", "2", "--root", root.as_posix(),
             env=env,
         )
@@ -958,7 +958,7 @@ class TestBatch:
         r = run(
             self.BATCH,
             "--source", "baostock", "--types", "stock_hist",
-            "--start", "2026-12-01", "--end", "2026-12-04",
+            "--start-date", "2026-12-01", "--end-date", "2026-12-04",
             "--symbols", "600000.SH,000001.SZ",
             "--root", root.as_posix(), "--no-clean", env=env,
         )
@@ -977,7 +977,7 @@ class TestBatch:
         r = run(
             self.BATCH,
             "--source", "massive", "--types", "stock_us_hist",
-            "--start", "2026-09-28", "--symbols", "AAPL",
+            "--start-date", "2026-09-28", "--symbols", "AAPL",
             "--root", root.as_posix(), "--print-tasks", env=env,
         )
         assert r.returncode == 0, r.stderr
@@ -989,7 +989,7 @@ class TestBatch:
         r = run(
             self.BATCH,
             "--source", "baostock", "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(),
             env=env,
         )
@@ -1001,7 +1001,7 @@ class TestBatch:
         root = tmp_path / "root"; root.mkdir()
         args = [
             "--source", "baostock", "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27", "--root", root.as_posix(),
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27", "--root", root.as_posix(),
         ]
         assert run(self.BATCH, *args, env=env).returncode == 0
         r = run(self.BATCH, *args, env=env)  # second pass: all done -> skip
@@ -1018,7 +1018,7 @@ class TestBatch:
         r = run(
             self.BATCH,
             "--source", "ftshare", "--types", "stock_index_global_hist",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--symbols", "auto", "--print-tasks", "--root", root.as_posix(),
             env=env,
         )
@@ -1036,7 +1036,7 @@ class TestBatch:
         r = run(
             self.BATCH,
             "--source", "tickflow", "--types", "stock_hist_1m",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--symbols", "00700.HK", "--root", root.as_posix(),
             env=env,
         )
@@ -1051,7 +1051,7 @@ class TestBatch:
         r = run(
             self.BATCH,
             "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(),
             env=env,
         )
@@ -1065,7 +1065,7 @@ class TestBatch:
         r = run(
             self.BATCH,
             "--source", "tushare", "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(),
             env=env,
         )
@@ -1076,7 +1076,7 @@ class TestBatch:
         r = run(
             self.BATCH,
             "--no-source", "tushare", "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(),
             env=env,
         )
@@ -1093,7 +1093,7 @@ class TestExpansion:
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--source", "baostock", "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-30",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-30",
             "--root", root.as_posix(), "--print-tasks",
             env=env,
         )
@@ -1116,7 +1116,7 @@ class TestExpansion:
             SCRIPTS / "fetch_batch.sh",
             "--source", "tushare", "--no-source", "baostock,tushare",
             "--types", "stock_daily", "--no-types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(), "--print-tasks",
             env=env,
         )
@@ -1127,7 +1127,7 @@ class TestExpansion:
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--source", "tushare", "--types", "stock_index_hist",
-            "--start", "2026-11-01", "--end", "2026-11-30",
+            "--start-date", "2026-11-01", "--end-date", "2026-11-30",
             "--symbols", "000001.SH,000300.SH",
             "--root", root.as_posix(), "--print-tasks",
             env=env,
@@ -1180,7 +1180,7 @@ class TestExpansion:
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--types", "stock_daily,stock_us_daily",
-            "--start", "2026-09-28",
+            "--start-date", "2026-09-28",
             "--root", root.as_posix(), "--print-tasks",
             env=env,
         )
@@ -1199,7 +1199,7 @@ class TestExpansion:
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--types", "stock_daily,stock_us_daily",
-            "--start", "2026-09-28", "--end", "2026-09-30",
+            "--start-date", "2026-09-28", "--end-date", "2026-09-30",
             "--root", root.as_posix(), "--print-tasks",
             env=env,
         )
@@ -1338,7 +1338,7 @@ class TestExpandConfigValidation:
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--source", "yfinance", "--types", "stock_us_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(), "--print-tasks",
             env=env,
         )
@@ -1356,7 +1356,7 @@ class TestExpandConfigValidation:
             SCRIPTS / "fetch_batch.sh",
             "--source", "baostock", "--types", "stock_index_single",
             "--symbols", "000001.SH",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(), "--print-tasks",
             env=env,
         )
@@ -1379,7 +1379,7 @@ class TestExpandConfigValidation:
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--source", "baostock,zzshare", "--types", "stock_daily,stock_finance_pit_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(),
             env=env,
         )
@@ -1734,16 +1734,15 @@ class TestCliHelper:
     def _run(self, snippet: str, env: dict):
         return run_bash_inline(snippet, env, libs=("common.sh",))
 
-    def test_normalize_aliases(self, env):
+    def test_underscore_aliases_are_rejected(self, env):
+        """No old-fetch underscore aliases: they fail as unknown arguments."""
         r = self._run(
-            'dfx::cli::normalize_args --last_month --no_source s --start_date 2026-01-01 '
-            '--dry-run --other x', env,
+            'usage() { echo HELP; }; '
+            'dfx::cli::begin t; dfx::cli::value t start-date --into START; '
+            'dfx::cli::finish t usage -- --last_month --start_date 2026-01-01', env,
         )
-        assert r.returncode == 0, r.stderr
-        assert r.stdout.split() == [
-            "--last-month", "--no-source", "s", "--start-date", "2026-01-01",
-            "--dry-run", "--other", "x",
-        ]
+        assert r.returncode != 0
+        assert "unknown argument" in r.stderr.lower()
 
     def test_finish_help_returns_zero(self, env):
         r = self._run(
@@ -1856,7 +1855,7 @@ class TestLogging:
         r = run(
             SCRIPTS / "fetch_batch.sh",
             "--source", "baostock", "--types", "stock_daily",
-            "--start", "2026-11-27", "--end", "2026-11-27",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(), "--print-tasks", env=env,
         )
         assert r.returncode == 0, r.stderr

@@ -12,13 +12,13 @@
 #
 # Usage:
 #   # Everything enabled: all sources, all types
-#   fetch_batch.sh --start 2026-11-27 --end 2026-11-27
+#   fetch_batch.sh --start-date 2026-11-27 --end-date 2026-11-27
 #
 #   # Filter by source / type (comma lists; repeat-free)
-#   fetch_batch.sh --source ftshare,tushare --start ... --end ...
-#   fetch_batch.sh --no-source tickflow --start ... --end ...
-#   fetch_batch.sh --types stock_daily,stock_snapshot --start ... --end ...
-#   fetch_batch.sh --no-types stock_hist_1m --start ... --end ...
+#   fetch_batch.sh --source ftshare,tushare --start-date ... --end-date ...
+#   fetch_batch.sh --no-source tickflow --start-date ... --end-date ...
+#   fetch_batch.sh --types stock_daily,stock_snapshot --start-date ... --end-date ...
+#   fetch_batch.sh --no-types stock_hist_1m --start-date ... --end-date ...
 #
 #   # Loop/hist types resolve symbols at run time:
 #   --symbols auto        from darwin-symbols (region derived from type name)
@@ -32,12 +32,12 @@
 #   --no-types t3,t4   blacklist of types
 #   --cat c1,c2        whitelist of categories (daily|hist|single|meta|snapshot)
 #   --no-cat c3,c4     blacklist of categories
-#   --date D[,D2,...]  run these dates (mutually exclusive with --start/--end
-#                      and --month/--last_month; defaults to last trading day)
-#   --start YYYY-MM-DD start of range (default 1990-12-19)
-#   --end YYYY-MM-DD   end of range (default previous trading day)
+#   --date D[,D2,...]  run these dates (mutually exclusive with --start-date/--end-date
+#                      and --month/--last-month; defaults to last trading day)
+#   --start-date YYYY-MM-DD  start of range (default 1990-12-19)
+#   --end-date YYYY-MM-DD    end of range (default previous trading day)
 #   --month YYYY-MM    run one calendar month (expands to its first/last day)
-#   --last_month       shorthand for the previous calendar month
+#   --last-month       shorthand for the previous calendar month
 #   --limit N          cap per cat: daily/single/snapshot -> date count
 #                      (limit-outer), hist/meta -> item count (limit-inner)
 #   --limit-outer N    max dates that actually ran an inner unit
@@ -126,8 +126,8 @@ usage() {
 }
 
 # Declarative CLI spec via the shared dfx::cli helper. One declaration replaces
-# a hand-written while/case loop; help, aliases, mutex and flag folding come
-# from common.sh. Option names map straight to the vars the tiers consume.
+# a hand-written while/case loop; help, mutex and flag folding come from
+# common.sh. Option names map straight to the vars the tiers consume.
 dfx::dsh::use datetime || {
   dfx::log::error "darwin-shell datetime module unavailable; set DARWIN_SH_LIB_DIR"
   exit 2
@@ -147,8 +147,6 @@ CLEAN_ON=0; CLEAN_OFF=0; LAST_MONTH_FLAG=0
 PREFILTER_OFF=0; PREFILTER_OFF_FLAG=0
 # `set -u`: every value flag needs an initial value, and `PROXY` is read in the
 # export block even when the flag is absent.
-# `set -u`: every value flag needs an initial value, and `PROXY` is read in the
-# export block even when the flag is absent.
 SKIP_NON_TD=0; SKIP_NON_TD_FLAG=0
 # Resident worker: on by default (it only shortens the python call; the wrapper
 # keeps the checkpoint), off with --no-worker.
@@ -160,7 +158,6 @@ WORKER_DIR=""
 SLEEP_SEC=""     # empty = derive from the types' rate_limit.interval; explicit 0 disables
 MAX_FAILURES=""
 PROXY=""
-PROXY=""
 OVERWRITE_FLAG=0; DRY_RUN_FLAG=0; CSV_FLAG=0; PRINT_TASKS_FLAG=0
 
 dfx::cli::begin fetch_batch
@@ -171,8 +168,8 @@ dfx::cli::value fetch_batch no-types --into NO_TYPES --help 'Blacklist of types'
 dfx::cli::value fetch_batch cat --into CAT_SPEC --help 'Category whitelist'
 dfx::cli::value fetch_batch no-cat --into NO_CAT --help 'Category blacklist'
 dfx::cli::value fetch_batch date --into DATE_SPEC --help 'Run these dates (comma list)'
-dfx::cli::value fetch_batch start --into START --help 'Range start YYYY-MM-DD'
-dfx::cli::value fetch_batch end --into END --help 'Range end YYYY-MM-DD'
+dfx::cli::value fetch_batch start-date --into START --help 'Range start YYYY-MM-DD'
+dfx::cli::value fetch_batch end-date --into END --help 'Range end YYYY-MM-DD'
 dfx::cli::value fetch_batch month --into MONTH_SPEC --help 'Run one month YYYY-MM'
 dfx::cli::flag  fetch_batch last-month --into LAST_MONTH_FLAG --help 'Run the previous month'
 dfx::cli::value fetch_batch symbols --into SYMBOLS_SPEC --help 'auto|FILE|comma-list'
@@ -197,14 +194,14 @@ dfx::cli::flag  fetch_batch overwrite --into OVERWRITE_FLAG --help 'Clear checkp
 dfx::cli::flag  fetch_batch dry-run --into DRY_RUN_FLAG --help 'No SDK call or writes'
 dfx::cli::flag  fetch_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
 dfx::cli::flag  fetch_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
-# --start/--end are one range (both together), so they must not be mutually
-# exclusive with each other -- only with point-date and month forms.
-dfx::cli::mutex fetch_batch date start
-dfx::cli::mutex fetch_batch date end
+# --start-date/--end-date are one range (both together), so they must not be
+# mutually exclusive with each other -- only with point-date and month forms.
+dfx::cli::mutex fetch_batch date start-date
+dfx::cli::mutex fetch_batch date end-date
 dfx::cli::mutex fetch_batch date month last-month
 dfx::cli::mutex fetch_batch month last-month
-dfx::cli::mutex fetch_batch start month last-month
-dfx::cli::mutex fetch_batch end month last-month
+dfx::cli::mutex fetch_batch start-date month last-month
+dfx::cli::mutex fetch_batch end-date month last-month
 
 dfx::cli::flag  fetch_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
 dfx::cli::finish fetch_batch usage \
@@ -242,7 +239,7 @@ if [ -n "$PROXY" ]; then
 fi
 [ -n "$CALENDAR" ] && EXPLICIT_CALENDAR=1
 
-# --month / --last_month resolve to a concrete [start, end] range before the
+# --month / --last-month resolve to a concrete [start, end] range before the
 # normal date handling. Both use darwin-shell's portable date helpers: no
 # GNU-only `date -d` in the shell tier (BSD/macOS fall back inside the library).
 if [ "$LAST_MONTH" -eq 1 ]; then
@@ -260,13 +257,13 @@ if [ -n "$MONTH_SPEC" ]; then
   END="$(printf '%s\n' "$range" | sed -n '2p')"
 fi
 
-# Date resolution (§11.24): --date and --start/--end are mutually exclusive;
+# Date resolution (§11.24): --date and --start-date/--end-date are mutually exclusive;
 # --date defaults to the last trading day; start defaults to 1990-12-19 (SSE
 # first session); end defaults to the previous trading day. Dates are carried
 # to expansion as a range; per-type calendars are resolved at execution time.
 if [ -n "$DATE_SPEC" ]; then
   if [ -n "$START" ] || [ -n "$END" ]; then
-    dfx::log::error "--date is mutually exclusive with --start/--end"
+    dfx::log::error "--date is mutually exclusive with --start-date/--end-date"
     usage
     exit 2
   fi
@@ -276,7 +273,7 @@ if [ -n "$DATE_SPEC" ]; then
   END="$DATE_SPEC"
 else
   [ -z "$START" ] && START="1990-12-19"
-  # --end stays empty on purpose: its default is per exchange (each market's
+  # --end-date stays empty on purpose: its default is per exchange (each market's
   # own previous session), so expansion resolves it per row calendar.
   [ -n "$START" ] || { usage; exit 2; }
 fi

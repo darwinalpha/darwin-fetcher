@@ -262,28 +262,10 @@ dfx::lock::acquire_unit() {  # <root> <stage> <name>
 
 # ---------------------------------------------------------------------------
 # Declarative CLI helper (dfx::cli) -- the shared template every stage script
-# used to hand-copy: help interception, old-fetch underscore aliases, run,
-# unknown-argument rejection, and flag folding. Scripts declare options with
-# dfx::cli::flag/value (thin wrappers over dsh::cli) and call dfx::cli::finish.
+# used to hand-copy: help interception, run, unknown-argument rejection, and
+# flag folding. Scripts declare options with dfx::cli::flag/value (thin
+# wrappers over dsh::cli) and call dfx::cli::finish.
 # ---------------------------------------------------------------------------
-
-# Rewrite old-fetch's underscore spellings to the kebab names dsh::cli knows.
-# Alias table is intentionally central: adding one here fixes every script.
-dfx::cli::normalize_args() {
-  local arg
-  for arg in "$@"; do
-    case "$arg" in
-      --last_month)    printf '%s\n' --last-month ;;
-      --no_source)     printf '%s\n' --no-source ;;
-      --no_types)      printf '%s\n' --no-types ;;
-      --no_cat)        printf '%s\n' --no-cat ;;
-      --start_date)    printf '%s\n' --start-date ;;
-      --end_date)      printf '%s\n' --end-date ;;
-      --dry_run)       printf '%s\n' --dry-run ;;
-      *)               printf '%s\n' "$arg" ;;
-    esac
-  done
-}
 
 # Initialize a spec. Usage: dfx::cli::begin <spec-name>
 dfx::cli::begin() {
@@ -322,9 +304,7 @@ dfx::cli::finish() {
     esac
   done
 
-  local -a normalized=()
-  mapfile -t normalized < <(dfx::cli::normalize_args "$@")
-  dsh::cli::run "$spec" "${normalized[@]}"
+  dsh::cli::run "$spec" "$@"
   cli_rc=$?
   if [ "$cli_rc" -ne 0 ]; then
     [ "$cli_rc" -eq "${DSH_RC_USAGE:-2}" ] && "$usage_fn"

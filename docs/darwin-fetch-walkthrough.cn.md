@@ -238,7 +238,7 @@
 1. `fetch_init()` → `bootstrap_init()`；初始化统计与清理钩子（`notify_send`、`proxy_stop`）。
 2. `fetch_load_types()` → 调 `fetch.py --list_types`，从 `---` 分隔线之后捕获机器可读行：
    `source:category:type:interval=,retry_interval=,max_retries=,retry_backoff=,loop=,item_arg=,exchange=,enabled=`
-3. `fetch_match_types()` → 按 `--source`、`--no_source`、`--type`、`--no_type`、`--cat` 过滤。
+3. `fetch_match_types()` → 按 `--source`、`--no-source`、`--type`、`--no-type`、`--cat` 过滤。
 4. `fetch_run_batch()` → `batch_parallel --groups "$SOURCES" --group-handler fetch_handle_group`。
 5. `fetch_handle_group(source)` → 匹配类型按 `category` 再按 `exchange` 分组；每组按 category 解析日期；跑 `batch_run` 三层循环：
    - outer = 日期（`daily`/`single`/`realtime`）或 `start_end`（`hist`）或单个快照日期（`meta`）

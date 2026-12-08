@@ -17,24 +17,24 @@
 #
 # ---------- A 股（Asia/Shanghai，交易日自动跳过周末节假日） ----------
 # 收盘后第一抓 15:10：快照 + A 股日线族 + ETF 日线（三个源并行、源内串行）
-10 15 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_snapshot,stock_daily,stock_fundamentals_daily,stock_limit_daily,stock_suspend_daily,stock_market_daily,etf_daily --start "$(date +\%F)" --end "$(date +\%F)" --jobs 3 >> var/log/fetch_daily_cn.log 2>&1
+10 15 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_snapshot,stock_daily,stock_fundamentals_daily,stock_limit_daily,stock_suspend_daily,stock_market_daily,etf_daily --start-date "$(date +\%F)" --end-date "$(date +\%F)" --jobs 3 >> var/log/fetch_daily_cn.log 2>&1
 # 一小时后复核 16:10（fail./当日 empty. 自动重试，done. 跳过）
-10 16 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_snapshot,stock_daily,stock_fundamentals_daily,stock_limit_daily,stock_suspend_daily,stock_market_daily,etf_daily --start "$(date +\%F)" --end "$(date +\%F)" --jobs 3 >> var/log/fetch_daily_cn.log 2>&1
+10 16 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_snapshot,stock_daily,stock_fundamentals_daily,stock_limit_daily,stock_suspend_daily,stock_market_daily,etf_daily --start-date "$(date +\%F)" --end-date "$(date +\%F)" --jobs 3 >> var/log/fetch_daily_cn.log 2>&1
 # 重要指数（收盘后；loop 型，指数代码来自 darwin-symbols，D21）
-40 15 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --source tushare --types stock_index_daily,stock_index_basic_daily --start "$(date +\%F)" --end "$(date +\%F)" --symbols auto >> var/log/fetch_index.log 2>&1
-40 16 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --source tushare --types stock_index_daily,stock_index_basic_daily --start "$(date +\%F)" --end "$(date +\%F)" --symbols auto >> var/log/fetch_index.log 2>&1
+40 15 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --source tushare --types stock_index_daily,stock_index_basic_daily --start-date "$(date +\%F)" --end-date "$(date +\%F)" --symbols auto >> var/log/fetch_index.log 2>&1
+40 16 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --source tushare --types stock_index_daily,stock_index_basic_daily --start-date "$(date +\%F)" --end-date "$(date +\%F)" --symbols auto >> var/log/fetch_index.log 2>&1
 
 # ---------- 美股（服务器时区换算；美东收盘 16:00 = 北京 05:00 次日） ----------
 # 北京时间 05:10 第一抓 / 06:10 复核（日历自动 NYSE）
-10 5 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_us_daily --start "$(date +\%F)" --end "$(date +\%F)" >> var/log/fetch_daily_us.log 2>&1
-10 6 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_us_daily --start "$(date +\%F)" --end "$(date +\%F)" >> var/log/fetch_daily_us.log 2>&1
+10 5 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_us_daily --start-date "$(date +\%F)" --end-date "$(date +\%F)" >> var/log/fetch_daily_us.log 2>&1
+10 6 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_us_daily --start-date "$(date +\%F)" --end-date "$(date +\%F)" >> var/log/fetch_daily_us.log 2>&1
 
 # ---------- 港股（日历自动 HKEX，收盘 16:00 = 北京 16:00） ----------
-15 16 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_hk_daily --start "$(date +\%F)" --end "$(date +\%F)" >> var/log/fetch_daily_hk.log 2>&1
-15 17 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_hk_daily --start "$(date +\%F)" --end "$(date +\%F)" >> var/log/fetch_daily_hk.log 2>&1
+15 16 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_hk_daily --start-date "$(date +\%F)" --end-date "$(date +\%F)" >> var/log/fetch_daily_hk.log 2>&1
+15 17 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --types stock_hk_daily --start-date "$(date +\%F)" --end-date "$(date +\%F)" >> var/log/fetch_daily_hk.log 2>&1
 
 # ---------- 历史回填（低频，夜间窗口；loop 类型按 symbol 展开） ----------
 # ETF 历史（每周日凌晨；--symbols auto 从 darwin-symbols 取 ETF 清单）
-0 3 * * 0 cd /opt/darwin && bash scripts/fetch_batch.sh --source ftshare --types etf_hist,etf_adj_hist --start "$(date -d 'last sunday' +\%F)" --end "$(date +\%F)" --symbols auto >> var/log/fetch_etf_hist.log 2>&1
+0 3 * * 0 cd /opt/darwin && bash scripts/fetch_batch.sh --source ftshare --types etf_hist,etf_adj_hist --start-date "$(date -d 'last sunday' +\%F)" --end-date "$(date +\%F)" --symbols auto >> var/log/fetch_etf_hist.log 2>&1
 # 个股历史增量（每日凌晨补齐 T-1；区间为滚动 30 天防漏抓）
-30 2 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist --start "$(date -d '30 days ago' +\%F)" --end "$(date -d 'yesterday' +\%F)" --symbols auto >> var/log/fetch_stock_hist.log 2>&1
+30 2 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist --start-date "$(date -d '30 days ago' +\%F)" --end-date "$(date -d 'yesterday' +\%F)" --symbols auto >> var/log/fetch_stock_hist.log 2>&1

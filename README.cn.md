@@ -80,18 +80,18 @@ python -m darwin_fetcher.share.fetch --source baostock --type stock_daily --date
 
 ```bash
 # 展开为任务列表（离线、无磁盘副作用），用于审阅
-bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data --print-tasks
+bash scripts/fetch_batch.sh --start-date 2026-11-25 --end-date 2026-11-27 --root /data --print-tasks
 
 # 全量批量（匹配所有启用 (source,type)，按源并行、源内串行）
-bash scripts/fetch_batch.sh --start 2026-11-25 --end 2026-11-27 --root /data
+bash scripts/fetch_batch.sh --start-date 2026-11-25 --end-date 2026-11-27 --root /data
 
 # 过滤器（逗号分隔）
 bash scripts/fetch_batch.sh --source ftshare,tushare --types stock_snapshot,stock_daily \
-  --start 2026-11-25 --end 2026-11-27 --root /data
+  --start-date 2026-11-25 --end-date 2026-11-27 --root /data
 
 # hist 类型：--symbols auto 从 darwin-symbols 取清单
 bash scripts/fetch_batch.sh --source tushare --types stock_hist \
-  --start 2026-12-01 --end 2026-12-31 --symbols auto --root /data
+  --start-date 2026-12-01 --end-date 2026-12-31 --symbols auto --root /data
 ```
 
 产物：日线 `<root>/data/raw/<source>/<type>/<YYYYMMDD>/<YYYYMMDD>.parquet`，hist 按
