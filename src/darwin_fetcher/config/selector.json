@@ -43,18 +43,16 @@
       "help": "Skip result equivalence comparison: always rewrite the output (slower but explicit)"
     }
   },
-  "output": {
+  "storage": {
+    "help": "select 输出、完成记录与时间切片缓存布局",
     "base_dir": "${root.storage.data}/select",
-    "done_dir": "${root.storage.data}/done/select"
+    "done_dir": "${root.storage.done_root}/select",
+    "cache_dir": "${root.storage.data}/cache"
   },
   "exclude_clean_types": [
     "stk_xm"
   ],
   "_exclude_help": "不按交易日消费 / 不走时间切片缓存的类型，select 直接拒绝（exit 2）。stk_xm（1m/5m 分钟级）待重写 clean 流程后再评估。",
-  "cache": {
-    "base_dir": "${root.storage.data}/cache"
-  },
-  "_cache_help": "时间切片缓存（scripts/utils/slice_hist.sh 产出）。多文件目录取不到缓存就 exit 7，不回退读 N 个 symbol 文件。",
   "source_priority": [
     "tushare",
     "baostock",

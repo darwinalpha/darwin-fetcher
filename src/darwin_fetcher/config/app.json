@@ -4,9 +4,16 @@
     "timezone": "Asia/Shanghai"
   },
   "storage": {
-    "data": "data"
+    "data": "${DFX_DATA_DIR:data}",
+    "done_root": "${root.storage.data}/done",
+    "run": "${DFX_RUN_DIR:run}",
+    "logs": "${root.storage.run}/logs",
+    "tmp": "${root.storage.run}/tmp",
+    "queue": "${root.storage.run}/queue/fetch-done",
+    "locks": "${root.storage.run}/locks",
+    "worker": "${root.storage.run}/worker"
   },
   "log": {
-    "level": "INFO"
+    "level": "${DFX_LOG_LEVEL:INFO}"
   }
 }

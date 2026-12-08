@@ -57,16 +57,33 @@ def test_log_file_is_the_standalone_fallback(tmp_path, monkeypatch):
     assert logconfig.resolve_log_file(tmp_path / "root") == str(tmp_path / "own.log")
 
 
-def test_default_sink_is_root_logs_component(tmp_path, monkeypatch):
+def test_configured_log_dir_is_resolved_against_root(tmp_path, monkeypatch):
     monkeypatch.delenv("DFX_LOG_FILE", raising=False)
     monkeypatch.delenv("LOG_FILE", raising=False)
-    expected = str(tmp_path / "root" / "logs" / "fetch.log")
+    monkeypatch.delenv("DFX_RUN_DIR", raising=False)
+    expected = str(tmp_path / "root" / "run" / "logs" / "fetch.log")
+    assert logconfig.resolve_log_file(tmp_path / "root", "fetch", "run/logs") == expected
+
+
+def test_no_log_dir_and_no_env_means_stderr_only(tmp_path, monkeypatch):
+    monkeypatch.delenv("DFX_LOG_FILE", raising=False)
+    monkeypatch.delenv("LOG_FILE", raising=False)
+    monkeypatch.delenv("DFX_RUN_DIR", raising=False)
+    assert logconfig.resolve_log_file(tmp_path / "root", "fetch") is None
+
+
+def test_default_sink_honours_dfx_run_dir(tmp_path, monkeypatch):
+    monkeypatch.delenv("DFX_LOG_FILE", raising=False)
+    monkeypatch.delenv("LOG_FILE", raising=False)
+    monkeypatch.setenv("DFX_RUN_DIR", str(tmp_path / "sandbox"))
+    expected = str(tmp_path / "sandbox" / "logs" / "fetch.log")
     assert logconfig.resolve_log_file(tmp_path / "root", "fetch") == expected
 
 
 def test_no_root_means_stderr_only(monkeypatch):
     monkeypatch.delenv("DFX_LOG_FILE", raising=False)
     monkeypatch.delenv("LOG_FILE", raising=False)
+    monkeypatch.delenv("DFX_RUN_DIR", raising=False)
     assert logconfig.resolve_log_file(None) is None
 
 

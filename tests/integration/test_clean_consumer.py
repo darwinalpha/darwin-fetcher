@@ -29,6 +29,7 @@ import test_scripts as ts  # noqa: E402
 @pytest.fixture()
 def fetch_env(tmp_path: Path) -> dict:
     e = os.environ.copy()
+    e["DFX_RUN_DIR"] = (tmp_path / "run").as_posix()
     stub = tmp_path / "stub_darwin_fetch.sh"
     stub.write_text(ts.STUB, encoding="utf-8", newline="\n")
     e["DARWIN_FETCHER_BIN"] = stub.as_posix()
@@ -127,7 +128,7 @@ class TestConsumer:
         from test_clean_scripts import BAOSTOCK_FRAME
 
         root = tmp_path / "root"; root.mkdir()
-        queue = root / "data/queue/fetch-done"
+        queue = tmp_path / "run/queue/fetch-done"
         # The fetch stub writes a manifest but no parquet; pre-create the raw
         # frame so the real clean tier has an input.
         raw = root / "data/raw/baostock/stock_daily/20261127/20261127.parquet"
@@ -152,7 +153,7 @@ class TestConsumer:
     def test_batch_no_clean_skips_consumer(self, tmp_path, fetch_env):
         """--no-clean restores fetch-only behaviour: no events, no clean."""
         root = tmp_path / "root"; root.mkdir()
-        queue = root / "data/queue/fetch-done"
+        queue = tmp_path / "run/queue/fetch-done"
         fetch_env.pop("DFX_EVENT_QUEUE_DIR", None)
         r = run(
             SCRIPTS / "fetch_batch.sh",

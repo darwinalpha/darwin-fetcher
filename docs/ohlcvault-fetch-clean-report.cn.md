@@ -96,7 +96,7 @@ bash scripts/fetch_batch.sh --source ohlcvault --types stock_hk_hist \
 
 ## 6. 清洗消费者使用核查
 
-日志抓取（`logs/fetch-batch.log`，单文件贯穿全链路）：
+日志抓取（`run/logs/fetch-batch.log`，单文件贯穿全链路）：
 
 ```
 BATCH sources=[ohlcvault] 2026-11-30..2026-12-01: 2 units

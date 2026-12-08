@@ -91,9 +91,12 @@ dfx::cli::finish clean_batch usage NOTIFY_FLAG NO_WORKER_FLAG ALL_FLAG DRY_RUN_F
 [ "$NO_WORKER" = 1 ] && WORKER=0
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
+# Git Bash hands /d/... paths to Windows Python, which reads them as D:\d\....
+ROOT="$(dfx::path::native "$ROOT")"
+dfx::config::load_paths "$ROOT" || true
 WRAPPER="$SCRIPT_DIR/clean_wrapper.sh"
 
-# Business logging: leveled + persisted under $ROOT/logs. --print-tasks stays
+# Business logging: leveled + persisted under $DFX_RUN_DIR/logs. --print-tasks stays
 # stderr-only so pure selection writes nothing to disk.
 if [ "$PRINT_TASKS" -eq 1 ]; then
   dfx::log::init --root "$ROOT" --name clean-batch --stderr-only || true
@@ -149,7 +152,7 @@ export -f clean_unit_handler
 export WRAPPER ROOT RESULTS_DIR ALL DRY_RUN CSV
 
 if [ "$WORKER" -eq 1 ] && [ -z "${DARWIN_CLEAN_BIN:-}" ]; then
-  WORKER_DIR="${WORKER_DIR:-$ROOT/data/.run/worker}"
+  WORKER_DIR="${WORKER_DIR:-${DFX_WORKER_DIR:-${DFX_RUN_DIR:-$ROOT/run}/worker}}"
   if dfx::worker::start_stage "clean.$$" "$WORKER_DIR" "$WORKER_HANDLER" \
       "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE"; then
     dfx::log "WORKER start clean.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"

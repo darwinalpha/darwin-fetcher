@@ -22,6 +22,13 @@ _DFX_COMMON_LOADED=1
 DFX_PROJECT_DIR="${DFX_PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 export DFX_PROJECT_DIR
 
+# Runtime scratch root. Logs go to $DFX_RUN_DIR/logs and every temporary test
+# directory must go to $DFX_RUN_DIR/tmp (never the repository root or data/).
+# An externally preset DFX_RUN_DIR wins, so tests get an isolated sandbox.
+DFX_RUN_DIR="${DFX_RUN_DIR:-$DFX_PROJECT_DIR/run}"
+DFX_RUN_TMP="${DFX_RUN_DIR}/tmp"
+export DFX_RUN_DIR DFX_RUN_TMP
+
 # Python interpreter used by the pipeline. Override with DARWIN_FETCHER_PYTHON.
 DFX_PYTHON="${DARWIN_FETCHER_PYTHON:-python}"
 
@@ -60,6 +67,108 @@ dfx::py() {
   else
     "$DFX_PYTHON" "$@"
   fi
+}
+
+# Load orchestration paths from app config into the shell environment.
+# Called once per batch/wrapper; wrappers inherit DFX_CONFIG_PATHS_LOADED from
+# the batch, so there is no per-unit Python startup. Explicit exported knobs
+# are preserved because the config's run/queue/locks/worker defaults are
+# derived from DFX_RUN_DIR rather than from per-directory env placeholders.
+dfx::config::load_paths() {
+  [ -n "${DFX_CONFIG_PATHS_LOADED:-}" ] && return 0
+  local root="${1:-$DFX_PROJECT_DIR}"
+  local helper="$DFX_PROJECT_DIR/scripts/utils/dump_config.py"
+  [ -f "$helper" ] || return 1
+
+  local keep_event="${DFX_EVENT_QUEUE_DIR:-}"
+  local keep_log="${DFX_LOG_DIR:-}"
+  local keep_tmp="${DFX_RUN_TMP:-}"
+  local keep_locks="${DFX_LOCK_DIR:-}"
+  local keep_worker="${DFX_WORKER_DIR:-}"
+  local keep_done="${DARWIN_FETCHER_DONE_DIR:-}"
+  local keep_clean_done="${DARWIN_FETCHER_CLEAN_DONE_DIR:-}"
+  local keep_select_done="${DARWIN_FETCHER_SELECT_DONE_DIR:-}"
+  local keep_derive_done="${DARWIN_FETCHER_DERIVE_DONE_DIR:-}"
+  local keep_clean_base="${CLEAN_BASE_DIR:-}"
+  local keep_cache_base="${CACHE_BASE_DIR:-}"
+
+  local exported
+  exported="$(dfx::py "$helper" --export --root "$root" 2>/dev/null)" || return 1
+  eval "$exported" || return 1
+
+  [ -n "$keep_event" ] && DFX_EVENT_QUEUE_DIR="$keep_event"
+  [ -n "$keep_log" ] && DFX_LOG_DIR="$keep_log"
+  [ -n "$keep_tmp" ] && DFX_RUN_TMP="$keep_tmp"
+  [ -n "$keep_locks" ] && DFX_LOCK_DIR="$keep_locks"
+  [ -n "$keep_worker" ] && DFX_WORKER_DIR="$keep_worker"
+  [ -n "$keep_done" ] && DFX_DONE_DIR="$keep_done"
+  [ -n "$keep_clean_done" ] && DFX_CLEAN_DONE_DIR="$keep_clean_done"
+  [ -n "$keep_select_done" ] && DFX_SELECT_DONE_DIR="$keep_select_done"
+  [ -n "$keep_derive_done" ] && DFX_DERIVE_DONE_DIR="$keep_derive_done"
+  [ -n "$keep_clean_base" ] && CLEAN_BASE_DIR="$keep_clean_base"
+  [ -n "$keep_cache_base" ] && CACHE_BASE_DIR="$keep_cache_base"
+
+  export DFX_DATA_DIR DFX_DONE_ROOT DFX_RUN_DIR DFX_LOG_DIR DFX_RUN_TMP
+  export DFX_EVENT_QUEUE_DIR DFX_LOCK_DIR DFX_WORKER_DIR
+  export DFX_FETCH_BASE_DIR DFX_DONE_DIR
+  export DFX_CLEAN_BASE_DIR DFX_CLEAN_DONE_DIR
+  export DFX_SELECT_BASE_DIR DFX_SELECT_DONE_DIR
+  export DFX_CACHE_BASE_DIR DFX_DERIVE_DONE_DIR
+  export CLEAN_BASE_DIR CACHE_BASE_DIR
+
+  DFX_CONFIG_PATHS_LOADED=1
+  export DFX_CONFIG_PATHS_LOADED
+  return 0
+}
+
+# Normalise a POSIX/MSYS root to the spelling native Python understands.
+# On Git Bash /tmp is a mount of the Windows temp dir, so a simple /x/ ->
+# X:/ rewrite is not enough; cygpath handles both /tmp and /d/... forms.
+dfx::path::native() {
+  local path="$1"
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$path" 2>/dev/null || printf '%s' "$path"
+    return 0
+  fi
+  case "$path" in
+    /[a-zA-Z]/*) printf '%s:%s' "${path:1:1}" "${path:2}" ;;
+    *) printf '%s' "$path" ;;
+  esac
+}
+
+# Strip the project root from an absolute configured path, producing the
+# root-relative spelling the scan tiers print and the wrappers consume.
+dfx::path::relative() {
+  local root="${1//\\//}" path="${2:-}"
+  local r p
+  root="${root%/}"
+  r="${root,,}"
+  p="${path//\\//}"
+  p="${p,,}"
+  case "$p" in
+    /*|[a-z]:/*)
+      if [ "$p" = "$r" ]; then
+        printf '.\n'
+        return 0
+      fi
+      if [[ "$p" == "$r"/* ]]; then
+        local rel="${path:${#r}+1}"
+        printf '%s\n' "${rel//\\//}"
+        return 0
+      fi
+      ;;
+  esac
+  printf '%s\n' "$path"
+}
+
+# Join a possibly-absolute configured path to a project root. Config values
+# exported by dump_config.py are absolute; hand-written legacy values are
+# usually relative. Both spellings must resolve identically.
+dfx::path::join() {
+  case "${2:-}" in
+    /*|[A-Za-z]:[\\/]*) printf '%s\n' "$2" ;;
+    *) printf '%s/%s\n' "${1%/}" "$2" ;;
+  esac
 }
 
 # UTC timestamp, ISO-8601 with second precision (portable across GNU/BSD date).
@@ -142,7 +251,8 @@ dfx::lock::acquire_unit() {  # <root> <stage> <name>
     dfx::dsh::use lock >/dev/null 2>&1 || return 3
   fi
   local rc=0
-  dsh::lock::acquire "$name" --dir "$root/data/locks/$stage" >/dev/null 2>&1 || rc=$?
+  local lock_root="${DFX_LOCK_DIR:-${DFX_RUN_DIR:-$root/run}/locks}"
+  dsh::lock::acquire "$name" --dir "$lock_root/$stage" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) return 0 ;;
     7) return 8 ;;                        # DSH_RC_LOCK_BUSY -> our EXIT_LOCKED
@@ -249,9 +359,11 @@ dfx::log::load_dsh() {
   declare -F dsh::log::info >/dev/null 2>&1
 }
 
-# Configure business logging. Idempotent; call once per entry script after the
-# data root is known. Precedence for the sink: DFX_LOG_FILE (explicit path) >
-# DARWIN_SH_LOG_FILE / DARWIN_SH_LOG_DIR (caller-chosen) > $ROOT/logs/<name>.
+# Configure business logging. Idempotent; call once per entry script.
+# Precedence for the sink: DFX_LOG_FILE (explicit path) >
+# DARWIN_SH_LOG_FILE / DARWIN_SH_LOG_DIR (caller-chosen) >
+# $DFX_RUN_DIR/logs/<name> (default <project>/run/logs). --root is kept for
+# callers that still pass it; it is only a fallback when DFX_RUN_DIR is unset.
 # The file is created lazily on the first emitted line, so --print-tasks and
 # other pure/no-op paths stay filesystem-free.
 #
@@ -280,7 +392,8 @@ dfx::log::init() {
   elif [ -n "${DFX_LOG_FILE:-}" ]; then
     export DARWIN_SH_LOG_FILE="$DFX_LOG_FILE"
   elif [ -z "${DARWIN_SH_LOG_FILE:-}" ] && [ -z "${DARWIN_SH_LOG_DIR:-}" ]; then
-    export DARWIN_SH_LOG_FILE="$root/logs/$name.log"
+    local log_root="${DFX_LOG_DIR:-${DFX_RUN_DIR:-$root/run}/logs}"
+    export DARWIN_SH_LOG_FILE="$log_root/$name.log"
   fi
   DFX_LOG_FILE="${DARWIN_SH_LOG_FILE:-}"
   export DFX_LOG_FILE

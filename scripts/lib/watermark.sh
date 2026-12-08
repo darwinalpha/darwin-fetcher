@@ -28,8 +28,10 @@ from pathlib import Path
 sys.stdout.reconfigure(newline="\n")
 
 mode, root, now, record_arg = sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4]
-wm_root = root / "data/done/clean/_watermark"
-done_root = root / "data/done/clean"
+done_root = Path(os.environ.get("DFX_CLEAN_DONE_DIR", "data/done/clean"))
+if not done_root.is_absolute():
+    done_root = root / done_root
+wm_root = done_root / "_watermark"
 
 
 def load(path):

@@ -84,13 +84,12 @@ dfx::cli::finish derive_batch usage NOTIFY_FLAG NO_WORKER_FLAG ALL_FLAG DRY_RUN_
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 # Git Bash hands /d/... paths to Windows Python, which resolves them as
 # D:\d\... -- remap to the native D:/... form (same rule as done.sh).
-case "$ROOT" in
-  /[a-zA-Z]/*) ROOT="${ROOT:1:1}:${ROOT:2}" ;;
-esac
+ROOT="$(dfx::path::native "$ROOT")"
 # mktemp under a Windows TMPDIR gives the host safe-delete hook an embedded
 # drive prefix to choke on; force the POSIX scratch dir (same fix as
 # slice_hist.sh's SLICE_SCRATCH_DIR).
 export TMPDIR="${DARWIN_SH_TMPDIR:-/tmp}"
+dfx::config::load_paths "$ROOT" || true
 WRAPPER="$SCRIPT_DIR/derive_wrapper.sh"
 TASK_SCAN="$SCRIPT_DIR/utils/derive_task_scan.py"
 
@@ -109,8 +108,8 @@ fi
 # Pure function of the select done tree, the derive done tree and the
 # mounted derive contracts, plus the batch filters.
 dfx::derive::scan() {
-  local scan_args=(--base-dir "$ROOT/data/done/select"
-                   --derive-base-dir "$ROOT/data/done/derive")
+  local scan_args=(--base-dir "${DFX_SELECT_DONE_DIR:-${ROOT}/data/done/select}"
+                   --derive-base-dir "${DFX_DERIVE_DONE_DIR:-${ROOT}/data/done/derive}")
   [ -n "$CLEAN_TYPES" ] && scan_args+=(--clean-type "$CLEAN_TYPES")
   [ -n "$DATES_SPEC" ]  && scan_args+=(--date "$DATES_SPEC")
   [ -n "$START_DATE" ]  && scan_args+=(--start-date "$START_DATE")
@@ -156,7 +155,7 @@ fi
 dfx::log "DERIVE-BATCH: $UNITS units, serial (DAG order), mode=$([ "$ALL" -eq 1 ] && echo all || echo stale)"
 
 if [ "$WORKER" -eq 1 ] && [ -z "${DARWIN_SELECT_BIN:-}" ]; then
-  WORKER_DIR="${WORKER_DIR:-$ROOT/data/.run/worker}"
+  WORKER_DIR="${WORKER_DIR:-${DFX_WORKER_DIR:-${DFX_RUN_DIR:-$ROOT/run}/worker}}"
   if dfx::worker::start_stage "derive.$$" "$WORKER_DIR" "$WORKER_HANDLER" \
       "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE"; then
     dfx::log "WORKER start derive.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"

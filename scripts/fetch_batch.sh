@@ -290,10 +290,13 @@ if [ -n "$LIMIT" ]; then
   esac
 fi
 ROOT="$(cd "${ROOT:-.}" && pwd)"
+# Git Bash hands /d/... paths to Windows Python, which reads them as D:\d\....
+ROOT="$(dfx::path::native "$ROOT")"
+dfx::config::load_paths "$ROOT" || true
 WRAPPER="$SCRIPT_DIR/fetch_wrapper.sh"
 CONSUMER="$SCRIPT_DIR/utils/clean_consumer.sh"
 
-# Business logging: leveled + persisted under $ROOT/logs. --print-tasks stays
+# Business logging: leveled + persisted under $DFX_RUN_DIR/logs. --print-tasks stays
 # stderr-only so pure expansion writes nothing to disk.
 if [ "$PRINT_TASKS" -eq 1 ]; then
   dfx::log::init --root "$ROOT" --name fetch-batch --stderr-only || true
@@ -306,10 +309,11 @@ fi
 # --no-clean / --dry-run restore fetch-only behaviour. An explicit
 # DFX_EVENT_QUEUE_DIR still wins, so embeddings can point at a shared spool.
 if [ "$CLEAN" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
-  DFX_EVENT_QUEUE_DIR="${DFX_EVENT_QUEUE_DIR:-$ROOT/data/queue/fetch-done}"
+  DFX_EVENT_QUEUE_DIR="${DFX_EVENT_QUEUE_DIR:-${DFX_RUN_DIR:-$ROOT/run}/queue/fetch-done}"
   export DFX_EVENT_QUEUE_DIR
 else
   CLEAN=0
+  unset DFX_EVENT_QUEUE_DIR
 fi
 export CLEAN
 
@@ -664,7 +668,7 @@ export DFX_WORKER_DIR DFX_WORKER_NAME
 # later source groups do not retry a worker that failed to start.
 worker_start_group() {  # <src>
   [ "$WORKER" -eq 1 ] || return 0
-  WORKER_DIR="${WORKER_DIR:-$ROOT/data/.run/worker}"
+  WORKER_DIR="${WORKER_DIR:-${DFX_WORKER_DIR:-${DFX_RUN_DIR:-$ROOT/run}/worker}}"
   if dfx::worker::start_stage "$1" "$WORKER_DIR" "$WORKER_HANDLER" \
       "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE" "darwin_fetcher.worker:shutdown"; then
     dfx::log "WORKER start $1 (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"

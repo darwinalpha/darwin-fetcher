@@ -70,6 +70,8 @@ dfx::cli::finish derive_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG NO_EQUIV_FLAG 
 
 [ -n "$CT" ] && [ -n "$DATE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
+ROOT="$(dfx::path::native "$ROOT")"
+dfx::config::load_paths "$ROOT" || true
 
 # Business logging: leveled + persisted (DFX_LOG_FILE is inherited when the
 # batch owns the run, so all units land in one file).
@@ -77,7 +79,7 @@ dfx::log::init --root "$ROOT" --name derive-wrapper || true
 
 DATE_COMPACT="${DATE//-/}"
 UNIT_TAG="${CT}@${DATE_COMPACT}"
-DERIVE_BASE="$(printf '%s/%s/%s' "$ROOT" "$DFX_DERIVE_DONE_DIR" "$DATE_COMPACT")"
+DERIVE_BASE="$(printf '%s/%s' "$(dfx::path::join "$ROOT" "$DFX_DERIVE_DONE_DIR")" "$DATE_COMPACT")"
 FILENAME="$CT"
 
 # ---- 1. freshness gate ----

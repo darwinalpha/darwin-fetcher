@@ -3,7 +3,15 @@
 
 from __future__ import annotations
 
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
 from darwin_fetcher import config
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_type_config_merges_daily_defaults():
@@ -285,8 +293,52 @@ def test_source_defaults_are_inherited_and_overridden():
 
 
 def test_setting_defaults():
-    assert config.setting("fetcher.storage.raw_dir") == "data/raw"
+    assert config.setting("fetcher.storage.base_dir") == "data/raw"
     assert config.setting("nonexistent.key", "fallback") == "fallback"
+
+
+def test_app_storage_paths_and_env_override(monkeypatch):
+    monkeypatch.setenv("DFX_DATA_DIR", "sandbox-data")
+    config.load_config()
+    assert config.setting("storage.data") == "sandbox-data"
+    assert config.setting("storage.run") == "run"
+    assert config.setting("storage.logs") == "run/logs"
+    assert config.setting("storage.tmp") == "run/tmp"
+    assert config.setting("storage.queue") == "run/queue/fetch-done"
+    assert config.setting("storage.locks") == "run/locks"
+    assert config.setting("storage.worker") == "run/worker"
+    assert config.setting("fetcher.storage.base_dir") == "sandbox-data/raw"
+    assert config.setting("fetcher.storage.done_dir") == "sandbox-data/done/fetch"
+    assert config.setting("cleaner.storage.done_dir") == "sandbox-data/done/clean"
+    assert config.setting("selector.storage.cache_dir") == "sandbox-data/cache"
+
+
+def test_dump_config_export_honours_env():
+    env = os.environ.copy()
+    env["DFX_DATA_DIR"] = "exported-data"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "utils" / "dump_config.py"),
+            "--export",
+            "--root",
+            str(ROOT),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    values = {}
+    for line in result.stdout.splitlines():
+        key, raw = line.split("=", 1)
+        values[key] = shlex.split(raw)[0]
+    assert values["DFX_DATA_DIR"].replace("\\", "/").endswith("/exported-data")
+    assert values["DFX_FETCH_BASE_DIR"].replace("\\", "/").endswith("/exported-data/raw")
+    assert values["DFX_WORKER_DIR"].replace("\\", "/").endswith("/run/worker")
+    assert values["DFX_EVENT_QUEUE_DIR"].replace("\\", "/").endswith(
+        "/run/queue/fetch-done"
+    )
 
 
 # Types that can only be run via fetch_wrapper.sh with explicit args: batch

@@ -113,15 +113,20 @@ live consumer's fresh lease is never stolen.
 
 **Business logging**: entry scripts (batch / wrapper / consumer) write leveled
 logs (`[INFO]`/`[WARNING]`/`[ERROR]`) to stderr and append them to
-`$ROOT/logs/<component>.log` (override with `DFX_LOG_FILE` / `DARWIN_SH_LOG_FILE` /
-`DARWIN_SH_LOG_DIR`; `--stderr-only` disables the file). The Python tier
-(`darwin-fetch` / `darwin-clean`) is wired to the same leveled logger and
-**shares the very same file** (when wrapped, `DFX_LOG_FILE` points at the batch
-log and `DFX_LOG_LEVEL` controls the level), so a single `logs/fetch-batch.log`
-carries the full chain: batch → wrapper → fetch → event → clean wrapper →
-clean → consumer → SUMMARY. Logging only writes stderr and the file — stdout
-keeps only machine-readable contracts such as `WRAPPER_RESULT`, and pure paths
-(`--print-tasks`) write nothing to disk.
+`$DFX_RUN_DIR/logs/<component>.log` (default `<project>/run/logs`; override with
+`DFX_LOG_FILE` / `DARWIN_SH_LOG_FILE` / `DARWIN_SH_LOG_DIR`; `--stderr-only`
+disables the file). The Python tier (`darwin-fetch` / `darwin-clean`) is wired
+to the same leveled logger and **shares the very same file** (when wrapped,
+`DFX_LOG_FILE` points at the batch log and `DFX_LOG_LEVEL` controls the level),
+so a single `run/logs/fetch-batch.log` carries the full chain: batch → wrapper
+→ fetch → event → clean wrapper → clean → consumer → SUMMARY. Logging only
+writes stderr and the file — stdout keeps only machine-readable contracts such
+as `WRAPPER_RESULT`, and pure paths (`--print-tasks`) write nothing to disk.
+
+**Runtime layout**: `<project>/run/logs/` holds business logs and `<project>/run/tmp/`
+is the **only** place for temporary test/scratch directories. `run/` is
+gitignored; `DFX_RUN_DIR` (and its `DFX_RUN_TMP` companion) can point tests at
+an isolated sandbox. Nothing is written to `data/logs` any more.
 
 ### Sources and types (40 enabled / 10 disabled)
 

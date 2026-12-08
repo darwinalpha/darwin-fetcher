@@ -713,8 +713,9 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
   `dfx::die` 走 error。新增 `dfx::log::init [--root DIR] [--name N] [--level L]
   [--stderr-only]`：幂等配置 name/level 与文件 sink。
 - **落盘**：入口脚本（batch / wrapper / consumer）在解析出 `ROOT` 后调用
-  `dfx::log::init`，默认写 `$ROOT/logs/<name>.log`（`DFX_LOG_FILE` /
-  `DARWIN_SH_LOG_FILE` / `DARWIN_SH_LOG_DIR` 优先；`logs/` 已 gitignore）。
+  `dfx::log::init`，当时默认写 `$ROOT/logs/<name>.log`（`DFX_LOG_FILE` /
+  `DARWIN_SH_LOG_FILE` / `DARWIN_SH_LOG_DIR` 优先；`logs/` 已 gitignore）；
+  现已迁到 `$DFX_RUN_DIR/logs`，见 §15.21。
   文件惰性创建 → `--print-tasks` 等纯路径不落盘。batch 导出 `DFX_LOG_FILE`，
   使每个子进程 wrapper（stderr 被 batch 捕获）仍追加到同一文件。
 - **不变量**：日志**只写 stderr + 文件**，绝不写 stdout —— `WRAPPER_RESULT`
@@ -734,7 +735,8 @@ A股收盘抓合并为单条跨源命令（3 源并行），日历默认自动�
   `ensure_business_logging`，保证直接调用（单测、库嵌入）也有 handler。
 - **共用同一个文件**：sink 归一化——`DFX_LOG_FILE`（shell 导出，wrapped 运行时
   即批次日志；**存在但为空 = `--stderr-only`**）> `LOG_FILE` >
-  `$ROOT/logs/<component>.log` > 无（仅 stderr）。实测一次 baostock 批次，
+  `$ROOT/logs/<component>.log` > 无（仅 stderr；该默认值已在 §15.21 改为
+  `$DFX_RUN_DIR/logs`）。实测一次 baostock 批次，
   `logs/fetch-batch.log` 单文件串起完整链路：
   `BATCH → wrapper RUN → fetcher rows=5224 → DONE → EVENT → clean-wrapper RUN
   → cleaner types=... rows=20896 → CLEAN-DONE → CONSUMER → SUMMARY`。
@@ -3075,3 +3077,24 @@ stages 用 0/5/6 白名单。前者意味着连续 6（EXISTS）就会误触熔�
 **验证**：darwin-shell 新增 fail-codes 熔断/白名单/legacy 三个测试，并清理
 `test_worker.py` 与 `handlers.py` 中重复定义的函数；fetcher 两侧 parity 测试改断言
 纯退出码；两端全量测试通过。
+
+### 15.21 运行时目录规范：`run/logs` 与 `run/tmp`（2026-12-08）
+
+**问题**：仓库根积累了 `0/`、`.clean_probe/`、`.pytest_tmp_*/`、`.tmp_pytest/`
+等手工测试残留；日志同时出现在根 `logs/` 与 `data/logs/`，后者来自
+`dfx::log::init --root "$ROOT"` 在 `ROOT=data` 时拼出的 `$ROOT/logs`。
+
+**决策**：引入单一运行时根 `DFX_RUN_DIR`（默认 `<project>/run`，外部可覆盖），
+`dfx::log::init` 与 Python `logconfig.resolve_log_file` 的默认 sink 统一为
+`$DFX_RUN_DIR/logs/<component>.log`；`DFX_RUN_TMP=$DFX_RUN_DIR/tmp` 是**唯一**
+允许的临时测试目录位置。清理了根目录垃圾目录，把 `logs/` 整体移入
+`run/logs/`，`data/logs/fetch.log` 保留为 `run/logs/fetch-from-data.log` 后删除
+`data/logs`（及空 `data/`）。`.gitignore` 新增 `run/`。
+
+**落地**：6 个集成测试 fixture 设 `DFX_RUN_DIR=<tmp>/run`，避免测试写入仓库；
+`test_logconfig` 覆盖默认路径与 DFX_RUN_DIR 覆盖两条分支；README（中英）补充
+运行时目录段。历史决策段（§10.16）保留原文并前向引用本节。
+
+**边界**：此约定约束的是**自建测试沙箱目录**。darwin-shell 内部的
+`DARWIN_SH_TMPDIR=/tmp` 是 MSYS/Git Bash 兼容修复（Windows 混合路径会触发宿主
+safe-delete hook），保持原样，不要改成 `run/tmp`。

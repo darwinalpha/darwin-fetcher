@@ -101,23 +101,36 @@ class SelectConfigError(ConfigError):
 # ============================================================== paths
 
 
-def _base_dir(root: Path, configured: str, default: str) -> Path:
+def _base_dir(root: Path, configured: Any, config_key: str) -> Path:
     """Resolve a configured data-tree directory against the project root."""
-    raw = str(configured or default)
-    path = Path(raw)
+    if not configured:
+        raise SelectConfigError(f"{config_key} is not configured")
+    path = Path(str(configured))
     return path if path.is_absolute() else root / path
 
 
 def _clean_base(root: Path) -> Path:
-    return _base_dir(root, config.clean_output_config().get("base_dir"), "data/clean")
+    return _base_dir(
+        root,
+        config.clean_storage_config().get("base_dir"),
+        "cleaner.storage.base_dir",
+    )
 
 
 def _select_base(root: Path) -> Path:
-    return _base_dir(root, config.select_output_config().get("base_dir"), "data/select")
+    return _base_dir(
+        root,
+        config.select_storage_config().get("base_dir"),
+        "selector.storage.base_dir",
+    )
 
 
 def _cache_base(root: Path) -> Path:
-    return _base_dir(root, config.select_cache_config().get("base_dir"), "data/cache")
+    return _base_dir(
+        root,
+        config.select_storage_config().get("cache_dir"),
+        "selector.storage.cache_dir",
+    )
 
 
 def _compact_date(value: str) -> str:

@@ -229,9 +229,12 @@ __marimo__/
 
 # runtime data
 data/
+
+# runtime scratch: logs and all temporary test directories live under run/
+run/
 .pytest_*
 .pytest-tmp/
 .tmp_pytest/
 
-# business logs (written under the data root by dfx::log::init)
+# legacy log location (kept ignored for old checkouts and fixtures)
 logs/

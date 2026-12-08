@@ -56,6 +56,7 @@ def clean_stub(tmp_path: Path) -> Path:
 @pytest.fixture()
 def env(tmp_path: Path, clean_stub: Path) -> dict:
     e = os.environ.copy()
+    e["DFX_RUN_DIR"] = (tmp_path / "run").as_posix()
     e["DARWIN_CLEAN_BIN"] = clean_stub.as_posix()
     e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
     return e

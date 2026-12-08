@@ -80,6 +80,8 @@ dfx::cli::finish clean_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG -- "$@
 
 [ -n "$FETCH_DONE" ] || { usage; exit 2; }
 ROOT="$(cd "${ROOT:-.}" && pwd)"
+ROOT="$(dfx::path::native "$ROOT")"
+dfx::config::load_paths "$ROOT" || true
 
 # Business logging: leveled + persisted (DFX_LOG_FILE is inherited when the
 # batch/consumer owns the run, so all units land in one file).

@@ -106,13 +106,17 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist \
 崩溃消费者遗留的 job 退回 pending 重洗，仍在处理的租约不会被抢。
 
 **业务日志**：入口脚本（batch / wrapper / consumer）写分级日志（`[INFO]`/`[WARNING]`/`[ERROR]`）
-到 stderr，并追加到 `$ROOT/logs/<组件>.log`（可用 `DFX_LOG_FILE` / `DARWIN_SH_LOG_FILE` /
-`DARWIN_SH_LOG_DIR` 覆盖；`--stderr-only` 关闭落盘）。Python 侧（`darwin-fetch` /
-`darwin-clean`）同样接入分级日志，并**与 shell 共用同一个文件**（wrapped 运行时
-`DFX_LOG_FILE` 指向批次日志，`DFX_LOG_LEVEL` 控制级别），因此一份
-`logs/fetch-batch.log` 可串起完整链路：batch → wrapper → fetch → 事件 → clean
-wrapper → clean → 消费者 → SUMMARY。日志只写 stderr 与文件，stdout 仅保留
+到 stderr，并追加到 `$DFX_RUN_DIR/logs/<组件>.log`（默认 `<项目>/run/logs`；可用
+`DFX_LOG_FILE` / `DARWIN_SH_LOG_FILE` / `DARWIN_SH_LOG_DIR` 覆盖；`--stderr-only`
+关闭落盘）。Python 侧（`darwin-fetch` / `darwin-clean`）同样接入分级日志，并**与 shell
+共用同一个文件**（wrapped 运行时 `DFX_LOG_FILE` 指向批次日志，`DFX_LOG_LEVEL` 控制级别），
+因此一份 `run/logs/fetch-batch.log` 可串起完整链路：batch → wrapper → fetch → 事件 →
+clean wrapper → clean → 消费者 → SUMMARY。日志只写 stderr 与文件，stdout 仅保留
 `WRAPPER_RESULT` 等机器可读契约；`--print-tasks` 等纯路径不落盘。
+
+**运行时目录**：`<项目>/run/logs/` 存业务日志，`<项目>/run/tmp/` 是**唯一**允许放临时测试目录
+的位置。`run/` 已 gitignore；`DFX_RUN_DIR`（以及配套的 `DFX_RUN_TMP`）可让测试指向隔离沙箱。
+不再向 `data/logs` 写入任何内容。
 
 ### 数据源与类型（40 启用 / 10 禁用）
 

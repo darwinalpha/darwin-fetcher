@@ -92,13 +92,12 @@ dfx::cli::finish select_batch usage NOTIFY_FLAG NO_WORKER_FLAG ALL_FLAG DRY_RUN_
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 # Git Bash hands /d/... paths to Windows Python, which resolves them as
 # D:\d\... -- remap to the native D:/... form (same rule as done.sh).
-case "$ROOT" in
-  /[a-zA-Z]/*) ROOT="${ROOT:1:1}:${ROOT:2}" ;;
-esac
+ROOT="$(dfx::path::native "$ROOT")"
 # mktemp under a Windows TMPDIR gives the host safe-delete hook an embedded
 # drive prefix to choke on; force the POSIX scratch dir (same fix as
 # slice_hist.sh's SLICE_SCRATCH_DIR).
 export TMPDIR="${DARWIN_SH_TMPDIR:-/tmp}"
+dfx::config::load_paths "$ROOT" || true
 WRAPPER="$SCRIPT_DIR/select_wrapper.sh"
 SLICE_HIST="$SCRIPT_DIR/utils/slice_hist.sh"
 CLEAN_SCAN="$SCRIPT_DIR/utils/clean_parquet_scan.py"
@@ -126,9 +125,9 @@ E_TMP="$(mktemp)"
 D_TMP="$(mktemp)"
 trap 'dfx::worker::stop_stage; rm -f "$TASKS_FILE" "$E_TMP" "$D_TMP"; rm -rf "$RESULTS_DIR"' EXIT
 
-E_TSV="$(dfx::py "$CLEAN_SCAN" --base-dir "$ROOT/data/clean" 2>/dev/null)" || {
+E_TSV="$(dfx::py "$CLEAN_SCAN" --base-dir "${DFX_CLEAN_BASE_DIR:-${ROOT}/data/clean}" 2>/dev/null)" || {
   dfx::log::error "clean parquet scan failed"; exit 2; }
-D_TSV="$(dfx::py "$DONE_SCAN" --base-dir "$ROOT/data/done/select" 2>/dev/null)" || {
+D_TSV="$(dfx::py "$DONE_SCAN" --base-dir "${DFX_SELECT_DONE_DIR:-${ROOT}/data/done/select}" 2>/dev/null)" || {
   dfx::log::error "select done scan failed"; exit 2; }
 
 # Windows Python prints CRLF; strip it so the awk numeric diff stays clean.
@@ -296,7 +295,7 @@ else
 dfx::log "SELECT-BATCH: $UNITS units, flat jobs=$JOBS, mode=$([ "$ALL" -eq 1 ] && echo all || echo stale)"
 
 if [ "$WORKER" -eq 1 ] && [ -z "${DARWIN_SELECT_BIN:-}" ]; then
-  WORKER_DIR="${WORKER_DIR:-$ROOT/data/.run/worker}"
+  WORKER_DIR="${WORKER_DIR:-${DFX_WORKER_DIR:-${DFX_RUN_DIR:-$ROOT/run}/worker}}"
   if dfx::worker::start_stage "select.$$" "$WORKER_DIR" "$WORKER_HANDLER" \
       "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE"; then
     dfx::log "WORKER start select.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"

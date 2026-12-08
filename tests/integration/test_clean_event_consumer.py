@@ -25,6 +25,7 @@ SCRIPTS = REPO / "scripts"
 @pytest.fixture()
 def env(tmp_path: Path) -> dict:
     e = os.environ.copy()
+    e["DFX_RUN_DIR"] = (tmp_path / "run").as_posix()
     e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
     e["DARWIN_CLEAN_BIN"] = f"{Path(sys.executable).as_posix()} -m darwin_fetcher.share.clean"
     # Keep a clean slate: never inherit an outer clean queue.

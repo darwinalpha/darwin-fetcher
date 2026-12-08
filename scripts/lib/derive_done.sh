@@ -28,7 +28,8 @@ if [ -n "${_DFX_DERIVE_DONE_LOADED:-}" ]; then
 fi
 _DFX_DERIVE_DONE_LOADED=1
 
-DFX_DERIVE_DONE_DIR="${DARWIN_FETCHER_DERIVE_DONE_DIR:-data/done/derive}"
+DFX_DERIVE_DONE_DIR="${DARWIN_FETCHER_DERIVE_DONE_DIR:-${DFX_DERIVE_DONE_DIR:-${DFX_DONE_ROOT:-data/done}/derive}}"
+export DFX_DERIVE_DONE_DIR
 
 # 0 when the derive unit must NOT re-run: same rule as select, but the
 # compared mtime is the max dep parquet mtime the batch computed.

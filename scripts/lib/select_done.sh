@@ -36,7 +36,8 @@ if [ -n "${_DFX_SELECT_DONE_LOADED:-}" ]; then
 fi
 _DFX_SELECT_DONE_LOADED=1
 
-DFX_SELECT_DONE_DIR="${DARWIN_FETCHER_SELECT_DONE_DIR:-data/done/select}"
+DFX_SELECT_DONE_DIR="${DARWIN_FETCHER_SELECT_DONE_DIR:-${DFX_SELECT_DONE_DIR:-${DFX_DONE_ROOT:-data/done}/select}}"
+export DFX_SELECT_DONE_DIR
 
 # 0 when the select unit must NOT re-run:
 #   - done./empty. present and fresh (input_latest_mtime agrees)

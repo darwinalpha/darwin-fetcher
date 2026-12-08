@@ -16,7 +16,8 @@ Contract:
   still surfaces ERROR/WARNING on the *current* ``sys.stderr`` (exactly the
   pre-existing ``FAIL fetch:`` behaviour).
 - the environment vocabulary mirrors the shell tier: ``DFX_LOG_LEVEL`` and
-  ``DFX_LOG_FILE`` (set/exported by ``scripts/lib/common.sh``) win, and
+  ``DFX_LOG_FILE`` (set/exported by ``scripts/lib/common.sh``) win, and the
+  default sink lives under ``DFX_RUN_DIR/logs`` (``<project>/run/logs``);
   darwin-logger's own ``LOG_LEVEL`` / ``LOG_FILE`` are honoured as fallbacks
   when the Python tier runs standalone. Remaining darwin-logger knobs
   (``LOG_JSON``, ``LOG_ROTATE``, ``LOG_STDERR``, ``LOG_SERVICE``, ``LOG_ENV``)
@@ -47,18 +48,23 @@ def _first_env(*names: str) -> Optional[str]:
     return None
 
 
-def resolve_log_file(root: Any = None, component: str = DEFAULT_COMPONENT) -> Optional[str]:
+def resolve_log_file(
+    root: Any = None,
+    component: str = DEFAULT_COMPONENT,
+    log_dir: Any = None,
+) -> Optional[str]:
     """Resolve the log-file sink for one Python-tier run.
 
-    Precedence mirrors the shell tier so both tiers agree on the sink:
+    Precedence:
 
     1. ``DFX_LOG_FILE`` — the shell tier's shared file, exported by
-       ``scripts/lib/common.sh``. When the wrapper owns the run its Python
-       child appends to the *batch* log. A present-but-empty value is the
-       shell's ``--stderr-only`` signal and means "no file sink".
+       ``scripts/lib/common.sh``. A present-but-empty value means no file sink.
     2. ``LOG_FILE`` — darwin-logger's own variable, for a standalone run.
-    3. ``<root>/logs/<component>.log`` — the standalone default.
-    4. ``None`` when no root is known: stderr only.
+    3. ``log_dir/<component>.log`` — the app-level default from
+       ``app.storage.logs``; relative paths are resolved against ``root``.
+    4. ``$DFX_RUN_DIR/logs/<component>.log`` — legacy runtime seam when the
+       config is unavailable (e.g. a bare library call).
+    5. ``None`` — stderr only.
     """
     if "DFX_LOG_FILE" in os.environ:
         # Explicitly set (even empty) wins: empty == stderr-only, as in bash.
@@ -66,9 +72,15 @@ def resolve_log_file(root: Any = None, component: str = DEFAULT_COMPONENT) -> Op
     explicit = _first_env("LOG_FILE")
     if explicit:
         return explicit
-    if root is None:
-        return None
-    return str(Path(root) / "logs" / f"{component}.log")
+    if log_dir:
+        base = Path(str(log_dir))
+        if not base.is_absolute() and root is not None:
+            base = Path(root) / base
+        return str(base / f"{component}.log")
+    run_dir = _first_env("DFX_RUN_DIR")
+    if run_dir:
+        return str(Path(run_dir) / "logs" / f"{component}.log")
+    return None
 
 
 def configure_business_logging(
@@ -76,12 +88,14 @@ def configure_business_logging(
     root: Any = None,
     component: Optional[str] = None,
     level: Optional[str] = None,
+    log_dir: Any = None,
     force: bool = True,
 ) -> Optional[Any]:
     """Install the business-logging setup. Returns the config, or None on failure.
 
     Args:
-        root: data root, used for the default ``logs/<component>.log`` sink.
+        root: data root, used as the fallback for ``run/logs/<component>.log``
+            when neither DFX_LOG_FILE nor DFX_RUN_DIR is set.
         component: component name for the default sink path.
         level: explicit level; the environment wins when omitted.
         force: rebuild an existing setup (entry points) versus keep it
@@ -99,7 +113,7 @@ def configure_business_logging(
     try:
         config = configure_logging(
             level=level or _first_env("DFX_LOG_LEVEL", "LOG_LEVEL") or DEFAULT_LEVEL,
-            file=resolve_log_file(root, name),
+            file=resolve_log_file(root, name, log_dir),
             force=force,
         )
     except Exception:  # noqa: BLE001 - a log sink must not fail the pipeline

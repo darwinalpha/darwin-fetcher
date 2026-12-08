@@ -45,7 +45,12 @@ def run_cli(
     # (DFX_LOG_FILE) so one batch log carries the wrapper and its Python child.
     # Configured after parsing so the sink can follow --root, and before the
     # unit runs so every diagnostic below lands in it. A failure is non-fatal.
-    configure_business_logging(root=_resolve_root(result.data or {}), component=component)
+    configure_business_logging(
+        root=_resolve_root(result.data or {}),
+        component=component,
+        level=config.setting("log.level"),
+        log_dir=config.setting("storage.logs"),
+    )
 
     if not result.success:
         return EXIT_CONFIG

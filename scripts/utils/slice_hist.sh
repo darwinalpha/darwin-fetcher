@@ -144,8 +144,10 @@ SLICE_PY="$SCRIPT_DIR/slice_parquet.py"
 # DARWIN_SH_TMPDIR=/tmp).
 SLICE_SCRATCH_DIR="${SLICE_SCRATCH_DIR:-/tmp}"
 
-CLEAN_BASE_DIR="${CLEAN_BASE_DIR:-data/clean}"
-CACHE_BASE_DIR="${CACHE_BASE_DIR:-data/cache}"
+_CONFIG_ROOT="$(dfx::path::native "$DFX_PROJECT_DIR")"
+dfx::config::load_paths "$_CONFIG_ROOT" || true
+CLEAN_BASE_DIR="${CLEAN_BASE_DIR:-${DFX_CLEAN_BASE_DIR:-data/clean}}"
+CACHE_BASE_DIR="${CACHE_BASE_DIR:-${DFX_CACHE_BASE_DIR:-data/cache}}"
 
 CLEAN_TYPE=""
 SOURCE=""

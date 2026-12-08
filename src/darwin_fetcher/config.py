@@ -285,24 +285,18 @@ def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
     return merged
 
 
-def clean_output_config() -> Dict[str, Any]:
-    """Return the clean output layout config (base_dir / done_dir)."""
-    value = get_config("cleaner.output") or {}
+def clean_storage_config() -> Dict[str, Any]:
+    """Return the clean storage layout config (base_dir / done_dir)."""
+    value = get_config("cleaner.storage") or {}
     return value if isinstance(value, dict) else {}
 
 
 # --------------------------------------------------------------- select
 
 
-def select_output_config() -> Dict[str, Any]:
-    """Return the select output layout config (base_dir / done_dir)."""
-    value = get_config("selector.output") or {}
-    return value if isinstance(value, dict) else {}
-
-
-def select_cache_config() -> Dict[str, Any]:
-    """Return the time-slice cache layout config (base_dir)."""
-    value = get_config("selector.cache") or {}
+def select_storage_config() -> Dict[str, Any]:
+    """Return the select storage layout (base_dir / done_dir / cache_dir)."""
+    value = get_config("selector.storage") or {}
     return value if isinstance(value, dict) else {}
 
 
@@ -430,9 +424,8 @@ __all__ = [
     "list_clean_types",
     "clean_map_for",
     "clean_field_rules",
-    "clean_output_config",
-    "select_output_config",
-    "select_cache_config",
+    "clean_storage_config",
+    "select_storage_config",
     "select_source_priority",
     "select_source_weights",
     "select_tolerance",

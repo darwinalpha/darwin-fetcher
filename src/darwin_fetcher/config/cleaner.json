@@ -32,8 +32,8 @@
       "help": "List available clean types and exit"
     }
   },
-  "output": {
+  "storage": {
     "base_dir": "${root.storage.data}/clean",
-    "done_dir": "${root.storage.data}/done/clean"
+    "done_dir": "${root.storage.done_root}/clean"
   }
 }

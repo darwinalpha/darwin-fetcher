@@ -86,6 +86,8 @@ if [ -n "$DATE" ] && { [ -n "$START" ] || [ -n "$END" ]; }; then
 fi
 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
+ROOT="$(dfx::path::native "$ROOT")"
+dfx::config::load_paths "$ROOT" || true
 UNIT_TAG="${SOURCE}/${FTYPE}"
 [ -n "$DATE" ] && UNIT_TAG="${UNIT_TAG}@${DATE}"
 [ -n "$SYMBOL" ] && UNIT_TAG="${UNIT_TAG}@${SYMBOL}"

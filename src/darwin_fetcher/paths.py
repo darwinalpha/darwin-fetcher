@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from . import config
 from .constants import MANIFEST_SUFFIX
+from .errors import ConfigError
 from .request import render_template
 
 
@@ -38,10 +39,12 @@ def resolve_paths(
         if not data_path.is_absolute():
             data_path = root / data_path
     else:
-        raw_dir = config.setting("fetcher.storage.raw_dir", "data/raw")
+        base_dir = config.setting("fetcher.storage.base_dir")
+        if not base_dir:
+            raise ConfigError("fetcher.storage.base_dir is not configured")
         path_dir = render_template(type_config.get("path_dir", "{type}/{year}"), params)
         filename = render_template(type_config.get("filename", "{date_c}"), params)
-        data_path = root / str(raw_dir) / str(path_dir) / f"{filename}.parquet"
+        data_path = root / str(base_dir) / str(path_dir) / f"{filename}.parquet"
 
     if manifest:
         manifest_path = Path(manifest)

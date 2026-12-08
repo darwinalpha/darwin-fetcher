@@ -425,9 +425,12 @@ def run_clean(args: Dict[str, Any]) -> int:
             # old-fetch aligned layout: clean_type first so the select stage
             # (source-agnostic) reads one clean_type across sources from a
             # single directory; date_key mirrors the raw tree.
+            base_dir = config.clean_storage_config().get("base_dir")
+            if not base_dir:
+                raise ConfigError("cleaner.storage.base_dir is not configured")
             out_path = (
                 root
-                / str(config.clean_output_config().get("base_dir", "data/clean"))
+                / str(base_dir)
                 / clean_type
                 / source
                 / data_path.parent.name

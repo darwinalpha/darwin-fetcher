@@ -133,6 +133,8 @@ def stub_bin(tmp_path: Path) -> Path:
 @pytest.fixture()
 def env(tmp_path: Path, stub_bin: Path) -> dict:
     e = os.environ.copy()
+    # Isolate runtime scratch (logs + temp) under this test's own run/ tree.
+    e["DFX_RUN_DIR"] = (tmp_path / "run").as_posix()
     e["DARWIN_FETCHER_BIN"] = stub_bin.as_posix()
     e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
     # These tests drive a stub CLI, so the resident worker (which runs the real
@@ -1817,7 +1819,7 @@ class TestLogging:
             {"DFX_TEST_ROOT": tmp_path.as_posix()},
         )
         assert r.returncode == 0, r.stderr
-        log = tmp_path / "logs" / "persist.log"
+        log = tmp_path / "run" / "logs" / "persist.log"
         assert log.is_file()
         body = log.read_text(encoding="utf-8")
         assert "first" in body and "second" in body
@@ -1835,7 +1837,7 @@ class TestLogging:
         assert r.returncode == 0, r.stderr
         assert "[INFO] offline info" in r.stderr
         assert "[ERROR] offline err" in r.stderr
-        assert not (tmp_path / "logs").exists()
+        assert not (tmp_path / "run" / "logs").exists()
 
     def test_wrapper_persists_unit_log(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -1845,7 +1847,7 @@ class TestLogging:
             "--root", root.as_posix(), env=env,
         )
         assert r.returncode == 0, r.stderr
-        log = root / "logs" / "fetch-wrapper.log"
+        log = tmp_path / "run" / "logs" / "fetch-wrapper.log"
         assert log.is_file()
         assert "RUN baostock/stock_daily@2026-11-27" in log.read_text(encoding="utf-8")
 
@@ -1858,7 +1860,7 @@ class TestLogging:
             "--root", root.as_posix(), "--print-tasks", env=env,
         )
         assert r.returncode == 0, r.stderr
-        assert not (root / "logs").exists()
+        assert not (tmp_path / "run" / "logs").exists()
 
 
 class TestPrefilter:

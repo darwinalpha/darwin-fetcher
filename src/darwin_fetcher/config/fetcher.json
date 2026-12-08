@@ -13,8 +13,8 @@
     "fuyao"
   ],
   "storage": {
-    "raw_dir": "${root.storage.data}/raw",
-    "done_dir": "${root.storage.data}/done/fetch"
+    "base_dir": "${root.storage.data}/raw",
+    "done_dir": "${root.storage.done_root}/fetch"
   },
   "cli": {
     "cli_args": {

@@ -36,16 +36,17 @@ if [ -n "${_DFX_CLEAN_DONE_LOADED:-}" ]; then
 fi
 _DFX_CLEAN_DONE_LOADED=1
 
-DFX_CLEAN_DONE_DIR="${DARWIN_FETCHER_CLEAN_DONE_DIR:-data/done/clean}"
+DFX_CLEAN_DONE_DIR="${DARWIN_FETCHER_CLEAN_DONE_DIR:-${DFX_CLEAN_DONE_DIR:-${DFX_DONE_ROOT:-data/done}/clean}}"
+export DFX_CLEAN_DONE_DIR
 
 dfx::clean::base_path() {  # <root> <source> <type> <date_key>
-  printf '%s/%s/%s/%s/%s' "$1" "$DFX_CLEAN_DONE_DIR" "$2" "$3" "$4"
+  printf '%s/%s/%s/%s' "$(dfx::path::join "$1" "$DFX_CLEAN_DONE_DIR")" "$2" "$3" "$4"
 }
 
 # The fetch done record this clean unit mirrors (same coordinates, fetch
 # stage). Echoes the absolute path; does not check existence.
 dfx::clean::fetch_done_for() {  # <root> <source> <type> <date_key> <filename>
-  printf '%s/data/done/fetch/%s/%s/%s/done.%s.json' "$1" "$2" "$3" "$4" "$5"
+  printf '%s/%s/%s/%s/done.%s.json' "$(dfx::path::join "$1" "$DFX_DONE_DIR")" "$2" "$3" "$4" "$5"
 }
 
 # 0 when the clean unit must NOT re-run:
@@ -105,9 +106,10 @@ dfx::clean::expand() {
   local root="$1" all="$2" source_spec="$3" no_source="$4"
   local types_spec="$5" no_types="$6" dates_spec="$7" clean_type="$8" limit="$9"
 
-  local fetch_dir="${DFX_DONE_DIR:-data/done/fetch}"
-  local clean_dir="${DFX_CLEAN_DONE_DIR:-data/done/clean}"
-  [ -d "$root/$fetch_dir" ] || return 0
+  local fetch_dir clean_dir
+  fetch_dir="$(dfx::path::relative "$root" "${DFX_DONE_DIR:-data/done/fetch}")"
+  clean_dir="$(dfx::path::relative "$root" "${DFX_CLEAN_DONE_DIR:-data/done/clean}")"
+  [ -d "$(dfx::path::join "$root" "$fetch_dir")" ] || return 0
 
   local tmp
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/dfx_clean_scan.XXXXXX")"

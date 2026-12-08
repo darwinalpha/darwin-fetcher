@@ -31,6 +31,7 @@ BATCH = SCRIPTS / "clean_batch.sh"
 @pytest.fixture()
 def env(tmp_path: Path) -> dict:
     e = os.environ.copy()
+    e["DFX_RUN_DIR"] = (tmp_path / "run").as_posix()
     e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
     return e
 

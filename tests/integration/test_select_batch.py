@@ -66,6 +66,7 @@ def select_stub(tmp_path: Path) -> Path:
 @pytest.fixture()
 def env(tmp_path: Path, select_stub: Path) -> dict:
     e = os.environ.copy()
+    e["DFX_RUN_DIR"] = (tmp_path / "run").as_posix()
     e["DARWIN_SELECT_BIN"] = select_stub.as_posix()
     e["DARWIN_FETCHER_PYTHON"] = Path(sys.executable).as_posix()
     e["DARWIN_FETCHER_JOBS"] = "2"

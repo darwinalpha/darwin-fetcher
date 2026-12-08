@@ -29,7 +29,8 @@ if [ -n "${_DFX_DONE_LOADED:-}" ]; then
 fi
 _DFX_DONE_LOADED=1
 
-DFX_DONE_DIR="${DARWIN_FETCHER_DONE_DIR:-data/done/fetch}"
+DFX_DONE_DIR="${DARWIN_FETCHER_DONE_DIR:-${DFX_DONE_DIR:-${DFX_DONE_ROOT:-data/done}/fetch}}"
+export DFX_DONE_DIR
 
 # Field boundary:
 #   manifest (python-owned) = fetch facts only: params, rows, columns,
@@ -126,7 +127,7 @@ dfx::done::load_json() {
 # raw file stem (kept separate so callers can echo the exact record name).
 dfx::done::base_path() {
   # $1=root $2=source $3=type $4=date_key
-  printf '%s/%s/%s/%s/%s' "$1" "$DFX_DONE_DIR" "$2" "$3" "$4"
+  printf '%s/%s/%s/%s' "$(dfx::path::join "$1" "$DFX_DONE_DIR")" "$2" "$3" "$4"
 }
 
 # Read one field from a checkpoint record JSON (not the raw manifest).
