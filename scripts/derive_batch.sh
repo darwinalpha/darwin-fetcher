@@ -54,6 +54,8 @@ usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
 }
 
+NO_EQUIV=0
+
 dfx::cli::begin derive_batch
 dfx::cli::value derive_batch clean-type --into CLEAN_TYPES --help 'Clean contract filter'
 dfx::cli::value derive_batch date --into DATES_SPEC --help 'Run dates'
@@ -154,7 +156,7 @@ while IFS= read -r line; do
   local_extra_args=()
   [ "$ALL" -eq 1 ]     && local_extra_args+=(--overwrite)
   [ "$DRY_RUN" -eq 1 ] && local_extra_args+=(--dry-run)
-  [ "$NO_EQUIV_FLAG" = 1 ] && local_extra_args+=(--no-equivalence-check)
+  [ "$NO_EQUIV" = 1 ] && local_extra_args+=(--no-equivalence-check)
   dfx::log "RUN [$IDX/$UNITS] derive ${ct}@${d} (deps_mtime=$m)"
   set +e
   DEPS_LATEST_MTIME="$m" \

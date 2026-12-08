@@ -55,7 +55,7 @@ usage: select_wrapper.sh --clean-type stk_ohlcv --date 20261127
 EOF
 }
 
-CT=""; DATE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0
+CT=""; DATE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0; NO_EQUIV=0
 
 dfx::cli::begin select_wrapper
 dfx::cli::value select_wrapper clean-type --into CT --help 'Clean contract'
@@ -103,7 +103,7 @@ fi
 # The wrapper owns the decision to select; stale re-runs must replace the
 # previous outputs, so --overwrite is always passed past the gate.
 select_args=(--clean-type "$CT" --date "$DATE_COMPACT" --root "$ROOT" --overwrite)
-[ "$NO_EQUIV_FLAG" = 1 ] && select_args+=(--no-equivalence-check)
+[ "$NO_EQUIV" = 1 ] && select_args+=(--no-equivalence-check)
 [ "$DRY_RUN" -eq 1 ] && select_args+=(--check)
 
 STARTED_AT="$(dfx::now_iso)"

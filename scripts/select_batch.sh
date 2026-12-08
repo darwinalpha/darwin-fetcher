@@ -60,6 +60,8 @@ usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2
 }
 
+NO_EQUIV=0
+
 dfx::cli::begin select_batch
 dfx::cli::value select_batch clean-type --into CLEAN_TYPES --help 'Clean contract filter'
 dfx::cli::value select_batch date --into DATES_SPEC --help 'Run dates'
@@ -235,7 +237,7 @@ select_unit_handler() {  # <task_id> <task_line>
 
   [ "$ALL" -eq 1 ]     && extra_args+=(--overwrite)
   [ "$DRY_RUN" -eq 1 ] && extra_args+=(--dry-run)
-  [ "$NO_EQUIV_FLAG" = 1 ] && extra_args+=(--no-equivalence-check)
+  [ "$NO_EQUIV" = 1 ] && extra_args+=(--no-equivalence-check)
 
   # Per-unit output + metadata sidecar: no shared aggregate file, so parallel
   # workers can never interleave results. The main tier aggregates after wait.
@@ -275,7 +277,7 @@ select_unit_handler() {  # <task_id> <task_line>
   return "$rc"
 }
 export -f select_unit_handler
-export WRAPPER ROOT ALL DRY_RUN NO_EQUIV_FLAG RESULTS_DIR CACHE_SKIPS CT_BREAKER CT_CACHE_LOG MAX_CACHE_FAILS
+export WRAPPER ROOT ALL DRY_RUN NO_EQUIV RESULTS_DIR CACHE_SKIPS CT_BREAKER CT_CACHE_LOG MAX_CACHE_FAILS
 
 if [ "$CHECK" -eq 0 ]; then
 if [ "$UNITS" -eq 0 ]; then

@@ -52,7 +52,7 @@ usage: derive_wrapper.sh --clean-type stk_close --date 20261202
 EOF
 }
 
-CT=""; DATE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0
+CT=""; DATE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0; NO_EQUIV=0
 
 dfx::cli::begin derive_wrapper
 dfx::cli::value derive_wrapper clean-type --into CT --help 'Clean contract'
@@ -99,7 +99,7 @@ fi
 # Same binary as select (run_select routes to derive by contract); stale
 # re-runs must replace the previous outputs, so --overwrite is always passed.
 select_args=(--clean-type "$CT" --date "$DATE_COMPACT" --root "$ROOT" --overwrite)
-[ "$NO_EQUIV_FLAG" = 1 ] && select_args+=(--no-equivalence-check)
+[ "$NO_EQUIV" = 1 ] && select_args+=(--no-equivalence-check)
 [ "$DRY_RUN" -eq 1 ] && select_args+=(--check)
 
 STARTED_AT="$(dfx::now_iso)"
