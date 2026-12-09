@@ -152,6 +152,22 @@ def test_range_and_key_types_have_disjoint_loops():
     assert "{symbol}" in key_cfg["kwargs"]["member"]
 
 
+def test_keyed_types_use_constant_date_key():
+    """Keyed shards use a fixed, date-shaped path_dir; no /keys token."""
+    config.load_config()
+    for name in ("fund_nav", "fund_adj", "stock_index_weight"):
+        cfg = config.type_config("tufile", name)
+        assert cfg["path_dir"] == "{source}/{type}/20260101", name
+        assert cfg["filename"] == "{symbol}", name
+
+
+def test_no_keyed_type_uses_old_keys_dir():
+    config.load_config()
+    for name in config.list_types("tufile"):
+        cfg = config.type_config("tufile", name) or {}
+        assert cfg.get("path_dir") != "{source}/{type}/keys", name
+
+
 def _print_tasks(*extra: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["DARWIN_FETCHER_PYTHON"] = str(PY)

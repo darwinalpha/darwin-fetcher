@@ -19,7 +19,7 @@
     "types": {
       "fund_adj": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -35,7 +35,7 @@
       },
       "fund_basic": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -69,7 +69,7 @@
       },
       "fund_div": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -103,7 +103,7 @@
       },
       "fund_nav": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -119,7 +119,7 @@
       },
       "fund_portfolio": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -144,7 +144,7 @@
       },
       "futures_basic": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -365,7 +365,7 @@
       },
       "options_basic": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -480,7 +480,7 @@
       },
       "stock_broker_recommend": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -595,7 +595,7 @@
       },
       "stock_cyq_chips": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -656,7 +656,7 @@
       },
       "stock_dc_member": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -672,7 +672,7 @@
       },
       "stock_disclosure_date": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -688,7 +688,7 @@
       },
       "stock_dividend": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -731,7 +731,7 @@
       },
       "stock_express_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -765,7 +765,7 @@
       },
       "stock_finance_audit_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -781,7 +781,7 @@
       },
       "stock_finance_balance_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -797,7 +797,7 @@
       },
       "stock_finance_cashflow_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -813,7 +813,7 @@
       },
       "stock_finance_income_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -829,7 +829,7 @@
       },
       "stock_finance_indicator_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -845,7 +845,7 @@
       },
       "stock_finance_mainbz_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -861,7 +861,7 @@
       },
       "stock_finance_mainbz_vip_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -877,7 +877,7 @@
       },
       "stock_forecast_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -964,7 +964,7 @@
       },
       "stock_hk_balancesheet": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -989,7 +989,7 @@
       },
       "stock_hk_cashflow": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1014,7 +1014,7 @@
       },
       "stock_hk_daily_adj": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1030,7 +1030,7 @@
       },
       "stock_hk_fina_indicator": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1055,7 +1055,7 @@
       },
       "stock_hk_income": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1071,7 +1071,7 @@
       },
       "stock_hk_mins": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1174,7 +1174,7 @@
       },
       "stock_index_basic": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1225,7 +1225,7 @@
       },
       "stock_index_hist": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1259,7 +1259,7 @@
       },
       "stock_index_monthly": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1275,7 +1275,7 @@
       },
       "stock_index_weekly": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1291,7 +1291,7 @@
       },
       "stock_index_weight": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1552,7 +1552,7 @@
       },
       "stock_monthly": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1568,7 +1568,7 @@
       },
       "stock_namechange": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1610,7 +1610,7 @@
       },
       "stock_pledge_detail": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1686,7 +1686,7 @@
       },
       "stock_rt_min": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1815,7 +1815,7 @@
       },
       "stock_stock_company": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1930,7 +1930,7 @@
       },
       "stock_ths_member": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1946,7 +1946,7 @@
       },
       "stock_top10_floatholders": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -1962,7 +1962,7 @@
       },
       "stock_top10_holders": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -2013,7 +2013,7 @@
       },
       "stock_us_balancesheet": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -2038,7 +2038,7 @@
       },
       "stock_us_cashflow": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -2054,7 +2054,7 @@
       },
       "stock_us_daily_adj": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -2070,7 +2070,7 @@
       },
       "stock_us_fina_indicator": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
@@ -2157,7 +2157,7 @@
       },
       "stock_weekly": {
         "merge": "${this.fetch.defaults.meta}",
-        "path_dir": "{source}/{type}/keys",
+        "path_dir": "{source}/{type}/20260101",
         "filename": "{symbol}",
         "cli_args": [
           "symbol"
