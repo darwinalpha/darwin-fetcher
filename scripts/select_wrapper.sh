@@ -57,10 +57,35 @@ usage() {
   cat >&2 <<'EOF'
 usage: select_wrapper.sh --clean-type stk_ohlcv --date 20261127
                          [--root DIR] [--overwrite] [--dry-run]
+       select_wrapper.sh --run DONE_FILE [--root DIR] [--dry-run]
 EOF
 }
 
 CT=""; DATE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0; NO_EQUIV=0
+
+# --run: replay the argv stored in this wrapper's done record.
+RUN_RECORD=""
+_dfx_run_idx=0
+for _dfx_arg in "$@"; do
+  if [ "$_dfx_arg" = "--run" ]; then _dfx_run_idx=1; continue; fi
+  if [ "$_dfx_run_idx" -eq 1 ]; then
+    if [ -z "$RUN_RECORD" ]; then RUN_RECORD="$_dfx_arg"; fi
+    _dfx_run_idx=0
+  fi
+done
+if [ -n "$RUN_RECORD" ]; then
+  _dfx_prev=""; _dfx_run_root=""; EXTRA=()
+  for _dfx_arg in "$@"; do
+    case "$_dfx_arg" in --dry-run) EXTRA+=("$_dfx_arg") ;; esac
+    if [ "$_dfx_prev" = "--root" ]; then
+      _dfx_run_root="$_dfx_arg"; EXTRA+=(--root "$_dfx_arg")
+    fi
+    _dfx_prev="$_dfx_arg"
+  done
+  mapfile -t REPLAY < <(dfx::done::replay_args "$RUN_RECORD" "$_dfx_run_root" select_wrapper.sh)
+  [ "${#REPLAY[@]}" -gt 0 ] || { dfx::die "--run: no cmd in $RUN_RECORD" && exit 2; }
+  exec bash "$ORIG_SCRIPT" "${REPLAY[@]}" "${EXTRA[@]}"
+fi
 
 dfx::cli::begin select_wrapper
 dfx::cli::value select_wrapper clean-type --into CT --help 'Clean contract'

@@ -1,0 +1,2194 @@
+{
+  "mount": "adapter.tufile",
+  "import": [
+    "../adapter.json"
+  ],
+  "enabled": false,
+  "auth": {
+    "type": "path",
+    "required": true,
+    "env": "TUFILE_DATA_DIR",
+    "cred_key": "base_dir",
+    "help": "Root directory of the local Tushare archive package (no default)"
+  },
+  "fetch": {
+    "rate_limit": {
+      "interval": 0,
+      "max_retries": 0
+    },
+    "types": {
+      "fund_adj": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fund_adj from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_adj/fund_adj.tar.gz",
+          "member": "fund_adj/data/fund_adj__ts_code={symbol}.parquet"
+        }
+      },
+      "fund_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fund_basic from local tar.gz (key, market)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_basic/fund_basic.tar.gz",
+          "member": "fund_basic/data/fund_basic__market={symbol}.parquet"
+        }
+      },
+      "fund_company": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare fund_company from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_company/fund_company.tar.gz",
+          "member": "fund_company/data/fund_company__all.parquet"
+        }
+      },
+      "fund_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare fund_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_daily/fund_daily.tar.gz",
+          "member": "fund_daily/data/fund_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "fund_div": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fund_div from local tar.gz (key, ann_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_div/fund_div.tar.gz",
+          "member": "fund_div/data/fund_div__ann_date={symbol}.parquet"
+        }
+      },
+      "fund_factor_pro": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare fund_factor_pro from local tar.gz (static, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_factor_pro/fund_factor_pro.tar.gz",
+          "member": "fund_factor_pro/data/fund_factor_pro__trade_date.parquet"
+        }
+      },
+      "fund_manager": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare fund_manager from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_manager/fund_manager.tar.gz",
+          "member": "fund_manager/data/fund_manager__all.parquet"
+        }
+      },
+      "fund_nav": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fund_nav from local tar.gz (key, nav_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_nav/fund_nav.tar.gz",
+          "member": "fund_nav/data/fund_nav__nav_date={symbol}.parquet"
+        }
+      },
+      "fund_portfolio": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fund_portfolio from local tar.gz (key, period)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_portfolio/fund_portfolio.tar.gz",
+          "member": "fund_portfolio/data/fund_portfolio__period={symbol}.parquet"
+        }
+      },
+      "fund_share": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare fund_share from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fund_share/fund_share.tar.gz",
+          "member": "fund_share/data/fund_share__trade_date={date_c}.parquet"
+        }
+      },
+      "futures_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fut_basic from local tar.gz (key, exchange)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fut_basic/fut_basic.tar.gz",
+          "member": "fut_basic/data/fut_basic__exchange={symbol}.parquet"
+        }
+      },
+      "futures_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare fut_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fut_daily/fut_daily.tar.gz",
+          "member": "fut_daily/data/fut_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "futures_holding": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare fut_holding from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fut_holding/fut_holding.tar.gz",
+          "member": "fut_holding/data/fut_holding__trade_date={date_c}.parquet"
+        }
+      },
+      "futures_mapping": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare fut_mapping from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fut_mapping/fut_mapping.tar.gz",
+          "member": "fut_mapping/data/fut_mapping__none.parquet"
+        }
+      },
+      "futures_settle": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare fut_settle from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fut_settle/fut_settle.tar.gz",
+          "member": "fut_settle/data/fut_settle__trade_date={date_c}.parquet"
+        }
+      },
+      "futures_weekly_detail": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare fut_weekly_detail from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fut_weekly_detail/fut_weekly_detail.tar.gz",
+          "member": "fut_weekly_detail/data/fut_weekly_detail__all.parquet"
+        }
+      },
+      "futures_weekly_monthly": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare fut_weekly_monthly from local tar.gz (static, freq_weekly)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fut_weekly_monthly/fut_weekly_monthly.tar.gz",
+          "member": "fut_weekly_monthly/data/fut_weekly_monthly__freq_weekly.parquet"
+        }
+      },
+      "futures_wsr": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare fut_wsr from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fut_wsr/fut_wsr.tar.gz",
+          "member": "fut_wsr/data/fut_wsr__trade_date={date_c}.parquet"
+        }
+      },
+      "gold_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare sge_basic from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "sge_basic/sge_basic.tar.gz",
+          "member": "sge_basic/data/sge_basic__none.parquet"
+        }
+      },
+      "gold_daily": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare sge_daily from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "sge_daily/sge_daily.tar.gz",
+          "member": "sge_daily/data/sge_daily__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "macro_cn_cpi": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cn_cpi from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cn_cpi/cn_cpi.tar.gz",
+          "member": "cn_cpi/data/cn_cpi__all.parquet"
+        }
+      },
+      "macro_cn_gdp": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cn_gdp from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cn_gdp/cn_gdp.tar.gz",
+          "member": "cn_gdp/data/cn_gdp__all.parquet"
+        }
+      },
+      "macro_cn_m": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cn_m from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cn_m/cn_m.tar.gz",
+          "member": "cn_m/data/cn_m__all.parquet"
+        }
+      },
+      "macro_cn_pmi": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cn_pmi from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cn_pmi/cn_pmi.tar.gz",
+          "member": "cn_pmi/data/cn_pmi__all.parquet"
+        }
+      },
+      "macro_cn_ppi": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cn_ppi from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cn_ppi/cn_ppi.tar.gz",
+          "member": "cn_ppi/data/cn_ppi__all.parquet"
+        }
+      },
+      "macro_eco_cal": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare eco_cal from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "eco_cal/eco_cal.tar.gz",
+          "member": "eco_cal/data/eco_cal__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "macro_hibor": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare hibor from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hibor/hibor.tar.gz",
+          "member": "hibor/data/hibor__trade_date={date_c}.parquet"
+        }
+      },
+      "macro_libor": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare libor from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "libor/libor.tar.gz",
+          "member": "libor/data/libor__trade_date={date_c}.parquet"
+        }
+      },
+      "macro_repo_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare repo_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "repo_daily/repo_daily.tar.gz",
+          "member": "repo_daily/data/repo_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "macro_shibor": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare shibor from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "shibor/shibor.tar.gz",
+          "member": "shibor/data/shibor__trade_date={date_c}.parquet"
+        }
+      },
+      "macro_shibor_lpr": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare shibor_lpr from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "shibor_lpr/shibor_lpr.tar.gz",
+          "member": "shibor_lpr/data/shibor_lpr__trade_date={date_c}.parquet"
+        }
+      },
+      "macro_shibor_quote": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare shibor_quote from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "shibor_quote/shibor_quote.tar.gz",
+          "member": "shibor_quote/data/shibor_quote__trade_date={date_c}.parquet"
+        }
+      },
+      "options_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare opt_basic from local tar.gz (key, exchange)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "opt_basic/opt_basic.tar.gz",
+          "member": "opt_basic/data/opt_basic__exchange={symbol}.parquet"
+        }
+      },
+      "options_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare opt_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "opt_daily/opt_daily.tar.gz",
+          "member": "opt_daily/data/opt_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_account": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_account from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_account/stk_account.tar.gz",
+          "member": "stk_account/data/stk_account__none.parquet"
+        }
+      },
+      "stock_adj_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare adj_factor from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "adj_factor/adj_factor.tar.gz",
+          "member": "adj_factor/data/adj_factor__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_ah_comparison": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_ah_comparison from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_ah_comparison/stk_ah_comparison.tar.gz",
+          "member": "stk_ah_comparison/data/stk_ah_comparison__none.parquet"
+        }
+      },
+      "stock_bak_basic": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare bak_basic from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "bak_basic/bak_basic.tar.gz",
+          "member": "bak_basic/data/bak_basic__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_bak_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare bak_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "bak_daily/bak_daily.tar.gz",
+          "member": "bak_daily/data/bak_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_bc_bestotcqt": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare bc_bestotcqt from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "bc_bestotcqt/bc_bestotcqt.tar.gz",
+          "member": "bc_bestotcqt/data/bc_bestotcqt__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_bc_otcqt": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare bc_otcqt from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "bc_otcqt/bc_otcqt.tar.gz",
+          "member": "bc_otcqt/data/bc_otcqt__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_block_trade": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare block_trade from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "block_trade/block_trade.tar.gz",
+          "member": "block_trade/data/block_trade__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_bond_blk": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare bond_blk from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "bond_blk/bond_blk.tar.gz",
+          "member": "bond_blk/data/bond_blk__none.parquet"
+        }
+      },
+      "stock_bond_blk_detail": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare bond_blk_detail from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "bond_blk_detail/bond_blk_detail.tar.gz",
+          "member": "bond_blk_detail/data/bond_blk_detail__none.parquet"
+        }
+      },
+      "stock_broker_recommend": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare broker_recommend from local tar.gz (key, month)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "broker_recommend/broker_recommend.tar.gz",
+          "member": "broker_recommend/data/broker_recommend__month={symbol}.parquet"
+        }
+      },
+      "stock_bse_mapping": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare bse_mapping from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "bse_mapping/bse_mapping.tar.gz",
+          "member": "bse_mapping/data/bse_mapping__none.parquet"
+        }
+      },
+      "stock_cb_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cb_basic from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cb_basic/cb_basic.tar.gz",
+          "member": "cb_basic/data/cb_basic__all.parquet"
+        }
+      },
+      "stock_cb_call": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cb_call from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cb_call/cb_call.tar.gz",
+          "member": "cb_call/data/cb_call__all.parquet"
+        }
+      },
+      "stock_cb_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare cb_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cb_daily/cb_daily.tar.gz",
+          "member": "cb_daily/data/cb_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_cb_factor_pro": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cb_factor_pro from local tar.gz (static, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cb_factor_pro/cb_factor_pro.tar.gz",
+          "member": "cb_factor_pro/data/cb_factor_pro__trade_date.parquet"
+        }
+      },
+      "stock_cb_issue": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cb_issue from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cb_issue/cb_issue.tar.gz",
+          "member": "cb_issue/data/cb_issue__all.parquet"
+        }
+      },
+      "stock_cb_rate": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cb_rate from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cb_rate/cb_rate.tar.gz",
+          "member": "cb_rate/data/cb_rate__none.parquet"
+        }
+      },
+      "stock_cb_share": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare cb_share from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cb_share/cb_share.tar.gz",
+          "member": "cb_share/data/cb_share__none.parquet"
+        }
+      },
+      "stock_ccass_hold": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare ccass_hold from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ccass_hold/ccass_hold.tar.gz",
+          "member": "ccass_hold/data/ccass_hold__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_ci_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare ci_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ci_daily/ci_daily.tar.gz",
+          "member": "ci_daily/data/ci_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_ci_index_member": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare ci_index_member from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ci_index_member/ci_index_member.tar.gz",
+          "member": "ci_index_member/data/ci_index_member__none.parquet"
+        }
+      },
+      "stock_cyq_chips": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare cyq_chips from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cyq_chips/cyq_chips.tar.gz",
+          "member": "cyq_chips/data/cyq_chips__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_cyq_perf": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare cyq_perf from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cyq_perf/cyq_perf.tar.gz",
+          "member": "cyq_perf/data/cyq_perf__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "daily/daily.tar.gz",
+          "member": "daily/data/daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_dc_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare dc_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "dc_daily/dc_daily.tar.gz",
+          "member": "dc_daily/data/dc_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_dc_hot": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare dc_hot from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "dc_hot/dc_hot.tar.gz",
+          "member": "dc_hot/data/dc_hot__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_dc_index": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare dc_index from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "dc_index/dc_index.tar.gz",
+          "member": "dc_index/data/dc_index__all.parquet"
+        }
+      },
+      "stock_dc_member": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare dc_member from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "dc_member/dc_member.tar.gz",
+          "member": "dc_member/data/dc_member__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_disclosure_date": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare disclosure_date from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "disclosure_date/disclosure_date.tar.gz",
+          "member": "disclosure_date/data/disclosure_date__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_dividend": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare dividend from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "dividend/dividend.tar.gz",
+          "member": "dividend/data/dividend__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_etf_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare etf_basic from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "etf_basic/etf_basic.tar.gz",
+          "member": "etf_basic/data/etf_basic__none.parquet"
+        }
+      },
+      "stock_etf_index": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare etf_index from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "etf_index/etf_index.tar.gz",
+          "member": "etf_index/data/etf_index__none.parquet"
+        }
+      },
+      "stock_etf_share_size": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare etf_share_size from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "etf_share_size/etf_share_size.tar.gz",
+          "member": "etf_share_size/data/etf_share_size__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_express_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare express from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "express/express.tar.gz",
+          "member": "express/data/express__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_factor": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare stk_factor from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_factor/stk_factor.tar.gz",
+          "member": "stk_factor/data/stk_factor__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_factor_pro": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_factor_pro from local tar.gz (static, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_factor_pro/stk_factor_pro.tar.gz",
+          "member": "stk_factor_pro/data/stk_factor_pro__trade_date.parquet"
+        }
+      },
+      "stock_finance_audit_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fina_audit from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fina_audit/fina_audit.tar.gz",
+          "member": "fina_audit/data/fina_audit__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_finance_balance_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare balancesheet from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "balancesheet/balancesheet.tar.gz",
+          "member": "balancesheet/data/balancesheet__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_finance_cashflow_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare cashflow from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "cashflow/cashflow.tar.gz",
+          "member": "cashflow/data/cashflow__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_finance_income_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare income from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "income/income.tar.gz",
+          "member": "income/data/income__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_finance_indicator_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fina_indicator from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fina_indicator/fina_indicator.tar.gz",
+          "member": "fina_indicator/data/fina_indicator__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_finance_mainbz_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fina_mainbz from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fina_mainbz/fina_mainbz.tar.gz",
+          "member": "fina_mainbz/data/fina_mainbz__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_finance_mainbz_vip_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare fina_mainbz_vip from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fina_mainbz_vip/fina_mainbz_vip.tar.gz",
+          "member": "fina_mainbz_vip/data/fina_mainbz_vip__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_forecast_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare forecast from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "forecast/forecast.tar.gz",
+          "member": "forecast/data/forecast__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_ft_limit": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare ft_limit from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ft_limit/ft_limit.tar.gz",
+          "member": "ft_limit/data/ft_limit__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_fundamentals_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare daily_basic from local tar.gz (date, trade_date; archive contents currently corrupt)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "daily_basic/daily_basic.tar.gz",
+          "member": "daily_basic/data/daily_basic__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_fx_daily": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare fx_daily from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fx_daily/fx_daily.tar.gz",
+          "member": "fx_daily/data/fx_daily__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_fx_obasic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare fx_obasic from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "fx_obasic/fx_obasic.tar.gz",
+          "member": "fx_obasic/data/fx_obasic__all.parquet"
+        }
+      },
+      "stock_ggt_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare ggt_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ggt_daily/ggt_daily.tar.gz",
+          "member": "ggt_daily/data/ggt_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_ggt_top10": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare ggt_top10 from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ggt_top10/ggt_top10.tar.gz",
+          "member": "ggt_top10/data/ggt_top10__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_gz_index": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare gz_index from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "gz_index/gz_index.tar.gz",
+          "member": "gz_index/data/gz_index__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_hk_balancesheet": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare hk_balancesheet from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_balancesheet/hk_balancesheet.tar.gz",
+          "member": "hk_balancesheet/data/hk_balancesheet__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_hk_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare hk_basic from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_basic/hk_basic.tar.gz",
+          "member": "hk_basic/data/hk_basic__all.parquet"
+        }
+      },
+      "stock_hk_cashflow": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare hk_cashflow from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_cashflow/hk_cashflow.tar.gz",
+          "member": "hk_cashflow/data/hk_cashflow__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_hk_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare hk_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_daily/hk_daily.tar.gz",
+          "member": "hk_daily/data/hk_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_hk_daily_adj": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare hk_daily_adj from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_daily_adj/hk_daily_adj.tar.gz",
+          "member": "hk_daily_adj/data/hk_daily_adj__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_hk_fina_indicator": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare hk_fina_indicator from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_fina_indicator/hk_fina_indicator.tar.gz",
+          "member": "hk_fina_indicator/data/hk_fina_indicator__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_hk_hold": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare hk_hold from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_hold/hk_hold.tar.gz",
+          "member": "hk_hold/data/hk_hold__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_hk_income": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare hk_income from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_income/hk_income.tar.gz",
+          "member": "hk_income/data/hk_income__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_hk_mins": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare hk_mins from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_mins/hk_mins.tar.gz",
+          "member": "hk_mins/data/hk_mins__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_hk_tradecal": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare hk_tradecal from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hk_tradecal/hk_tradecal.tar.gz",
+          "member": "hk_tradecal/data/hk_tradecal__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_hm_detail": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare hm_detail from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hm_detail/hm_detail.tar.gz",
+          "member": "hm_detail/data/hm_detail__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_hm_list": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare hm_list from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hm_list/hm_list.tar.gz",
+          "member": "hm_list/data/hm_list__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_holdernumber": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare stk_holdernumber from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_holdernumber/stk_holdernumber.tar.gz",
+          "member": "stk_holdernumber/data/stk_holdernumber__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_holdertrade": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_holdertrade from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_holdertrade/stk_holdertrade.tar.gz",
+          "member": "stk_holdertrade/data/stk_holdertrade__none.parquet"
+        }
+      },
+      "stock_hsgt_top10": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare hsgt_top10 from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "hsgt_top10/hsgt_top10.tar.gz",
+          "member": "hsgt_top10/data/hsgt_top10__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_idx_factor_pro": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare idx_factor_pro from local tar.gz (static, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "idx_factor_pro/idx_factor_pro.tar.gz",
+          "member": "idx_factor_pro/data/idx_factor_pro__trade_date.parquet"
+        }
+      },
+      "stock_index_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare index_basic from local tar.gz (key, market)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_basic/index_basic.tar.gz",
+          "member": "index_basic/data/index_basic__market={symbol}.parquet"
+        }
+      },
+      "stock_index_basic_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare index_dailybasic from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_dailybasic/index_dailybasic.tar.gz",
+          "member": "index_dailybasic/data/index_dailybasic__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_index_classify": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare index_classify from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_classify/index_classify.tar.gz",
+          "member": "index_classify/data/index_classify__all.parquet"
+        }
+      },
+      "stock_index_global": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare index_global from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_global/index_global.tar.gz",
+          "member": "index_global/data/index_global__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_index_hist": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare index_daily from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_daily/index_daily.tar.gz",
+          "member": "index_daily/data/index_daily__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_index_member": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare index_member from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_member/index_member.tar.gz",
+          "member": "index_member/data/index_member__all.parquet"
+        }
+      },
+      "stock_index_member_all": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare index_member_all from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_member_all/index_member_all.tar.gz",
+          "member": "index_member_all/data/index_member_all__all.parquet"
+        }
+      },
+      "stock_index_monthly": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare index_monthly from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_monthly/index_monthly.tar.gz",
+          "member": "index_monthly/data/index_monthly__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_index_weekly": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare index_weekly from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_weekly/index_weekly.tar.gz",
+          "member": "index_weekly/data/index_weekly__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_index_weight": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare index_weight from local tar.gz (key, index_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "index_weight/index_weight.tar.gz",
+          "member": "index_weight/data/index_weight__index_code={symbol}.parquet"
+        }
+      },
+      "stock_kpl_concept_cons": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare kpl_concept_cons from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "kpl_concept_cons/kpl_concept_cons.tar.gz",
+          "member": "kpl_concept_cons/data/kpl_concept_cons__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_kpl_list": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare kpl_list from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "kpl_list/kpl_list.tar.gz",
+          "member": "kpl_list/data/kpl_list__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_limit_cpt_list": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare limit_cpt_list from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "limit_cpt_list/limit_cpt_list.tar.gz",
+          "member": "limit_cpt_list/data/limit_cpt_list__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_limit_daily": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare stk_limit from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_limit/stk_limit.tar.gz",
+          "member": "stk_limit/data/stk_limit__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_limit_list_d": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare limit_list_d from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "limit_list_d/limit_list_d.tar.gz",
+          "member": "limit_list_d/data/limit_list_d__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_limit_list_ths": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare limit_list_ths from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "limit_list_ths/limit_list_ths.tar.gz",
+          "member": "limit_list_ths/data/limit_list_ths__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_limit_step": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare limit_step from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "limit_step/limit_step.tar.gz",
+          "member": "limit_step/data/limit_step__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_major_news": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare major_news from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "major_news/major_news.tar.gz",
+          "member": "major_news/data/major_news__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_managers": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_managers from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_managers/stk_managers.tar.gz",
+          "member": "stk_managers/data/stk_managers__none.parquet"
+        }
+      },
+      "stock_margin": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare margin from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "margin/margin.tar.gz",
+          "member": "margin/data/margin__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_margin_detail": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare margin_detail from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "margin_detail/margin_detail.tar.gz",
+          "member": "margin_detail/data/margin_detail__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_margin_secs": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare margin_secs from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "margin_secs/margin_secs.tar.gz",
+          "member": "margin_secs/data/margin_secs__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_market_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare daily_info from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "daily_info/daily_info.tar.gz",
+          "member": "daily_info/data/daily_info__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_moneyflow": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare moneyflow from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "moneyflow/moneyflow.tar.gz",
+          "member": "moneyflow/data/moneyflow__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_moneyflow_cnt_ths": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare moneyflow_cnt_ths from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "moneyflow_cnt_ths/moneyflow_cnt_ths.tar.gz",
+          "member": "moneyflow_cnt_ths/data/moneyflow_cnt_ths__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_moneyflow_dc": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare moneyflow_dc from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "moneyflow_dc/moneyflow_dc.tar.gz",
+          "member": "moneyflow_dc/data/moneyflow_dc__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_moneyflow_hsgt": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare moneyflow_hsgt from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "moneyflow_hsgt/moneyflow_hsgt.tar.gz",
+          "member": "moneyflow_hsgt/data/moneyflow_hsgt__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_moneyflow_ind_dc": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare moneyflow_ind_dc from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "moneyflow_ind_dc/moneyflow_ind_dc.tar.gz",
+          "member": "moneyflow_ind_dc/data/moneyflow_ind_dc__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_moneyflow_ind_ths": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare moneyflow_ind_ths from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "moneyflow_ind_ths/moneyflow_ind_ths.tar.gz",
+          "member": "moneyflow_ind_ths/data/moneyflow_ind_ths__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_moneyflow_mkt_dc": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare moneyflow_mkt_dc from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "moneyflow_mkt_dc/moneyflow_mkt_dc.tar.gz",
+          "member": "moneyflow_mkt_dc/data/moneyflow_mkt_dc__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_moneyflow_ths": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare moneyflow_ths from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "moneyflow_ths/moneyflow_ths.tar.gz",
+          "member": "moneyflow_ths/data/moneyflow_ths__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_monthly": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare monthly from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "monthly/monthly.tar.gz",
+          "member": "monthly/data/monthly__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_namechange": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare namechange from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "namechange/namechange.tar.gz",
+          "member": "namechange/data/namechange__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_new_share": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare new_share from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "new_share/new_share.tar.gz",
+          "member": "new_share/data/new_share__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_nineturn": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_nineturn from local tar.gz (static, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_nineturn/stk_nineturn.tar.gz",
+          "member": "stk_nineturn/data/stk_nineturn__trade_date.parquet"
+        }
+      },
+      "stock_pledge_detail": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare pledge_detail from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "pledge_detail/pledge_detail.tar.gz",
+          "member": "pledge_detail/data/pledge_detail__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_pledge_stat": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare pledge_stat from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "pledge_stat/pledge_stat.tar.gz",
+          "member": "pledge_stat/data/pledge_stat__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_report_rc": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare report_rc from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "report_rc/report_rc.tar.gz",
+          "member": "report_rc/data/report_rc__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_repurchase": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare repurchase from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "repurchase/repurchase.tar.gz",
+          "member": "repurchase/data/repurchase__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_rewards": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_rewards from local tar.gz (static, ts_code_stock)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_rewards/stk_rewards.tar.gz",
+          "member": "stk_rewards/data/stk_rewards__ts_code_stock.parquet"
+        }
+      },
+      "stock_rt_min": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare rt_min from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "rt_min/rt_min.tar.gz",
+          "member": "rt_min/data/rt_min__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_sf_month": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare sf_month from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "sf_month/sf_month.tar.gz",
+          "member": "sf_month/data/sf_month__all.parquet"
+        }
+      },
+      "stock_share_float": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare share_float from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "share_float/share_float.tar.gz",
+          "member": "share_float/data/share_float__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_slb_len": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare slb_len from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "slb_len/slb_len.tar.gz",
+          "member": "slb_len/data/slb_len__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_slb_len_mm": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare slb_len_mm from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "slb_len_mm/slb_len_mm.tar.gz",
+          "member": "slb_len_mm/data/slb_len_mm__none.parquet"
+        }
+      },
+      "stock_slb_sec": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare slb_sec from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "slb_sec/slb_sec.tar.gz",
+          "member": "slb_sec/data/slb_sec__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_slb_sec_detail": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare slb_sec_detail from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "slb_sec_detail/slb_sec_detail.tar.gz",
+          "member": "slb_sec_detail/data/slb_sec_detail__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_st": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare stock_st from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stock_st/stock_st.tar.gz",
+          "member": "stock_st/data/stock_st__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_st_snapshot": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare st from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "st/st.tar.gz",
+          "member": "st/data/st__all.parquet"
+        }
+      },
+      "stock_stock_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stock_basic from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stock_basic/stock_basic.tar.gz",
+          "member": "stock_basic/data/stock_basic__all.parquet"
+        }
+      },
+      "stock_stock_company": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare stock_company from local tar.gz (key, exchange)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stock_company/stock_company.tar.gz",
+          "member": "stock_company/data/stock_company__exchange={symbol}.parquet"
+        }
+      },
+      "stock_stock_hsgt": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare stock_hsgt from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stock_hsgt/stock_hsgt.tar.gz",
+          "member": "stock_hsgt/data/stock_hsgt__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_surv": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_surv from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_surv/stk_surv.tar.gz",
+          "member": "stk_surv/data/stk_surv__none.parquet"
+        }
+      },
+      "stock_suspend_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare suspend_d from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "suspend_d/suspend_d.tar.gz",
+          "member": "suspend_d/data/suspend_d__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_sw_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare sw_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "sw_daily/sw_daily.tar.gz",
+          "member": "sw_daily/data/sw_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_sz_daily_info": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare sz_daily_info from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "sz_daily_info/sz_daily_info.tar.gz",
+          "member": "sz_daily_info/data/sz_daily_info__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_tdx_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare tdx_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "tdx_daily/tdx_daily.tar.gz",
+          "member": "tdx_daily/data/tdx_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_tdx_index": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare tdx_index from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "tdx_index/tdx_index.tar.gz",
+          "member": "tdx_index/data/tdx_index__none.parquet"
+        }
+      },
+      "stock_tdx_member": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare tdx_member from local tar.gz (static, none)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "tdx_member/tdx_member.tar.gz",
+          "member": "tdx_member/data/tdx_member__none.parquet"
+        }
+      },
+      "stock_ths_daily": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare ths_daily from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ths_daily/ths_daily.tar.gz",
+          "member": "ths_daily/data/ths_daily__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_ths_hot": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare ths_hot from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ths_hot/ths_hot.tar.gz",
+          "member": "ths_hot/data/ths_hot__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_ths_index": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare ths_index from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ths_index/ths_index.tar.gz",
+          "member": "ths_index/data/ths_index__all.parquet"
+        }
+      },
+      "stock_ths_member": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare ths_member from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "ths_member/ths_member.tar.gz",
+          "member": "ths_member/data/ths_member__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_top10_floatholders": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare top10_floatholders from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "top10_floatholders/top10_floatholders.tar.gz",
+          "member": "top10_floatholders/data/top10_floatholders__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_top10_holders": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare top10_holders from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "top10_holders/top10_holders.tar.gz",
+          "member": "top10_holders/data/top10_holders__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_top_inst": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare top_inst from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "top_inst/top_inst.tar.gz",
+          "member": "top_inst/data/top_inst__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_top_list": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare top_list from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "top_list/top_list.tar.gz",
+          "member": "top_list/data/top_list__trade_date={date_c}.parquet"
+        }
+      },
+      "stock_trade_cal": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare trade_cal from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "trade_cal/trade_cal.tar.gz",
+          "member": "trade_cal/data/trade_cal__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_us_balancesheet": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare us_balancesheet from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_balancesheet/us_balancesheet.tar.gz",
+          "member": "us_balancesheet/data/us_balancesheet__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_us_basic": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare us_basic from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_basic/us_basic.tar.gz",
+          "member": "us_basic/data/us_basic__all.parquet"
+        }
+      },
+      "stock_us_cashflow": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare us_cashflow from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_cashflow/us_cashflow.tar.gz",
+          "member": "us_cashflow/data/us_cashflow__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_us_daily_adj": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare us_daily_adj from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_daily_adj/us_daily_adj.tar.gz",
+          "member": "us_daily_adj/data/us_daily_adj__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_us_fina_indicator": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare us_fina_indicator from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_fina_indicator/us_fina_indicator.tar.gz",
+          "member": "us_fina_indicator/data/us_fina_indicator__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_us_tbr": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare us_tbr from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_tbr/us_tbr.tar.gz",
+          "member": "us_tbr/data/us_tbr__all.parquet"
+        }
+      },
+      "stock_us_tltr": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare us_tltr from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_tltr/us_tltr.tar.gz",
+          "member": "us_tltr/data/us_tltr__all.parquet"
+        }
+      },
+      "stock_us_tradecal": {
+        "merge": "${this.fetch.defaults.hist}",
+        "path_dir": "{source}/{type}/{start_date_c}_{end_date_c}",
+        "filename": "{start_date_c}",
+        "cli_args": [
+          "start_date",
+          "end_date"
+        ],
+        "help": "Tushare us_tradecal from local tar.gz (range, start_end)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_tradecal/us_tradecal.tar.gz",
+          "member": "us_tradecal/data/us_tradecal__start_date={start_date_c}_end_date={end_date_c}.parquet"
+        },
+        "loop": "",
+        "item_arg": ""
+      },
+      "stock_us_trltr": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare us_trltr from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_trltr/us_trltr.tar.gz",
+          "member": "us_trltr/data/us_trltr__all.parquet"
+        }
+      },
+      "stock_us_trycr": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare us_trycr from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_trycr/us_trycr.tar.gz",
+          "member": "us_trycr/data/us_trycr__all.parquet"
+        }
+      },
+      "stock_us_tycr": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare us_tycr from local tar.gz (static, all)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "us_tycr/us_tycr.tar.gz",
+          "member": "us_tycr/data/us_tycr__all.parquet"
+        }
+      },
+      "stock_week_month_adj": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_week_month_adj from local tar.gz (static, freq_weekly)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_week_month_adj/stk_week_month_adj.tar.gz",
+          "member": "stk_week_month_adj/data/stk_week_month_adj__freq_weekly.parquet"
+        }
+      },
+      "stock_weekly": {
+        "merge": "${this.fetch.defaults.meta}",
+        "path_dir": "{source}/{type}/keys",
+        "filename": "{symbol}",
+        "cli_args": [
+          "symbol"
+        ],
+        "loop": "loop_tufile_keys",
+        "item_arg": "symbol",
+        "help": "Tushare weekly from local tar.gz (key, ts_code)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "weekly/weekly.tar.gz",
+          "member": "weekly/data/weekly__ts_code={symbol}.parquet"
+        }
+      },
+      "stock_weekly_monthly": {
+        "merge": "${this.fetch.defaults.meta}",
+        "help": "Tushare stk_weekly_monthly from local tar.gz (static, freq_weekly)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "stk_weekly_monthly/stk_weekly_monthly.tar.gz",
+          "member": "stk_weekly_monthly/data/stk_weekly_monthly__freq_weekly.parquet"
+        }
+      },
+      "stock_wz_index": {
+        "merge": "${this.fetch.defaults.daily}",
+        "help": "Tushare wz_index from local tar.gz (date, trade_date)",
+        "api": "parquet_in_tar",
+        "kwargs": {
+          "archive": "wz_index/wz_index.tar.gz",
+          "member": "wz_index/data/wz_index__trade_date={date_c}.parquet"
+        }
+      }
+    }
+  }
+}

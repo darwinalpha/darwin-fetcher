@@ -114,7 +114,7 @@ dfx::batch::symbol_type_for_loop() {  # <loop name> -> darwin-symbols type
 }
 
 # Enumerate the full adapter matrix as
-# "source|type|category|loop|enabled|cli_args|exchange".
+# "source|type|category|loop|enabled|cli_args|exchange|source_enabled".
 # `category` (daily|hist|single|meta|snapshot) and `exchange` come from the
 # config defaults (adapter.json fetch.defaults.*); match_types carries both
 # through so the executor can filter by --cat and expand dates by the row's
@@ -132,11 +132,12 @@ for source in config.sources():
     for ftype in config.list_types(source):
         cfg = config.type_config(source, ftype) or {}
         enabled = bool(cfg.get("enabled", True))
+        source_enabled = config.source_enabled(source)
         category = cfg.get("category", "") or ""
         loop = cfg.get("loop", "") or ""
         cli_args = ",".join(cfg.get("cli_args") or [])
         exchange = cfg.get("exchange", "") or ""
-        print(f"{source}|{ftype}|{category}|{loop}|{int(enabled)}|{cli_args}|{exchange}")
+        print(f"{source}|{ftype}|{category}|{loop}|{int(enabled)}|{cli_args}|{exchange}|{int(source_enabled)}")
 PYEOF
 }
 
@@ -630,8 +631,9 @@ dfx::batch::expand() {
     local -A __want=()
     local __line __s __t __c __l __e __cli __ex __cal
     for __line in "${__rows[@]}"; do
-      IFS='|' read -r __s __t __c __l __e __cli __ex <<< "$__line"
+      IFS='|' read -r __s __t __c __l __e __cli __ex __src_enabled <<< "$__line"
       [ "$__e" = "1" ] || continue
+      [ "$__src_enabled" = "1" ] || continue
       [ "$__c" = "hist" ] && continue
       dfx::batch::calendar_for_exchange_into __cal "$__ex" "$__t" "$explicit" "$calendar"
       __want["$__cal"]=1
@@ -641,7 +643,7 @@ dfx::batch::expand() {
   fi
 
   for __line in "${__rows[@]}"; do
-    IFS='|' read -r src ftype category loop enabled cli_args exchange <<< "$__line"
+    IFS='|' read -r src ftype category loop enabled cli_args exchange source_enabled <<< "$__line"
     [ -n "$src" ] || continue
     dfx::batch::comma_has "$source_spec" "$src" || continue
     dfx::batch::comma_rejects "$no_source" "$src" || continue
@@ -649,6 +651,14 @@ dfx::batch::expand() {
     dfx::batch::comma_rejects "$no_types" "$ftype" || continue
     dfx::batch::comma_has "$cat_spec" "$category" || continue
     dfx::batch::comma_rejects "$no_cat" "$category" || continue
+    if [ "$source_enabled" != "1" ]; then
+      local explicit_source=0
+      [ -n "$source_spec" ] && dfx::batch::comma_has "$source_spec" "$src" && explicit_source=1
+      if [ "$explicit_source" -ne 1 ]; then
+        dfx::log "SKIP-SOURCE $src: disabled (use --source $src to activate)"
+        continue
+      fi
+    fi
     if [ "$enabled" != "1" ]; then
       dfx::log "SKIP-TYPE $ftype: disabled"
       continue

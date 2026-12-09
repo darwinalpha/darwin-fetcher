@@ -1,5 +1,6 @@
 {
   "mount": "adapter",
+  "enabled": true,
   "auth": {
     "type": "none",
     "required": false

@@ -347,3 +347,31 @@ class TestCleanEvents:
         r = run(self.WRAPPER, "--fetch-done", done.relative_to(tmp_path).as_posix(),
                 "--root", tmp_path.as_posix(), env=env)
         assert r.returncode == 0 and "EVENT" not in r.stderr
+
+
+class TestCleanRunReplay:
+    """clean_wrapper.sh --run replays the clean checkpoint's cmd array."""
+
+    WRAPPER = SCRIPTS / "clean_wrapper.sh"
+
+    def _clean_done(self, tmp_path, env):
+        done = write_fixture(tmp_path)
+        rel = done.relative_to(tmp_path).as_posix()
+        r = run(self.WRAPPER, "--fetch-done", rel, "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        return tmp_path / "data/done/clean/baostock/stock_daily/20261127/done.20261127.json"
+
+    def test_run_replays_clean_unit(self, tmp_path, env):
+        path = self._clean_done(tmp_path, env)
+        r = run(self.WRAPPER, "--run", path.as_posix(), "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert "WRAPPER_RESULT\t0\tdone.\t" in r.stdout
+        calls = (tmp_path / ".stub_clean_calls").read_text(encoding="utf-8").splitlines()
+        assert len(calls) == 2
+
+    def test_run_fetch_record_cleans_directly(self, tmp_path, env):
+        fetch_done = write_fixture(tmp_path)
+        r = run(self.WRAPPER, "--run", fetch_done.as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert "WRAPPER_RESULT\t0\tdone.\t" in r.stdout

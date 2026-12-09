@@ -18,6 +18,7 @@ from .fuyao import FuyaoAdapter
 from .massive import MassiveAdapter
 from .ohlcvault import OhlcvaultAdapter
 from .tickflow import TickflowAdapter
+from .tufile import TufileAdapter
 from .tushare import TushareAdapter
 from .yfinance import YfinanceAdapter
 from .zzshare import ZzshareAdapter
@@ -30,6 +31,7 @@ __all__ = [
     "MassiveAdapter",
     "OhlcvaultAdapter",
     "TickflowAdapter",
+    "TufileAdapter",
     "TushareAdapter",
     "YfinanceAdapter",
     "ZzshareAdapter",

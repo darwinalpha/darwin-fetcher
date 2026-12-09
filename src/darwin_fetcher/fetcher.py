@@ -37,38 +37,27 @@ from .request import build_request, normalize_params
 LOG = get_logger(__name__)
 
 
+def _adapter_class_name(source: str) -> str:
+    """Resolve ``source`` to its adapter class by naming convention."""
+    parts = [part for part in str(source).lower().split("_") if part]
+    return "".join(part[:1].upper() + part[1:] for part in parts) + "Adapter"
+
+
 def _register_adapters(manager: "AdapterManager") -> None:
-    """Register this project's adapters with the darwin-collector engine.
+    """Register adapters for every configured source.
 
-    Imported here, not at module scope: this module backs both the fetch run
-    and the ``--resolve-paths`` fast path, and a path resolution must not pay
-    for pandas, darwin-collector or ten vendor SDKs (~2.4s per unit process).
+    Imports stay inside this function: the module also backs the
+    ``--resolve-paths`` fast path, which must not pay for pandas,
+    darwin-collector or vendor SDKs (~2.4s per unit process). The source list
+    comes from ``fetcher.json``, so adding a source needs no edit here.
     """
-    from darwin_collector import AdapterManager
+    import importlib
 
-    from .adapters import (
-        BaostockAdapter,
-        FinzdataAdapter,
-        FtshareAdapter,
-        FuyaoAdapter,
-        MassiveAdapter,
-        OhlcvaultAdapter,
-        TickflowAdapter,
-        TushareAdapter,
-        YfinanceAdapter,
-        ZzshareAdapter,
-    )
-
-    manager.register("baostock", BaostockAdapter)
-    manager.register("massive", MassiveAdapter)
-    manager.register("finzdata", FinzdataAdapter)
-    manager.register("yfinance", YfinanceAdapter)
-    manager.register("tushare", TushareAdapter)
-    manager.register("ohlcvault", OhlcvaultAdapter)
-    manager.register("tickflow", TickflowAdapter)
-    manager.register("ftshare", FtshareAdapter)
-    manager.register("zzshare", ZzshareAdapter)
-    manager.register("fuyao", FuyaoAdapter)
+    for raw in config.sources():
+        source = str(raw).lower()
+        module = importlib.import_module(f".adapters.{source}", __package__)
+        adapter_class = getattr(module, _adapter_class_name(source))
+        manager.register(source, adapter_class)
 
 
 def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:

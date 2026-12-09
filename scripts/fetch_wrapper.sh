@@ -17,6 +17,8 @@
 #                    [--root DIR] [--overwrite] [--dry-run] [--csv]
 #   fetch_wrapper.sh --source tushare --type stock_hist --symbol 600000.SH \
 #                    --start-date 2026-01-01 --end-date 2026-01-31 [--root DIR]
+#   fetch_wrapper.sh --run data/done/fetch/{src}/{type}/{dk}/done.{fn}.json
+#                    [--root DIR] [--dry-run] [--csv]
 #
 # Exit codes (python protocol passthrough):
 #   0 ok | 5 skipped | 6 already processed (checkpoint hit or idempotent
@@ -50,11 +52,54 @@ usage: fetch_wrapper.sh --source SRC --type TYPE [--date DATE |
          --date DATE --symbol SY |
          --date DATE --board-code BK]
          [--root DIR] [--overwrite] [--dry-run] [--csv]
+       fetch_wrapper.sh --run DONE_FILE [--root DIR] [--dry-run] [--csv]
 EOF
 }
 
 SOURCE=""; FTYPE=""; DATE=""; SYMBOL=""; START=""; END=""; BOARD=""
 ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; PLAN=""; PLAN_ITEM=""
+
+# --run <done-file>: replay the exact wrapper argv stored in the checkpoint.
+# Handled before dfx::cli so the replayed --source/--type/--date/... are parsed
+# by the normal path below (one code path, identical checkpoint semantics).
+# --overwrite is injected by the helper so the unit really re-runs.
+RUN_RECORD=""; RUN_ROOT=""
+_dfx_run_idx=0
+for _dfx_arg in "$@"; do
+  if [ "$_dfx_arg" = "--run" ]; then
+    _dfx_run_idx=$((_dfx_run_idx + 1))
+    continue
+  fi
+  if [ "$_dfx_run_idx" -gt 0 ]; then
+    if [ -z "$RUN_RECORD" ]; then RUN_RECORD="$_dfx_arg"; fi
+    _dfx_run_idx=0
+  fi
+done
+if [ -n "$RUN_RECORD" ]; then
+  # Extract --root from the original argv (replayed --root is overridden).
+  _dfx_prev=""
+  for _dfx_arg in "$@"; do
+    if [ "$_dfx_prev" = "--root" ]; then RUN_ROOT="$_dfx_arg"; fi
+    _dfx_prev="$_dfx_arg"
+  done
+  mapfile -t REPLAY < <(dfx::done::replay_args "$RUN_RECORD" "$RUN_ROOT" fetch_wrapper.sh)
+  if [ "${#REPLAY[@]}" -eq 0 ]; then
+    echo -e "WRAPPER_RESULT\t2\tnone\t-" >&2
+    exit 2
+  fi
+  # Pass through only pass-through flags from the original --run invocation;
+  # the replayed argv carries source/type/date/etc. and --overwrite.
+  EXTRA=()
+  _dfx_prev=""
+  for _dfx_arg in "$@"; do
+    case "$_dfx_arg" in
+      --dry-run|--csv) EXTRA+=("$_dfx_arg") ;;
+    esac
+    if [ "$_dfx_prev" = "--root" ]; then EXTRA+=(--root "$_dfx_arg"); fi
+    _dfx_prev="$_dfx_arg"
+  done
+  exec bash "$ORIG_SCRIPT" "${REPLAY[@]}" "${EXTRA[@]}"
+fi
 
 dfx::cli::begin fetch_wrapper
 dfx::cli::value fetch_wrapper source --into SOURCE --help 'Data source'

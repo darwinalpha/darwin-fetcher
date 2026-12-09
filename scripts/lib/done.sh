@@ -130,6 +130,69 @@ dfx::done::base_path() {
   printf '%s/%s/%s/%s' "$(dfx::path::join "$1" "$DFX_DONE_DIR")" "$2" "$3" "$4"
 }
 
+# ---- --run: replay a done record's original wrapper invocation ------------
+# Rebuild a wrapper's argv from the `cmd` array stored in a done record. Each
+# *_wrapper.sh strips --run before CLI parsing, then re-enters with these args.
+#
+# Rules:
+#   - argv[0] (the script path) is dropped: the caller keeps control of which
+#     wrapper runs, and relative script paths may be stale after a repo move.
+#   - --root is replaced by the caller's --root when given, else kept as-is.
+#   - --overwrite is appended so the replay really re-runs the unit instead of
+#     hitting the checkpoint gate and exiting 6 (idempotent if already there).
+#   - the record path may be cwd-relative while --root differs, so make it
+#     absolute before reading.
+#
+# Echoes argv one element per line (no CLI arg contains a newline).
+# Returns 1 when no usable cmd is stored.
+dfx::done::replay_args() {  # <done-file> [root] [script-name]
+  local record="$1" root="${2:-}" want_script="${3:-}" jq cmd_count i arg prev script
+  case "$record" in
+    /*|[A-Za-z]:[\\/]*) : ;;
+    *)
+      if [ -n "$root" ] && [ -f "$(dfx::path::posix "$root")/$record" ]; then
+        record="$(dfx::path::posix "$root")/$record"
+      else
+        record="$(cd "$(dirname "$record")" && pwd)/$(basename "$record")"
+      fi
+      ;;
+  esac
+  [ -f "$record" ] || return 1
+  dfx::done::load_json || return 1
+  jq="$(dfx::done::jq_bin)"
+  cmd_count="$("$jq" '(.cmd // []) | length' "$record" 2>/dev/null)" || return 1
+  case "$cmd_count" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$cmd_count" -gt 1 ] || return 1
+  if [ -n "$want_script" ]; then
+    script="$("$jq" -r '(.cmd // [])[0] // ""' "$record" 2>/dev/null)"
+    case "${script##*/}" in
+      "$want_script") : ;;
+      *) return 1 ;;
+    esac
+  fi
+  prev=""
+  for ((i = 1; i < cmd_count; i++)); do
+    arg="$("$jq" -r --argjson i "$i" '(.cmd // [])[$i]' "$record" 2>/dev/null)" || return 1
+    if [ "$prev" = "--root" ]; then
+      if [ -n "$root" ]; then
+        arg="$root"
+      else
+        dfx::done::native_path_into arg "$arg"
+      fi
+      # The caller re-enters with `cd "$ROOT"`, which needs the Git Bash POSIX
+      # spelling; the wrapper normalizes back to native for Python itself.
+      declare -F dfx::path::posix >/dev/null 2>&1 && arg="$(dfx::path::posix "$arg")"
+    else
+      dfx::done::native_path_into arg "$arg"
+    fi
+    printf '%s\n' "$arg"
+    prev="$arg"
+  done
+  if [ "$prev" != "--overwrite" ]; then
+    printf '%s\n' "--overwrite"
+  fi
+}
+
 # Read one field from a checkpoint record JSON (not the raw manifest).
 # Echoes the raw JSON value or "".
 dfx::done::record_field() {

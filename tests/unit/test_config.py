@@ -92,7 +92,7 @@ def test_other_args_definitions():
 
 def test_sources():
     assert config.sources() == [
-        "baostock", "tushare", "ohlcvault", "tickflow", "ftshare",
+        "baostock", "tushare", "tufile", "ohlcvault", "tickflow", "ftshare",
         "massive", "finzdata", "yfinance", "zzshare", "fuyao",
     ]
 
@@ -404,7 +404,9 @@ MANUAL_ONLY_TYPES = frozenset({
 
 # What batch expansion can supply for each expansion shape.
 BATCH_SUPPLIED_ARGS = {
-    False: {"date"},                             # cross-section units
+    # Non-loop range units are expanded once from --start-date/--end-date (the
+    # shell's unsatisfied_arg check already supplies both).
+    False: {"date", "start_date", "end_date"},   # cross-section / range units
     True: {"symbol", "start_date", "end_date"},  # loop units
 }
 
@@ -521,7 +523,13 @@ def test_fetch_types_follow_d18_region_after_asset():
     order (stock_adj_hk_hist) must not come back."""
     config.load_config()
     problems = []
+    # tufile mirrors 185 raw Tushare archive APIs. It reuses D18 names where a
+    # market-facing equivalent exists, but fund/futures/options/macro archives
+    # have no D18 asset slot, so their domain-prefixed API names are exempt.
+    naming_exempt_sources = {"tufile"}
     for source in config.sources():
+        if source in naming_exempt_sources:
+            continue
         for ftype in config.list_types(source):
             parsed = _parse_fetch_type(ftype)
             if parsed is None:

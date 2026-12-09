@@ -114,6 +114,17 @@ def sources() -> List[str]:
     return value if isinstance(value, list) else []
 
 
+def source_enabled(source: str) -> bool:
+    """Return whether a source participates in unfiltered batch expansion.
+
+    Opt-in sources declare ``enabled: false`` at source level. The batch layer
+    still activates them when the caller names the source explicitly; a plain
+    CLI call always carries ``--source`` and is therefore unaffected.
+    """
+    value = get_config(f"adapter.{source.lower()}.enabled")
+    return True if value is None else bool(value)
+
+
 def setting(path: str, default: Any = None) -> Any:
     """Read a global setting by dotted path."""
     return get_config(path, default)
@@ -470,6 +481,7 @@ __all__ = [
     "cli_constraints",
     "other_args",
     "sources",
+    "source_enabled",
     "setting",
     "auth_config",
     "clean_type_config",

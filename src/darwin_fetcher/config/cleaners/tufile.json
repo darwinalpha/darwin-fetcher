@@ -1,0 +1,29 @@
+{
+  "mount": "cleaner.tufile",
+  "help": "Tufile fetch type -> clean type mapping (mirrors tushare for the local archive types)",
+  "clean": {
+    "field": {
+      "mapping": {
+        "ts_code": "symbol",
+        "pre_close": "close_adj",
+        "pct_chg": "change_pct",
+        "vol": "volume",
+        "float_mv": "circ_mv",
+        "tr": "turnover_rate"
+      },
+      "transform": {
+        "volume": { "factor": 100 },
+        "amount": { "factor": 1000 },
+        "total_share": { "factor": 10000 },
+        "float_share": { "factor": 10000 },
+        "free_share": { "factor": 10000 },
+        "total_mv": { "factor": 10000 },
+        "circ_mv": { "factor": 10000 }
+      }
+    },
+    "types": {
+      "stock_daily": { "outputs": ["stk_ohlcv"] },
+      "stock_adj_daily": { "outputs": ["stk_adj"] }
+    }
+  }
+}

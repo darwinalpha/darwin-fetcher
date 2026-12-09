@@ -509,7 +509,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
   # Row: source|cat|type|date_args|item_args|exchange|loop. The loop name
   # rides the row, so item expansion never re-reads the adapter config.
   local src cat ftype date_args item_args exchange loop
-  IFS='|' read -r src cat ftype date_args item_args exchange loop <<< "$line"
+  IFS='|' read -r src cat ftype date_args item_args exchange loop _source_enabled <<< "$line"
 
   local outer_cnt=0 date_hit inner_cnt fail_cnt item rc
   local -a items date_specs

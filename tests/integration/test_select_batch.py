@@ -332,3 +332,31 @@ class TestDeriveBatch:
         assert r.returncode == 1, r.stderr
         assert "SUMMARY (derive) total=1 ok=0 skip=0 fail=1" in r.stderr
         assert (root / "data/done/derive/20261123/fail.stk_close.json").is_file()
+
+
+def test_select_wrapper_run_replays_done_record(tmp_path: Path, env: dict) -> None:
+    wrapper = SCRIPTS / "select_wrapper.sh"
+    root_arg = tmp_path.as_posix()
+    r = run(wrapper, "--clean-type", "stk_ohlcv", "--date", "20261127",
+            "--root", root_arg, env=env)
+    assert r.returncode == 0, r.stderr
+    record = tmp_path / "data/done/select/20261127/done.stk_ohlcv.json"
+    assert record.is_file()
+
+    r = run(wrapper, "--run", record.as_posix(), "--root", root_arg, env=env)
+    assert r.returncode == 0, r.stderr
+    assert "WRAPPER_RESULT\t0\tdone.\tstk_ohlcv@20261127" in r.stdout
+
+
+def test_derive_wrapper_run_replays_done_record(tmp_path: Path, env: dict) -> None:
+    wrapper = SCRIPTS / "derive_wrapper.sh"
+    root_arg = tmp_path.as_posix()
+    r = run(wrapper, "--clean-type", "stk_close", "--date", "20261127",
+            "--root", root_arg, env=env)
+    assert r.returncode == 0, r.stderr
+    record = tmp_path / "data/done/derive/20261127/done.stk_close.json"
+    assert record.is_file()
+
+    r = run(wrapper, "--run", record.as_posix(), "--root", root_arg, env=env)
+    assert r.returncode == 0, r.stderr
+    assert "WRAPPER_RESULT\t0\tdone.\tstk_close@20261127" in r.stdout

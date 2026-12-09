@@ -5,19 +5,17 @@
 业务错误码、响应信封、认证头、base_url/timeout 默认值都是「只对一个源成立」的知识，
 所以归消费者侧，也就是本仓库。判据见 darwin-collector `docs/development-guide.cn.md` §3.1。
 
-注册方式对本仓库是统一的（`fetcher.py::_register_adapters`）：
-
-```python
-from darwin_fetcher.adapters import FtshareAdapter
-
-manager.register("ftshare", FtshareAdapter)
-```
+注册方式对本仓库是统一的（`fetcher.py::_register_adapters`）：遍历
+`fetcher.json` 的 `sources`，按约定导入 `darwin_fetcher.adapters.<source>` 并取
+`<CamelCase>Adapter`（如 `tufile` → `TufileAdapter`）。导入发生在函数内部，
+不影响 `--resolve-paths` 快路径；新增源无需改 `fetcher.py`。
 
 ## 1. 一览
 
 | 源 | 模块 | 凭证（`credentials`） | 默认 pagination_mode |
 | --- | --- | --- | --- |
 | tushare | `adapters/tushare.py` | `{"token": ...}` | `FRAMEWORK`（`max_lines` 反向日期） |
+| tufile | `adapters/tufile.py` | 无；目录来自 `TUFILE_DATA_DIR` | `NONE` |
 | ftshare | `adapters/ftshare.py` | `{"api_keys": [...]}` / `{"api_key": ...}` | `ADAPTER`（SDK 内部翻页，可选 `FRAMEWORK` 分块） |
 | tickflow | `adapters/tickflow.py` | `{"token": ...}` | `FRAMEWORK`（`chunk_ms` / `chunk_days`） |
 | baostock | `adapters/baostock.py` | 无 | `NONE` |
@@ -33,6 +31,19 @@ manager.register("ftshare", FtshareAdapter)
 ## 2. 各源的坑
 
 **tushare** — token 含逗号时由基类拆成多 key 并轮换；认证是懒加载，实例可跨采集复用。
+
+**tufile** — 本地文件源，不访问网络。source 级 `enabled: false`，只有显式 `--source tufile`
+的 batch 才激活；数据结构目录由 `TUFILE_DATA_DIR` 提供，无默认值。type 的 `api` 是读取函数
+白名单名（`parquet_file` / `parquet_in_tar`），`kwargs.archive` / `kwargs.member` 相对该目录。
+tar.gz 只读取命中的 member，不落盘解包其他文件。
+
+`tufile` 已按 185 个 Tushare API 全量配置。命名规则：与现有 fetch type 同类的直接复用
+（`daily→stock_daily`、`adj_factor→stock_adj_daily`、`fina_indicator→stock_finance_indicator_hist`
+等）；其余按域加前缀（`fund_*`、`stock_hk_*`、`stock_us_*`、`stock_index_*`、`futures_*`、
+`options_*`、`gold_*`、`macro_*`、`stock_*`）。member 模板按归档分片派生：
+`trade_date={date_c}`（daily）、`ts_code/exchange/…={symbol}`（keyed，需 `--symbols`）、
+`start_date={start_date_c}_end_date={end_date_c}` 或裸日期区间（range）、静态 `all/none/...`（meta）。
+`daily_basic` 的归档当前是 1.6 GB 全零损坏文件，配置按 `trade_date` 预置但不可实际读取。
 
 **ftshare** — SDK 的「数据文件没有可用记录」与 `http 400` 是**空结果**而不是失败（`_EMPTY_DATA_KEYWORDS`），
 否则分页器会把空片当故障。默认 `ADAPTER` 模式只调一次，因为 SDK 的 `fetch_all()` /

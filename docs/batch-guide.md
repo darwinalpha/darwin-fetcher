@@ -32,6 +32,12 @@ bash scripts/fetch_wrapper.sh --source baostock --type stock_daily --date 2026-1
 bash scripts/fetch_wrapper.sh --source tushare --type stock_hist \
     --symbol 600000.SH --start-date 2026-01-01 --end-date 2026-01-31 --root /data
 
+# Replay one unit: read the done record's cmd and rerun it (--overwrite added)
+bash scripts/fetch_wrapper.sh --run data/done/fetch/baostock/stock_daily/20261127/done.20261127.json \
+    --root /data
+# Same for clean/select/derive wrappers:
+bash scripts/clean_wrapper.sh --run data/done/clean/baostock/stock_daily/20261127/done.20261127.json --root /data
+
 # Batch: match every enabled type (across sources; sources in parallel,
 # units serial within each source)
 bash scripts/fetch_batch.sh --start-date 2026-11-25 --end-date 2026-11-27 --root /data

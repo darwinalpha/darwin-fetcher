@@ -28,6 +28,12 @@ bash scripts/fetch_wrapper.sh --source baostock --type stock_daily --date 2026-1
 bash scripts/fetch_wrapper.sh --source tushare --type stock_hist \
     --symbol 600000.SH --start-date 2026-01-01 --end-date 2026-01-31 --root /data
 
+# 重跑一个已完成单元：读取 done 记录里的 cmd 原样重放（自动加 --overwrite）
+bash scripts/fetch_wrapper.sh --run data/done/fetch/baostock/stock_daily/20261127/done.20261127.json \
+    --root /data
+# 同样适用于 clean/select/derive wrapper：
+bash scripts/clean_wrapper.sh --run data/done/clean/baostock/stock_daily/20261127/done.20261127.json --root /data
+
 # 批量：一条命令匹配所有启用的类型（跨源；按源并行、源内串行）
 bash scripts/fetch_batch.sh --start-date 2026-11-25 --end-date 2026-11-27 --root /data
 

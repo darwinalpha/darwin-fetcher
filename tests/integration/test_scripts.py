@@ -2050,3 +2050,89 @@ class TestInterruptNotify:
             text = (SCRIPTS / name).read_text(encoding="utf-8")
             assert "dfx::stats::on_signal INT" in text, name
             assert "dfx::stats::on_signal TERM" in text, name
+
+
+class TestRunReplay:
+    """`*_wrapper.sh --run DONE_FILE` replays the checkpoint's cmd array."""
+
+    WRAPPER = SCRIPTS / "fetch_wrapper.sh"
+
+    def _done_record(self, tmp_path, env):
+        r = run(self.WRAPPER, "--source", "baostock", "--type", "stock_daily",
+                "--date", "2026-11-27", "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        return tmp_path / "data/done/fetch/baostock/stock_daily/20261127/done.20261127.json"
+
+    def test_run_replays_fetch_unit(self, tmp_path, env):
+        record = self._done_record(tmp_path, env)
+        r = run(self.WRAPPER, "--run", record.as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert "WRAPPER_RESULT\t0\tdone.\tbaostock/stock_daily@2026-11-27" in r.stdout
+        # The replay really re-fetched (--overwrite injected), not a gate hit.
+        calls = (tmp_path / ".stub_calls").read_text(encoding="utf-8").splitlines()
+        assert len(calls) == 2
+
+    def test_run_accepts_root_relative_record(self, tmp_path, env):
+        record = self._done_record(tmp_path, env)
+        r = run(self.WRAPPER, "--run", record.relative_to(tmp_path).as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert len((tmp_path / ".stub_calls").read_text(encoding="utf-8").splitlines()) == 2
+
+    def test_run_missing_file_exits_2(self, tmp_path, env):
+        r = run(self.WRAPPER, "--run", (tmp_path / "nope.json").as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 2
+
+    def test_replay_helper_rejects_foreign_wrapper(self, tmp_path, env):
+        record = self._done_record(tmp_path, env)
+        r = run_bash_inline(
+            f'dfx::done::replay_args "{record.as_posix()}" "" "clean_wrapper.sh"',
+            env,
+        )
+        assert r.returncode == 1
+        assert r.stdout.strip() == ""
+
+
+class TestRunReplay:
+    """`*_wrapper.sh --run DONE_FILE` replays the checkpoint's cmd array."""
+
+    WRAPPER = SCRIPTS / "fetch_wrapper.sh"
+
+    def _done_record(self, tmp_path, env):
+        r = run(self.WRAPPER, "--source", "baostock", "--type", "stock_daily",
+                "--date", "2026-11-27", "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        return tmp_path / "data/done/fetch/baostock/stock_daily/20261127/done.20261127.json"
+
+    def test_run_replays_fetch_unit(self, tmp_path, env):
+        record = self._done_record(tmp_path, env)
+        r = run(self.WRAPPER, "--run", record.as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert "WRAPPER_RESULT\t0\tdone.\tbaostock/stock_daily@2026-11-27" in r.stdout
+        # The replay really re-fetched (--overwrite injected), not a gate hit.
+        calls = (tmp_path / ".stub_calls").read_text(encoding="utf-8").splitlines()
+        assert len(calls) == 2
+
+    def test_run_accepts_root_relative_record(self, tmp_path, env):
+        record = self._done_record(tmp_path, env)
+        r = run(self.WRAPPER, "--run", record.relative_to(tmp_path).as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert len((tmp_path / ".stub_calls").read_text(encoding="utf-8").splitlines()) == 2
+
+    def test_run_missing_file_exits_2(self, tmp_path, env):
+        r = run(self.WRAPPER, "--run", (tmp_path / "nope.json").as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 2
+
+    def test_replay_helper_rejects_foreign_wrapper(self, tmp_path, env):
+        record = self._done_record(tmp_path, env)
+        r = run_bash_inline(
+            f'dfx::done::replay_args "{record.as_posix()}" "" "clean_wrapper.sh"',
+            env,
+        )
+        assert r.returncode == 1
+        assert r.stdout.strip() == ""

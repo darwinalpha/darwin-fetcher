@@ -136,8 +136,21 @@ dfx::path::native() {
   esac
 }
 
-# Strip the project root from an absolute configured path, producing the
-# root-relative spelling the scan tiers print and the wrappers consume.
+# Git Bash POSIX form from a native Windows path (D:\x -> /d/x). Needed when a
+# recorded argv is replayed: `cd "D:\x"` fails in bash, while cygpath converts
+# both native and already-POSIX paths idempotently. Pure-shell fallback.
+dfx::path::posix() {
+  local path="$1"
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$path" 2>/dev/null || printf '%s' "$path"
+    return 0
+  fi
+  case "$path" in
+    [A-Za-z]:[\\/]*) printf '/%s/%s' "${path:0:1}" "${path:3}" ;;
+    *) printf '%s' "$path" ;;
+  esac
+}
+
 dfx::path::relative() {
   local root="${1//\\//}" path="${2:-}"
   local r p

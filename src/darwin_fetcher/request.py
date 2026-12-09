@@ -328,7 +328,7 @@ def build_request(
 
     return CollectRequest(
         source=source,
-        method=str(type_config.get("method", "")),
+        method=str(type_config.get("method") or type_config.get("api") or ""),
         params=kwargs,
         credentials=credentials,
         policies=policies,

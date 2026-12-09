@@ -18,6 +18,8 @@
 # Usage:
 #   clean_wrapper.sh --fetch-done data/done/fetch/{src}/{type}/{dk}/done.{fn}.json \
 #                    [--root DIR] [--overwrite] [--dry-run] [--csv]
+#   clean_wrapper.sh --run data/done/clean/{src}/{type}/{dk}/done.{fn}.json \
+#                    [--root DIR] [--dry-run] [--csv]
 #
 # Exit codes (python protocol passthrough):
 #   0 ok | 5 skipped (empty fetch / no mapping) | 6 already fresh |
@@ -65,10 +67,62 @@ usage() {
   cat >&2 <<'EOF'
 usage: clean_wrapper.sh --fetch-done data/done/fetch/{src}/{type}/{dk}/done.{fn}.json
                         [--root DIR] [--overwrite] [--dry-run] [--csv]
+       clean_wrapper.sh --run DONE_FILE [--root DIR] [--dry-run] [--csv]
 EOF
 }
 
 FETCH_DONE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0
+
+# --run <done-file>: replay this wrapper's own recorded argv. The record stores
+# `--fetch-done <fetch-record>`; we re-exec with it plus --overwrite so the unit
+# is really re-cleaned. A fetch done record (no usable cmd for this wrapper)
+# falls back to cleaning that fetch record directly.
+RUN_RECORD=""
+_dfx_run_idx=0
+for _dfx_arg in "$@"; do
+  if [ "$_dfx_arg" = "--run" ]; then
+    _dfx_run_idx=1
+    continue
+  fi
+  if [ "$_dfx_run_idx" -eq 1 ]; then
+    if [ -z "$RUN_RECORD" ]; then RUN_RECORD="$_dfx_arg"; fi
+    _dfx_run_idx=0
+  fi
+done
+if [ -n "$RUN_RECORD" ]; then
+  _dfx_prev=""
+  _dfx_run_root=""
+  EXTRA=()
+  for _dfx_arg in "$@"; do
+    case "$_dfx_arg" in
+      --dry-run|--csv) EXTRA+=("$_dfx_arg") ;;
+      --overwrite) : ;;
+    esac
+    if [ "$_dfx_prev" = "--root" ]; then
+      _dfx_run_root="$_dfx_arg"
+      EXTRA+=(--root "$_dfx_arg")
+    fi
+    _dfx_prev="$_dfx_arg"
+  done
+  mapfile -t REPLAY < <(dfx::done::replay_args "$RUN_RECORD" "$_dfx_run_root" clean_wrapper.sh)
+  if [ "${#REPLAY[@]}" -eq 0 ]; then
+    # A fetch done record has no clean_wrapper cmd (or an old/foreign record).
+    # In that case --run means "clean this fetch record", but only if the file
+    # actually looks like a fetch done record; a foreign wrapper's record is
+    # rejected rather than silently mis-replayed.
+    _dfx_stage="$("$(dfx::done::jq_bin)" -r '.stage // ""' "$RUN_RECORD" 2>/dev/null || true)"
+    if [ "$_dfx_stage" = "fetch" ]; then
+      REPLAY=(--fetch-done "$RUN_RECORD")
+      [ -n "$_dfx_run_root" ] && REPLAY+=(--root "$_dfx_run_root")
+      REPLAY+=(--overwrite)
+    fi
+  fi
+  if [ "${#REPLAY[@]}" -eq 0 ]; then
+    echo -e "WRAPPER_RESULT\t2\tnone\t-" >&2
+    exit 2
+  fi
+  exec bash "$ORIG_SCRIPT" "${REPLAY[@]}" "${EXTRA[@]}"
+fi
 
 dfx::cli::begin clean_wrapper
 dfx::cli::value clean_wrapper fetch-done --into FETCH_DONE --help 'Fetch done record'
@@ -104,6 +158,10 @@ if [ ! -f "$FETCH_DONE_ABS" ]; then
   echo -e "WRAPPER_RESULT\t2\tnone\t-"
   exit 2
 fi
+# The cwd branch above yields a Git Bash POSIX path while ROOT is native on
+# Windows. Normalize before projecting the relative path, otherwise Python
+# resolves "/d/..." as "D:\d\..." and cannot find the fetch record.
+FETCH_DONE_ABS="$(dfx::path::native "$FETCH_DONE_ABS")"
 
 # ---- project the fetch record into clean-unit coordinates ----
 SOURCE="$(dfx::done::record_field "$FETCH_DONE_ABS" source)"
@@ -123,10 +181,7 @@ MANIFEST_BASE="$(basename "$MANIFEST_REL")"
 FILENAME="${MANIFEST_BASE%.parquet.meta.json}"
 UNIT_TAG="${UNIT_TAG:-${SOURCE}/${FTYPE}@${FILENAME}}"
 
-case "$FETCH_DONE_ABS" in
-  "$ROOT"/*) FETCH_DONE_REL="${FETCH_DONE_ABS#"$ROOT"/}" ;;
-  *) FETCH_DONE_REL="$FETCH_DONE_ABS" ;;
-esac
+FETCH_DONE_REL="$(dfx::path::relative "$ROOT" "$FETCH_DONE_ABS")"
 
 CLEAN_BASE="$(dfx::clean::base_path "$ROOT" "$SOURCE" "$FTYPE" "$DATE_KEY")"
 
