@@ -40,6 +40,8 @@ engine emits, so the wrapper and batch tiers are stage-agnostic.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections import deque
 from dataclasses import dataclass, field
@@ -56,9 +58,10 @@ from .constants import (
     EXIT_ERROR,
     EXIT_OK,
 )
-from .errors import ConfigError, FetchError, SkipError
+from .equivalence import df_equal as _df_equal, relative_to_root as _relative_to_root, sort_for_output as _sort_for_output
+from .errors import ConfigError, ExistsError, FetchError, SkipError
 from .logconfig import ensure_business_logging, get_logger
-from .writer import atomic_write_json, hash_data_file
+from .writer import atomic_write_json, hash_data_file, write_parquet_atomic
 
 LOG = get_logger(__name__)
 
@@ -637,17 +640,27 @@ def derive(
                 f"abs>{tol} (abs_max={abs_max})"
             )
 
-    # 7. first-row policy.
+    # 7. first-row policy: drop rows where any lag>0-dependent derived field is NA.
     first_row_policy = str(contract.get("first_row_policy") or "keep_with_flag")
     if first_row_policy == "drop":
-        if "close_prev" in df.columns:
+        lag1_types = {d["clean_type"] for d in deps if d.get("lag", 0) > 0}
+        lag_fields = [
+            fname
+            for fname, expr in formula_map.items()
+            if fname in df.columns
+            and any(
+                m.group(1) in lag1_types
+                for m in _RE_LAG1.finditer(expr)
+            )
+        ]
+        if lag_fields:
             before = len(df)
-            df = df[df["close_prev"].notna()].reset_index(drop=True)
+            df = df.dropna(subset=lag_fields).reset_index(drop=True)
             dropped = before - len(df)
             if dropped > 0:
                 warnings.append(
-                    f"first_row_policy=drop: dropped {dropped} rows (close_prev "
-                    f"missing)"
+                    f"first_row_policy=drop: dropped {dropped} rows "
+                    f"({', '.join(lag_fields)} missing)"
                 )
 
     # 8. keep only contract.output.
@@ -681,12 +694,164 @@ def derive(
     )
 
 
-def _relative_to_root(path: Path, root: Path) -> str:
-    """Render a path relative to the project root when inside it."""
-    try:
-        return path.resolve().relative_to(root).as_posix()
-    except (OSError, ValueError):
-        return path.as_posix()
+def _deps_fingerprint(deps_info: Dict[str, Dict[str, Any]], root: Path) -> str:
+    """sha256 over sorted (key, path, mtime, size) of every dep file.
+
+    The derive analogue of the select input fingerprint (mirrors old-fetch's
+    ``_compute_deps_fingerprint``): it lets the batch tell "a select dependency
+    moved" apart from "nothing changed". Missing dep files weigh in with zeros.
+    """
+    rows = []
+    for key in sorted(deps_info):
+        info = deps_info.get(key) or {}
+        rel = str(info.get("path") or "")
+        stamp = size = 0
+        if rel:
+            path = Path(rel)
+            if not path.is_absolute():
+                path = root / path
+            try:
+                stat = path.stat()
+                stamp, size = int(stat.st_mtime), int(stat.st_size)
+            except OSError:
+                pass
+        rows.append(f"{key}\t{rel}\t{stamp}\t{size}")
+    return hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()
+
+
+def run_derive_unit(
+    *,
+    root: Path,
+    clean_type: str,
+    trade_date: str,
+    select_base: Path,
+    output_path: Path,
+    manifest_path: Path,
+    overwrite: bool,
+    check: bool,
+    no_equivalence_check: bool = False,
+) -> int:
+    """Derive one (derived_clean_type, trade_date) unit. Prints SELECT_RESULT.
+
+    Exceptions propagate to the caller's except-chain, so the exit-code
+    protocol (2 config / 6 exists) is the caller's, not duplicated here.
+    """
+    contract = dict(config.derive_contract(clean_type))
+    contract["clean_type"] = clean_type
+
+    if output_path.exists() and not overwrite and not check:
+        raise ExistsError(f"output already exists: {_relative_to_root(output_path, root)}")
+
+    if check:
+        fields_cfg = contract.get("fields") or {}
+        print(
+            json.dumps(
+                {
+                    "trade_date": trade_date,
+                    "clean_type": clean_type,
+                    "stage": 2,
+                    "is_derived": True,
+                    "output_path": _relative_to_root(output_path, root),
+                    "manifest_path": _relative_to_root(manifest_path, root),
+                    "output_exists": output_path.exists(),
+                    "depends_on": contract.get("depends_on") or [],
+                    "fields_formula": {
+                        name: spec["formula"]
+                        for name, spec in fields_cfg.items()
+                        if isinstance(spec, dict) and spec.get("formula")
+                    },
+                    "expect_zero": {
+                        name: spec["expect_zero"]
+                        for name, spec in fields_cfg.items()
+                        if isinstance(spec, dict) and spec.get("expect_zero")
+                    },
+                    "first_row_policy": str(
+                        contract.get("first_row_policy") or "keep_with_flag"
+                    ),
+                    "on_prev_missing": str(contract.get("on_prev_missing") or "skip"),
+                    "expected_columns": list(contract.get("output") or []),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return EXIT_OK
+
+    dr = derive(contract, trade_date, select_base)
+    fingerprint = _deps_fingerprint(dr.deps_info, root)
+    frame = _sort_for_output(dr.df, contract.get("sort") or {})
+
+    manifest = build_derive_manifest(
+        trade_date=trade_date,
+        clean_type=clean_type,
+        df=frame,
+        deps_info=dr.deps_info,
+        formula_map=dr.formula_map,
+        expect_zero_map=dr.expect_zero_map,
+        first_row_policy=dr.first_row_policy,
+        on_prev_missing=dr.on_prev_missing,
+        consistency=dr.consistency,
+        warnings=dr.warnings,
+    )
+
+    changed = True
+    old_frame: Optional[pd.DataFrame] = None
+    if output_path.exists():
+        try:
+            old_frame = pd.read_parquet(output_path)
+        except Exception as exc:  # noqa: BLE001 - unreadable means "no old"
+            LOG.warning("cannot read existing output (treating as absent): %s", exc)
+            old_frame = None
+
+    if not no_equivalence_check and old_frame is not None and _df_equal(old_frame, frame):
+        changed = False
+        LOG.info(
+            "output unchanged (update suppressed): %s",
+            _relative_to_root(output_path, root),
+        )
+    else:
+        write_parquet_atomic(frame, output_path)
+        atomic_write_json(manifest_path, manifest)
+
+    data_hash, data_size = (
+        hash_data_file(output_path) if output_path.exists() else ("", 0)
+    )
+
+    outputs = [
+        {
+            "clean_type": clean_type,
+            "path": _relative_to_root(output_path, root),
+            "manifest_path": _relative_to_root(manifest_path, root),
+            "rows": int(len(frame)),
+            "columns": list(frame.columns),
+            "changed": changed,
+            "empty": bool(frame.empty),
+            "data_hash": data_hash,
+            "data_size_bytes": data_size,
+            "input_fingerprint": fingerprint,
+            "stage": 2,
+        }
+    ]
+
+    print(
+        "\t".join(
+            [
+                SELECT_RESULT_MARKER,
+                str(EXIT_OK),
+                f"{clean_type}@{trade_date}",
+                json.dumps(outputs, ensure_ascii=False),
+            ]
+        )
+    )
+    LOG.info(
+        "derive %s@%s: rows=%d changed=%s deps=%d",
+        clean_type,
+        trade_date,
+        len(frame),
+        changed,
+        len(dr.deps_info),
+    )
+    return EXIT_OK
 
 
 def build_derive_manifest(
@@ -730,6 +895,7 @@ __all__ = [
     "evaluate_formula",
     "topo_sort_fields",
     "derive",
+    "run_derive_unit",
     "build_derive_manifest",
     "SELECT_RESULT_MARKER",
 ]

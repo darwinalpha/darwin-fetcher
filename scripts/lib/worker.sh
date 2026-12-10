@@ -20,19 +20,9 @@ if [ -n "${_DFX_WORKER_LOADED:-}" ]; then
 fi
 _DFX_WORKER_LOADED=1
 
-# Locate darwin-shell's share directory. An explicit DARWIN_SH_LIB_DIR wins;
-# otherwise derive it from the sibling checkout (DFX_PROJECT_DIR/../darwin-shell).
+# Locate darwin-shell's share directory (delegates to common.sh).
 dfx::worker::dsh_lib_dir() {
-  if [ -n "${DARWIN_SH_LIB_DIR:-}" ] && [ -f "$DARWIN_SH_LIB_DIR/bootstrap.sh" ]; then
-    printf '%s\n' "$DARWIN_SH_LIB_DIR"
-    return 0
-  fi
-  local candidate="${DFX_PROJECT_DIR:-.}/../darwin-shell/src/darwin_shell/share"
-  if [ -f "$candidate/bootstrap.sh" ]; then
-    printf '%s\n' "$candidate"
-    return 0
-  fi
-  return 1
+  dfx::dsh_dir
 }
 
 # Load darwin-shell core/file/process modules. Safe to call repeatedly.
@@ -40,16 +30,10 @@ dfx::worker::load_dsh() {
   if declare -F dsh::process::parallel >/dev/null 2>&1; then
     return 0
   fi
-  local lib
-  lib="$(dfx::worker::dsh_lib_dir)" || {
+  dfx::dsh::use core file process || {
     dfx::log::error "darwin-shell not found; set DARWIN_SH_LIB_DIR"
     return 1
   }
-  export DARWIN_SH_LIB_DIR="$lib"
-  export DARWIN_SH_TMPDIR="${DARWIN_SH_TMPDIR:-/tmp}"
-  # shellcheck source=/dev/null
-  . "$lib/bootstrap.sh"
-  dsh::use core file process
   declare -F dsh::process::parallel >/dev/null 2>&1
 }
 
@@ -86,15 +70,9 @@ dfx::worker::run() {
 # Resident worker helpers (shared across fetch / clean / select / derive).
 # ---------------------------------------------------------------------------
 
-# Convert a POSIX path to native Windows form when cygpath is available
-# (MSYS does not translate paths embedded inside a single payload string).
+# Convert a POSIX path to native Windows form (delegates to common.sh).
 dfx::worker::native_path() {  # <path>
-  local p="$1" out=""
-  if command -v cygpath >/dev/null 2>&1; then
-    out="$(cygpath -w "$p" 2>/dev/null || true)"
-  fi
-  [ -n "$out" ] || out="$p"
-  printf '%s' "$out"
+  dfx::path::native "$1"
 }
 
 # Start a stage resident worker and export DFX_WORKER_DIR / DFX_WORKER_NAME.

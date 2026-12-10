@@ -362,3 +362,27 @@ class TestDeriveEndToEnd:
         assert bool(df.loc["000001.SZ", "is_first"]) is False
         assert bool(df.loc["600000.SH", "is_first"]) is True
         assert np.isnan(df.loc["600000.SH", "close_prev"])
+
+    def test_first_row_policy_drop_works_without_close_prev(self, select_tree: Path):
+        """first_row_policy=drop inspects any lag>0 derived field, not just close_prev."""
+        src = select_tree / "20261202" / "stk_ohlcv" / "stk_ohlcv.parquet"
+        frame = pd.read_parquet(src)
+        frame[frame["symbol"] == "000001.SZ"].to_parquet(
+            src, compression="zstd", index=False
+        )
+        custom_contract = {
+            "clean_type": "stk_vol_ratio",
+            "depends_on": [
+                {"clean_type": "stk_ohlcv", "lag": 0, "source": True},
+                {"clean_type": "stk_ohlcv", "lag": 1},
+            ],
+            "output": ["symbol", "trade_date", "prev_close_custom"],
+            "first_row_policy": "drop",
+            "fields": {
+                "prev_close_custom": {"formula": "stk_ohlcv(t-1).close"},
+            },
+        }
+
+        result = derive(custom_contract, "20261203", select_tree)
+        assert list(result.df["symbol"]) == ["000001.SZ"]
+        assert any("prev_close_custom" in w for w in result.warnings)

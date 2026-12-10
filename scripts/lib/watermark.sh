@@ -76,7 +76,6 @@ if mode == "update" and wm_root.is_dir():
         if ct and src:
             state[(ct, src)] = wm
 
-invalid = False
 for _, rec in items:
     source = str(rec.get("source") or "")
     outputs = rec.get("outputs") or []

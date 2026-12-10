@@ -68,6 +68,12 @@
 | clean | fetch done 的 mtime join | 有 clean done → 不重洗 |
 | slice | `src_max_mtime_ns` vs 目录最大 mtime | 相等 → 不重切 |
 | select (stage 1/2) | `input_fingerprint` | 上述等价算法 → 不变则不写 |
-| derive | 依赖的 select 输出 | 同上（与 select 共用 `_df_equal`） |
+| derive | 依赖的 select 输出 | 同上（与 select 共用 `equivalence.df_equal`） |
+
+**实现位置**：`src/darwin_fetcher/equivalence.py::df_equal`（`selector._df_equal` 是该函数的
+兼容别名）。Stage 1、Stage 2 都从这一处导入，判据（列/键顺序 → diff → 两级容差 →
+NA 位置一致 → 异常按"变化"）不变；要收紧或放宽等价口径只改这一处。
+`relative_to_root` 与 `sort_for_output` 也在同一模块，root 逐单元显式传入，
+不再使用模块级可变全局。
 
 一句话：**上游变化只触发一层重算；重算结果不变就原地不动，变化才向下传播。**

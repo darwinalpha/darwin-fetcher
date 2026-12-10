@@ -171,10 +171,7 @@ fi
 _DFX_WORKER_ROOT=""
 worker_root_native() {
   if [ -z "$_DFX_WORKER_ROOT" ]; then
-    if command -v cygpath >/dev/null 2>&1; then
-      _DFX_WORKER_ROOT="$(cygpath -w "$ROOT" 2>/dev/null)"
-    fi
-    [ -n "$_DFX_WORKER_ROOT" ] || dfx::done::native_path_into _DFX_WORKER_ROOT "$ROOT"
+    _DFX_WORKER_ROOT="$(dfx::worker::native_path "$ROOT")"
   fi
   printf '%s' "$_DFX_WORKER_ROOT"
 }

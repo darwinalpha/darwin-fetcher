@@ -34,8 +34,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/worker.sh
 . "$SCRIPT_DIR/lib/worker.sh"
 
-# Same python entry as select: run_select routes by contract (is_derived → derive).
-if [ -z "${DARWIN_SELECT_BIN:-}" ]; then
+# Derive CLI invocation. Override with DARWIN_DERIVE_BIN (falls back to DARWIN_SELECT_BIN
+# for backwards compatibility because both share the `darwin-select` entrypoint).
+if [ -n "${DARWIN_DERIVE_BIN:-}" ]; then
+  DARWIN_SELECT_BIN="$DARWIN_DERIVE_BIN"
+  _DFX_SELECT_CUSTOM_BIN=1
+elif [ -z "${DARWIN_SELECT_BIN:-}" ]; then
   if command -v darwin-select >/dev/null 2>&1; then
     DARWIN_SELECT_BIN="darwin-select"
   else
@@ -170,16 +174,7 @@ case "$EXIT_CODE" in
       PREFIX="fail."
       OUTPUTS_JSON="-"
     else
-      ROWS="$(dfx::py - "$OUTPUTS_JSON" <<'PYEOF'
-import json, sys
-
-try:
-    outputs = json.loads(sys.argv[1])
-except (OSError, ValueError):
-    outputs = []
-print(sum(int(o.get("rows", 0)) for o in outputs if isinstance(o, dict)))
-PYEOF
-)"
+      ROWS="$(dfx::stage_done::sum_outputs_rows "$OUTPUTS_JSON")"
       PREFIX="$(dfx::done::prefix_for_exit 0 "$ROWS")"
     fi
     ;;

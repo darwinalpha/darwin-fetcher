@@ -211,6 +211,12 @@ mtime 更新）由 wrapper 判 hash 相同后 exit 6，并 touch 断点收敛 mt
 （darwin-cleaner `allow_empty`），断点记 `empty.`——是预期状态而非故障。
 empty 单元是否重试由下游逻辑决定，不在 fetcher 考虑范围。
 
+**跨日目录的交易所日历**：scan 级由 `scripts/utils/clean_parquet_scan.py` 展开
+`{start}_{end}` 这类日期范围目录。展开按 clean type 契约里的 `exchange` 字段走对应交易所
+日历（`config.clean_type_config(ct)["exchange"]`，如 `stk_ohlcv_us` 为 `NYSE`），
+不再写死 `SSE`——否则像复活节星期一（SSE/HKEX 休市、NYSE 开市）这类日期会漏扫。
+配置读取失败才回退到 `DEFAULT_EXCHANGE`。
+
 ### 8.3 契约与映射
 
 - 契约在 `config/clean.d/*.json`（自 old-fetch 迁移，DSL 键名适配为
@@ -288,8 +294,15 @@ select_batch.sh --worker-handler darwin_fetcher.worker_stages:handle ...
   `start_stage` 传 `--fail-codes 1,2,3,4,7,130`，只有真实失败计入连续失败熔断；
   连续 0/5/6（OK/SKIP/EXISTS）业务结果不会回收 worker，无需 handler 加前缀、
   也无需 client 剥前缀。
-- 设置 `DARWIN_CLEAN_BIN` / `DARWIN_SELECT_BIN`（测试 stub）会绕过 worker；worker
-  请求失败时一律回退到一次性 CLI，保证批次不会因传输问题丢单元。
+- 设置 `DARWIN_CLEAN_BIN` / `DARWIN_SELECT_BIN` / `DARWIN_DERIVE_BIN`（测试 stub）会绕过
+  worker；derive 优先解析 `DARWIN_DERIVE_BIN`，缺省才回退到 `DARWIN_SELECT_BIN`，因此可分别
+  给 select/derive 注入不同桩。worker 请求失败时一律回退到一次性 CLI，保证批次不会因
+  传输问题丢单元。
+- **检查点写入零 Python 冷启动**：`lib/done.sh` / `lib/clean_done.sh` / `lib/stage_done.sh`
+  统一用 `dfx::done::jq_bin`（优先 `$DARWIN_SH_TOOL_JQ`，其次包内 vendored jq，最后 PATH）
+  以 `jq -n` 原子写盘。`stage_done.sh` 是 select/derive 共用层，提供
+  `is_fresh` / `clear` / `write` / `sum_outputs_rows`；三个 wrapper 的 outputs 行数统计也走
+  jq，不再为一次 `json.loads` 拉起解释器。故障注入测试因此改用假 jq（`DARWIN_SH_TOOL_JQ`）。
 - MSYS/Git Bash 下 payload 里的 `ROOT` 经 `cygpath -w` 转为 Windows 路径——shell 不会
   自动转换拼接在单个管道分隔字符串中的 POSIX 路径。
 

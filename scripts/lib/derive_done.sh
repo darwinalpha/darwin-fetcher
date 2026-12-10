@@ -28,115 +28,12 @@ if [ -n "${_DFX_DERIVE_DONE_LOADED:-}" ]; then
 fi
 _DFX_DERIVE_DONE_LOADED=1
 
+# shellcheck source=stage_done.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/stage_done.sh"
+
 DFX_DERIVE_DONE_DIR="${DARWIN_FETCHER_DERIVE_DONE_DIR:-${DFX_DERIVE_DONE_DIR:-${DFX_DONE_ROOT:-data/done}/derive}}"
 export DFX_DERIVE_DONE_DIR
 
-# 0 when the derive unit must NOT re-run: same rule as select, but the
-# compared mtime is the max dep parquet mtime the batch computed.
-# $1=base $2=filename $3=deps_latest_mtime
-dfx::derive::is_fresh() {
-  local base="$1" filename="$2" want_mtime="$3" p
-  local record_mtime
-  for p in "$base/done.$filename.json" "$base/empty.$filename.json" "$base/skip.$filename.json"; do
-    [ -e "$p" ] || continue
-    case "${p##*/}" in
-      skip.*) return 0 ;;
-      done.*|empty.*)
-        record_mtime="$(dfx::done::record_field "$p" input_latest_mtime)"
-        [ -n "$want_mtime" ] || return 1            # mtime unknown: never trust
-        [ "$record_mtime" = "$want_mtime" ] || return 1
-        return 0
-        ;;
-    esac
-  done
-  return 1
-}
-
-# Remove every checkpoint variant of one derive unit.
-dfx::derive::clear() {  # <base> <filename>
-  local p
-  for p in "$1"/*"$2.json"; do
-    [ -e "$p" ] && rm -f "$p"
-  done
-  return 0
-}
-
-# Write one derive checkpoint record. Replaces any sibling variant of THIS
-# unit first (mutual exclusion, same rule as fetch/clean/select).
-#
-# usage: dfx::derive::write <base> <filename> <prefix> <unit> <date> <ct> \
-#            <deps_latest_mtime> <exit_code> <started_at> <finished_at> \
-#            <outputs_json> <cmd_json> [rebuilt]
-#
-# Identical record shape to dfx::select::write except stage = "derive".
-dfx::derive::write() {
-  local base="$1" filename="$2" prefix="$3" unit="$4" date="$5" ct="$6"
-  local deps_mtime="$7" exit_code="${8}" started_at="${9}" finished_at="${10}"
-  local outputs_json="${11}" cmd_json="${12}" rebuilt="${13:-0}"
-
-  [ -n "$prefix" ] || return 0
-  "$DFX_PYTHON" - "$base" "$filename" "$prefix" "$unit" "$date" "$ct" \
-      "$deps_mtime" "$exit_code" "$started_at" "$finished_at" \
-      "$outputs_json" "$cmd_json" "$rebuilt" <<'PYEOF'
-import json, os, sys
-from pathlib import Path
-
-args = sys.argv[1:14]
-(base, filename, prefix, unit, date, ct, deps_mtime,
- exit_code, started_at, finished_at,
- outputs_json, cmd_json, rebuilt) = args
-rebuilt = rebuilt == "1"
-if rebuilt:
-    cmd_json = "[]"
-base = Path(base)
-
-try:
-    cmd = json.loads(cmd_json)
-except (OSError, ValueError):
-    cmd = []
-if not isinstance(cmd, list):
-    cmd = []
-try:
-    outputs = json.loads(outputs_json)
-except (OSError, ValueError):
-    outputs = []
-if not isinstance(outputs, list):
-    outputs = []
-
-rows = sum(int(o.get("rows", 0)) for o in outputs if isinstance(o, dict))
-status = {"done.": "success", "empty.": "empty", "skip.": "skipped", "fail.": "failed"}.get(prefix, "unknown")
-
-record = {
-    "schema_version": "1",
-    "stage": "derive",
-    "unit": unit,
-    "date": date,
-    "clean_type": ct,
-    "input_latest_mtime": int(float(deps_mtime)) if deps_mtime else 0,
-    "exit_code": int(exit_code),
-    "status": status,
-    "rows": rows,
-    "outputs": outputs,
-    "error": "",
-    "started_at": started_at,
-    "finished_at": finished_at,
-    "cmd": cmd,
-    "rebuilt": rebuilt,
-}
-
-if base.is_dir():
-    for p in base.glob(f"*{filename}.json"):
-        p.unlink()
-
-target = base / f"{prefix}{filename}.json"
-target.parent.mkdir(parents=True, exist_ok=True)
-tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
-try:
-    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, target)
-finally:
-    if tmp.exists():
-        tmp.unlink()
-print(target.as_posix())
-PYEOF
-}
+dfx::derive::is_fresh() { dfx::stage_done::is_fresh "$@"; }
+dfx::derive::clear()    { dfx::stage_done::clear "$@"; }
+dfx::derive::write()    { dfx::stage_done::write derive "$@"; }

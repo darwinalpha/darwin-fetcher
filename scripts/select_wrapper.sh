@@ -175,16 +175,7 @@ case "$EXIT_CODE" in
       PREFIX="fail."
       OUTPUTS_JSON="-"
     else
-      ROWS="$(dfx::py - "$OUTPUTS_JSON" <<'PYEOF'
-import json, sys
-
-try:
-    outputs = json.loads(sys.argv[1])
-except (OSError, ValueError):
-    outputs = []
-print(sum(int(o.get("rows", 0)) for o in outputs if isinstance(o, dict)))
-PYEOF
-)"
+      ROWS="$(dfx::stage_done::sum_outputs_rows "$OUTPUTS_JSON")"
       PREFIX="$(dfx::done::prefix_for_exit 0 "$ROWS")"
     fi
     ;;

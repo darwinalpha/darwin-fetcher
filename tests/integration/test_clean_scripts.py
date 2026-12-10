@@ -223,23 +223,20 @@ class TestCleanWrapper:
         assert record["outputs"] == []
 
     def test_record_field_failure_is_not_terminal_skip(self, tmp_path, env):
-        """A broken python helper (record_field) must be retriable, not a
+        """A broken JSON helper (record_field) must be retriable, not a
         permanent skip: the gate cannot verify the hash, so nothing terminal
         is written."""
         done = write_fixture(tmp_path)
-        # Fail the record_field JSON reads the wrapper's gate relies on.
-        stub = tmp_path / "failing_python.sh"
+        # Fail the jq/dsh::json::get helper that record_field relies on.
+        stub = tmp_path / "failing_jq.sh"
         stub.write_text(
             "#!/usr/bin/env bash\n"
-            'src="$(cat)"\n'
-            'case "$src" in\n'
-            '  *record_field*|*"json.load"*) echo "simulated python failure" >&2; exit 1 ;;\n'
-            'esac\n'
-            f'printf "%s" "$src" | "{Path(sys.executable).as_posix()}" "$@"\n',
+            'echo "simulated jq failure" >&2\n'
+            "exit 1\n",
             encoding="utf-8", newline="\n",
         )
         stub.chmod(0o755)
-        broken = dict(env, DARWIN_FETCHER_PYTHON=stub.as_posix())
+        broken = dict(env, DARWIN_SH_TOOL_JQ=stub.as_posix())
         r = run(self.WRAPPER, "--fetch-done", done.relative_to(tmp_path).as_posix(),
                 "--root", tmp_path.as_posix(), env=broken)
         assert r.returncode != 0

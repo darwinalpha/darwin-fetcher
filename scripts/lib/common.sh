@@ -342,13 +342,7 @@ dfx::cli::finish() {
 # when darwin-shell is unavailable (the caller then uses the printf fallback).
 dfx::log::load_dsh() {
   declare -F dsh::log::info >/dev/null 2>&1 && return 0
-  local lib
-  lib="$(dfx::log::dsh_dir)" || return 1
-  export DARWIN_SH_LIB_DIR="$lib"
-  export DARWIN_SH_TMPDIR="${DARWIN_SH_TMPDIR:-/tmp}"
-  # shellcheck source=/dev/null
-  . "$lib/bootstrap.sh" || return 1
-  dsh::use log >/dev/null 2>&1 || return 1
+  dfx::dsh::use log || return 1
   declare -F dsh::log::info >/dev/null 2>&1
 }
 

@@ -34,8 +34,16 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from darwin_calendar import get_calendar
+from darwin_fetcher import config
 
 DEFAULT_EXCHANGE = "SSE"
+
+
+def _exchange_for_clean_type(ct: str) -> str:
+    """Resolve the trading calendar exchange for a clean type from config."""
+    cfg = config.clean_type_config(ct)
+    exchange = cfg.get("exchange") if isinstance(cfg, dict) else None
+    return str(exchange) if exchange else DEFAULT_EXCHANGE
 
 
 def _max_parquet_mtime(dir_path: Path) -> int:
@@ -116,6 +124,7 @@ def scan_clean_parquets(
         ct_dir = base_dir / ct
         if not ct_dir.is_dir():
             continue
+        exchange = _exchange_for_clean_type(ct)
 
         for source_entry in os.scandir(ct_dir):
             if not source_entry.is_dir():
@@ -132,7 +141,7 @@ def scan_clean_parquets(
                 if mtime <= 0:
                     continue
 
-                for d in _expand_date_key(date_key, DEFAULT_EXCHANGE):
+                for d in _expand_date_key(date_key, exchange):
                     key = (ct, d)
                     if mtime > agg.get(key, 0):
                         agg[key] = mtime
@@ -158,6 +167,11 @@ def main() -> int:
         help="only this clean type (default: all)",
     )
     args = parser.parse_args()
+
+    try:
+        config.load_config()
+    except Exception as e:  # noqa: BLE001 - fall back to DEFAULT_EXCHANGE when config unavailable
+        print(f"WARNING: config load failed, using {DEFAULT_EXCHANGE}: {e}", file=sys.stderr)
 
     base_dir = Path(args.base_dir) if args.base_dir else Path("data/clean")
     results = scan_clean_parquets(base_dir, clean_type_filter=args.clean_type)

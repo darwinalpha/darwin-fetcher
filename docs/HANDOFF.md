@@ -3106,3 +3106,80 @@ stages 用 0/5/6 白名单。前者意味着连续 6（EXISTS）就会误触熔�
 **边界**：此约定约束的是**自建测试沙箱目录**。darwin-shell 内部的
 `DARWIN_SH_TMPDIR=/tmp` 是 MSYS/Git Bash 兼容修复（Windows 混合路径会触发宿主
 safe-delete hook），保持原样，不要改成 `run/tmp`。
+
+## 16. 架构精修：配置驱动、职责拆分与零冷启动检查点（2026-12-10，用户批准逐项落地）
+
+**工作方式**：用户批准 P0 → P1 → P2 路线，要求逐步修改、每步测试、文档跟上、从全局考虑；
+代码清晰、不硬码、善用配置（`merge`/变量替换而非写死）、函数单一职责、边界清楚。
+整体框架已成熟，本轮只修剪细节与例外。
+
+### 16.1 P0 正确性
+
+- **删死码**：`scripts/utils/select_deps_scan.py` 误调 `config.select_contract(st)`，
+  已被 `derive_deps_scan.py` 完全取代且永不产出，删除。
+- **交易所日历配置化**：`clean_parquet_scan.py` 不再硬编码 SSE 展开跨日目录；新增
+  `_exchange_for_clean_type(ct)` 从 `config.clean_type_config(ct)["exchange"]` 取交易所，
+  `_expand_date_key(date_key, exchange)` 按该日历展开，加载失败回退 `DEFAULT_EXCHANGE`。
+  守门测试用 `stk_ohlcv_us`（NYSE，复活节星期一 `20260406` 在 SSE/HKEX 休市）锁定。
+- **`first_row_policy=drop` 动态化**：`derive.py` 不再硬编码检测 `close_prev` 列；从
+  `deps` 里 `lag > 0` 的依赖经 `_RE_LAG1` 匹配 `formula_map`，找出所有依赖滞后数据的字段后
+  `dropna(subset=lag_fields)`。自定义派生契约（无 `close_prev`）也能正确丢弃首行。
+
+### 16.2 P1/P2 Shell 基础层去重
+
+- `common.sh::dfx::log::load_dsh()` 直接委托 `dfx::dsh::use log`。
+- `worker.sh` 的 `dfx::worker::dsh_lib_dir` / `load_dsh` / `native_path` 分别委托
+  `common.sh` 的 `dfx::dsh_dir` / `dfx::dsh::use` / `dfx::path::native`，删去自维护副本。
+- `fetch_wrapper.sh::worker_root_native()` 调用 `dfx::worker::native_path`。
+- `watermark.sh` 移除未使用的 `invalid` 局部变量。
+
+### 16.3 P1/P2 检查点与 wrapper：jq 取代每单元 Python
+
+- **新增 `scripts/lib/stage_done.sh`**：date-keyed 阶段（select/derive）共用
+  `dfx::stage_done::is_fresh` / `clear` / `write` / `sum_outputs_rows`。`write` 用 `jq -n`
+  原子写盘（字段/键序与旧 Python writer 一致），`sum_outputs_rows` 用 jq 求和，
+  消除每单元一次的解释器冷启动。`select_done.sh` / `derive_done.sh` 瘦身为委托层，
+  各自只保留目录变量与三个薄封装。
+- **`clean_done.sh`**：`dfx::clean::expand` 的 awk 阶段从配置路径注入 `F_PREFIX` /
+  `C_PREFIX` 做 fetch → clean 前缀替换（保留 `/done/fetch/` → `/done/clean/` 兜底）；
+  `dfx::clean::write` 从 `$DFX_PYTHON` heredoc 改为 `dfx::done::jq_bin` 写盘。
+- **三个 wrapper** 的 outputs 行数统计统一走 `dfx::stage_done::sum_outputs_rows`。
+- **`derive_wrapper.sh`** 新增 `DARWIN_DERIVE_BIN` 优先解析（向后兼容回退
+  `DARWIN_SELECT_BIN`），使 select/derive 的测试桩互不干扰。
+- **测试桩对齐**：`test_record_field_failure_is_not_terminal_skip` 的故障注入从
+  `DARWIN_FETCHER_PYTHON`（匹配 `json.load`，改造后不再命中）改为 `DARWIN_SH_TOOL_JQ`
+  假 jq——注入真实的 `record_field` 读取路径，语义仍是「门无法验证 hash 时不得写终态」。
+
+### 16.4 selector.py 职责拆分与全局状态消除
+
+- **新增 `src/darwin_fetcher/equivalence.py`**：`relative_to_root(path, root)`、
+  `df_equal`（原 `selector._df_equal`，容差 tick 0.01 / 相对 1e-4 不变）、
+  `sort_for_output` 及常量 `TICK_SIZE` / `REL_TOL`。两阶段共用同一份实现。
+- **消除 `_ROOT` 可变全局**：`root` 由 `run_select` 逐单元显式传入
+  `build_manifest` / `_input_fingerprint` / 路径渲染，不再靠模块级变量跨调用传参。
+- **Stage 2 编排迁出**：`selector._run_derive`（含 `_deps_fingerprint`）迁入
+  `derive.py::run_derive_unit`，selector 只保留 Stage 1 合并与按契约路由；
+  异常→退出码仍由 `run_select` 的 except 链统一持有。
+- `tests/unit/test_equivalence.py` 仍从 `selector` 导入 `_df_equal`（别名），兼容旧调用方。
+
+> 上述 `_df_equal` 的新家是 `equivalence.df_equal`；§15.18「只改 `_df_equal()` 一处」
+> 与 `docs/NON_PROPAGATION.md` 的说法据此更新，实现位置变了，判据不变。
+
+### 16.5 契约基线
+
+修复 10 个历史 CRLF 文件（`docs/tufile-data-types.md`、
+`config/adapters/tufile.json`、8 个 `data/done/fetch/tufile/**` done 记录），
+`test_utf8_lf_source_files` 由既有失败恢复通过。
+
+### 16.6 验证（Windows / Git Bash）
+
+| 模块 | 结果 |
+| --- | --- |
+| `tests/unit/` | 333 passed |
+| `tests/contract/` | 6 passed |
+| `tests/integration/test_select_batch.py` | 14 passed |
+| `tests/integration/test_clean_scripts.py` + `test_clean_batch.py` + 两个 consumer | 43 passed，修复用例单跑 1 passed |
+| 修复前 shell 两模块基线（`test_scripts.py` + `test_clean_scripts.py`） | 142 passed |
+
+Windows 默认 `%TEMP%` 会在清理阶段触发宿主 safe-delete 阈值；集成测试一律用
+`--basetemp=run/tmp/<name>` 指定项目内临时目录（§15.21 规范）。

@@ -48,7 +48,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import numpy as np
 import pandas as pd
 from darwin_merger import (
     InputFrame,
@@ -69,6 +68,11 @@ from .constants import (
     EXIT_OK,
     EXIT_SKIP,
     EXIT_UNSUPPORTED,
+)
+from .equivalence import (
+    df_equal as _df_equal,
+    relative_to_root as _relative_to_root,
+    sort_for_output as _sort_for_output,
 )
 from .errors import (
     ConfigError,
@@ -661,6 +665,7 @@ def build_manifest(
     report: Any,
     warnings: List[str],
     fingerprint: str,
+    root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Assemble the select manifest from the merge report plus the input list.
 
@@ -712,7 +717,7 @@ def build_manifest(
                 "source": item["source"],
                 "cat": item["cat"],
                 "date_key": item["date_key"],
-                "path": _relative_to_root(item["path"]),
+                "path": _relative_to_root(item["path"], root or Path.cwd()),
             }
             for item in inputs
         ],
@@ -737,24 +742,13 @@ def build_manifest(
     }
 
 
-def _relative_to_root(path: Path) -> str:
-    """Render a path relative to the project root when it is inside it."""
-    try:
-        return Path(path).resolve().relative_to(_ROOT[0]).as_posix()
-    except (ValueError, IndexError, OSError):
-        return str(path)
-
-
-#: Holds the run's project root so path rendering stays a pure function.
-_ROOT: List[Path] = [Path(".")]
-
-
-def _input_fingerprint(inputs: List[Dict[str, Any]]) -> str:
+def _input_fingerprint(inputs: List[Dict[str, Any]], root: Optional[Path] = None) -> str:
     """sha256 over (source, cat, date_key, path, mtime, size) of every input.
 
     The batch uses this to tell "clean moved but select did not follow" apart
     from "nothing changed".
     """
+    base = root or Path.cwd()
     rows = []
     for item in sorted(inputs, key=lambda entry: str(entry["path"])):
         try:
@@ -764,243 +758,12 @@ def _input_fingerprint(inputs: List[Dict[str, Any]]) -> str:
             stamp = size = 0
         rows.append(
             f"{item['source']}\t{item['cat']}\t{item['date_key']}\t"
-            f"{_relative_to_root(item['path'])}\t{stamp}\t{size}"
+            f"{_relative_to_root(item['path'], base)}\t{stamp}\t{size}"
         )
     return hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()
-
-
-# Statistical equivalence tolerances, ported from old-fetch's
-# src/darwin_fetch/utils/values.py: an A-share tick (0.01) and a 1e-4 relative
-# tolerance for large integers (volume/amount) whose float tails wobble.
-_TICK_SIZE = 0.01
-_REL_TOL = 1e-4
-
-
-def _df_equal(old: pd.DataFrame, new: pd.DataFrame) -> bool:
-    """Result equivalence: same schema/order, then row diff within tolerance.
-
-    Steps (see HANDOFF §15.19):
-      1. columns AND their order, and row count, must match -- a column
-         reorder would otherwise make every row look different;
-      2. if key columns exist (symbol / trade_date), their order must match;
-         a reorder is a change (we do not silently sort results);
-      3. diff the frames; numeric differences inside the two-level tolerance
-         count as equal, NA positions must agree, other types compare strictly.
-    Any comparison fault is conservative -> "changed" (write and propagate).
-    """
-    try:
-        if list(old.columns) != list(new.columns) or len(old) != len(new):
-            return False
-        keys = [column for column in ("symbol", "trade_date") if column in old.columns]
-        if keys and not old[keys].equals(new[keys]):
-            return False
-
-        for column in old.columns:
-            left, right = old[column], new[column]
-            na_l, na_r = pd.isna(left), pd.isna(right)
-            if not na_l.equals(na_r):
-                return False
-            if pd.api.types.is_numeric_dtype(left) and pd.api.types.is_numeric_dtype(right):
-                a = left.to_numpy(dtype="float64", na_value=float("nan"))
-                b = right.to_numpy(dtype="float64", na_value=float("nan"))
-                present = ~(np.isnan(a) | np.isnan(b))
-                if present.any():
-                    diff = np.abs(a[present] - b[present])
-                    denom = np.maximum(np.abs(a[present]), np.abs(b[present]))
-                    rel = np.divide(
-                        diff, denom, out=np.zeros_like(diff), where=denom > 0
-                    )
-                    bad = (diff > _TICK_SIZE) & (rel > _REL_TOL)
-                    if bad.any():
-                        return False
-            else:
-                if not left.equals(right):
-                    return False
-        return True
-    except Exception:  # noqa: BLE001 - a fault means "changed", never swallow
-        return False
 
 
 # ============================================================== write
-
-
-def _sort_for_output(frame: pd.DataFrame, sort_spec: Dict[str, str]) -> pd.DataFrame:
-    """Sort by the contract's sort spec, skipping columns not in the frame."""
-    by = [name for name in sort_spec if name in frame.columns]
-    if not by:
-        return frame
-    ascending = [str(sort_spec[name]).lower() != "descending" for name in by]
-    return frame.sort_values(by=by, ascending=ascending, kind="stable").reset_index(
-        drop=True
-    )
-
-
-# ============================================================== derive tier
-
-
-def _deps_fingerprint(deps_info: Dict[str, Dict[str, Any]], root: Path) -> str:
-    """sha256 over sorted (key, path, mtime, size) of every dep file.
-
-    The derive analogue of the select input fingerprint (mirrors old-fetch's
-    ``_compute_deps_fingerprint``): it lets the batch tell "a select dependency
-    moved" apart from "nothing changed". Missing dep files weigh in with zeros.
-    """
-    rows = []
-    for key in sorted(deps_info):
-        info = deps_info.get(key) or {}
-        rel = str(info.get("path") or "")
-        stamp = size = 0
-        if rel:
-            path = Path(rel)
-            if not path.is_absolute():
-                path = root / path
-            try:
-                stat = path.stat()
-                stamp, size = int(stat.st_mtime), int(stat.st_size)
-            except OSError:
-                pass
-        rows.append(f"{key}\t{rel}\t{stamp}\t{size}")
-    return hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()
-
-
-def _run_derive(
-    *,
-    root: Path,
-    clean_type: str,
-    trade_date: str,
-    output_path: Path,
-    manifest_path: Path,
-    overwrite: bool,
-    check: bool,
-    no_equivalence_check: bool = False,
-) -> int:
-    """Derive one (derived_clean_type, trade_date) unit. Prints SELECT_RESULT.
-
-    Exceptions propagate to run_select's except-chain, so the exit-code
-    protocol (2 config / 6 exists) is the caller's, not duplicated here.
-    """
-    contract = dict(config.derive_contract(clean_type))
-    contract["clean_type"] = clean_type
-
-    if output_path.exists() and not overwrite and not check:
-        raise ExistsError(f"output already exists: {_relative_to_root(output_path)}")
-
-    if check:
-        # --check derive: show depends_on + formulas + paths, no derive run
-        # (mirrors old-fetch's _run_derive check branch).
-        fields_cfg = contract.get("fields") or {}
-        print(
-            json.dumps(
-                {
-                    "trade_date": trade_date,
-                    "clean_type": clean_type,
-                    "stage": 2,
-                    "is_derived": True,
-                    "output_path": _relative_to_root(output_path),
-                    "manifest_path": _relative_to_root(manifest_path),
-                    "output_exists": output_path.exists(),
-                    "depends_on": contract.get("depends_on") or [],
-                    "fields_formula": {
-                        name: spec["formula"]
-                        for name, spec in fields_cfg.items()
-                        if isinstance(spec, dict) and spec.get("formula")
-                    },
-                    "expect_zero": {
-                        name: spec["expect_zero"]
-                        for name, spec in fields_cfg.items()
-                        if isinstance(spec, dict) and spec.get("expect_zero")
-                    },
-                    "first_row_policy": str(
-                        contract.get("first_row_policy") or "keep_with_flag"
-                    ),
-                    "on_prev_missing": str(contract.get("on_prev_missing") or "skip"),
-                    "expected_columns": list(contract.get("output") or []),
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
-        return EXIT_OK
-
-    dr = derive_stage.derive(contract, trade_date, _select_base(root))
-    fingerprint = _deps_fingerprint(dr.deps_info, root)
-
-    # Sort exactly like stage 1: old-fetch sorts inside _write_all, shared by
-    # both stages, so the output ordering contract does not depend on stage.
-    frame = _sort_for_output(dr.df, contract.get("sort") or {})
-
-    manifest = derive_stage.build_derive_manifest(
-        trade_date=trade_date,
-        clean_type=clean_type,
-        df=frame,
-        deps_info=dr.deps_info,
-        formula_map=dr.formula_map,
-        expect_zero_map=dr.expect_zero_map,
-        first_row_policy=dr.first_row_policy,
-        on_prev_missing=dr.on_prev_missing,
-        consistency=dr.consistency,
-        warnings=dr.warnings,
-    )
-
-    # Same result-comparison suppression as stage 1: an identical output does
-    # not replace the parquet nor rewrite the manifest.
-    changed = True
-    old_frame: Optional[pd.DataFrame] = None
-    if output_path.exists():
-        try:
-            old_frame = pd.read_parquet(output_path)
-        except Exception as exc:  # noqa: BLE001 - unreadable means "no old"
-            LOG.warning("cannot read existing output (treating as absent): %s", exc)
-            old_frame = None
-
-    if not no_equivalence_check and old_frame is not None and _df_equal(old_frame, frame):
-        changed = False
-        LOG.info(
-            "output unchanged (update suppressed): %s", _relative_to_root(output_path)
-        )
-    else:
-        write_parquet_atomic(frame, output_path)
-        atomic_write_json(manifest_path, manifest)
-
-    data_hash, data_size = (
-        hash_data_file(output_path) if output_path.exists() else ("", 0)
-    )
-
-    outputs = [
-        {
-            "clean_type": clean_type,
-            "path": _relative_to_root(output_path),
-            "manifest_path": _relative_to_root(manifest_path),
-            "rows": int(len(frame)),
-            "columns": list(frame.columns),
-            "changed": changed,
-            "empty": bool(frame.empty),
-            "data_hash": data_hash,
-            "data_size_bytes": data_size,
-            "input_fingerprint": fingerprint,
-            "stage": 2,
-        }
-    ]
-
-    print(
-        "\t".join(
-            [
-                SELECT_RESULT_MARKER,
-                str(EXIT_OK),
-                f"{clean_type}@{trade_date}",
-                json.dumps(outputs, ensure_ascii=False),
-            ]
-        )
-    )
-    LOG.info(
-        "derive %s@%s: rows=%d changed=%s deps=%d",
-        clean_type,
-        trade_date,
-        len(frame),
-        changed,
-        len(dr.deps_info),
-    )
-    return EXIT_OK
 
 
 # ============================================================== run_select
@@ -1032,7 +795,6 @@ def run_select(args: Dict[str, Any]) -> int:
         return EXIT_CONFIG
 
     root = Path(args.get("root") or Path.cwd()).resolve()
-    _ROOT[0] = root
     overwrite = bool(args.get("overwrite"))
     check = bool(args.get("check"))
 
@@ -1073,10 +835,11 @@ def run_select(args: Dict[str, Any]) -> int:
             )
 
         if is_derived:
-            return _run_derive(
+            return derive_stage.run_derive_unit(
                 root=root,
                 clean_type=clean_type,
                 trade_date=trade_date,
+                select_base=_select_base(root),
                 output_path=output_path,
                 manifest_path=manifest_path,
                 overwrite=overwrite,
@@ -1107,7 +870,7 @@ def run_select(args: Dict[str, Any]) -> int:
             )
 
         if output_path.exists() and not overwrite and not check:
-            raise ExistsError(f"output already exists: {_relative_to_root(output_path)}")
+            raise ExistsError(f"output already exists: {_relative_to_root(output_path, root)}")
 
         if check:
             print(
@@ -1117,14 +880,14 @@ def run_select(args: Dict[str, Any]) -> int:
                         "clean_type": clean_type,
                         "stage": 1,
                         "is_derived": False,
-                        "output_path": _relative_to_root(output_path),
-                        "manifest_path": _relative_to_root(manifest_path),
+                        "output_path": _relative_to_root(output_path, root),
+                        "manifest_path": _relative_to_root(manifest_path, root),
                         "output_exists": output_path.exists(),
                         "inputs": [
                             {
                                 "source": item["source"],
                                 "cat": item["cat"],
-                                "path": _relative_to_root(item["path"]),
+                                "path": _relative_to_root(item["path"], root),
                             }
                             for item in inputs
                         ],
@@ -1162,7 +925,7 @@ def run_select(args: Dict[str, Any]) -> int:
         merged, report = merge_inputs(per_file, contract)
 
         merged = _sort_for_output(merged, contract["sort"])
-        fingerprint = _input_fingerprint(inputs)
+        fingerprint = _input_fingerprint(inputs, root=root)
 
         manifest = build_manifest(
             trade_date=trade_date,
@@ -1173,6 +936,7 @@ def run_select(args: Dict[str, Any]) -> int:
             report=report,
             warnings=warnings,
             fingerprint=fingerprint,
+            root=root,
         )
 
         # Result-comparison suppression: an identical output does not replace
@@ -1189,7 +953,7 @@ def run_select(args: Dict[str, Any]) -> int:
 
         if not args.get("no-equivalence-check") and old_frame is not None and _df_equal(old_frame, merged):
             changed = False
-            LOG.info("output unchanged (update suppressed): %s", _relative_to_root(output_path))
+            LOG.info("output unchanged (update suppressed): %s", _relative_to_root(output_path, root))
         else:
             write_parquet_atomic(merged, output_path)
             atomic_write_json(manifest_path, manifest)
@@ -1201,8 +965,8 @@ def run_select(args: Dict[str, Any]) -> int:
         outputs = [
             {
                 "clean_type": clean_type,
-                "path": _relative_to_root(output_path),
-                "manifest_path": _relative_to_root(manifest_path),
+                "path": _relative_to_root(output_path, root),
+                "manifest_path": _relative_to_root(manifest_path, root),
                 "rows": int(len(merged)),
                 "columns": list(merged.columns),
                 "changed": changed,

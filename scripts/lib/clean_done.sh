@@ -109,6 +109,8 @@ dfx::clean::expand() {
   local fetch_dir clean_dir
   fetch_dir="$(dfx::path::relative "$root" "${DFX_DONE_DIR:-data/done/fetch}")"
   clean_dir="$(dfx::path::relative "$root" "${DFX_CLEAN_DONE_DIR:-data/done/clean}")"
+  fetch_dir="${fetch_dir%/}"
+  clean_dir="${clean_dir%/}"
   [ -d "$(dfx::path::join "$root" "$fetch_dir")" ] || return 0
 
   local tmp
@@ -133,7 +135,8 @@ dfx::clean::expand() {
       awk -F'\t' \
         -v S_SPEC="$source_spec" -v NO_S="$no_source" \
         -v T_SPEC="$types_spec" -v NO_T="$no_types" \
-        -v D_SPEC="$dates_spec" -v ALL="$all" '
+        -v D_SPEC="$dates_spec" -v ALL="$all" \
+        -v F_PREFIX="$fetch_dir" -v C_PREFIX="$clean_dir" '
         function contains(spec, v,   n, a, i) {
           if (spec == "") return 1
           n = split(spec, a, ",")
@@ -160,7 +163,12 @@ dfx::clean::expand() {
           if (!contains(T_SPEC, typ) || rejected(NO_T, typ)) next
           if (!contains(D_SPEC, dk)) next
           if (ALL == 1) { print path; next }
-          cb = base; sub("/done/fetch/", "/done/clean/", cb)
+          cb = base
+          if (index(cb, F_PREFIX "/") == 1) {
+            cb = C_PREFIX substr(cb, length(F_PREFIX) + 1)
+          } else {
+            sub("/done/fetch/", "/done/clean/", cb)
+          }
           if ((cb "/skip." fn ".json") in clean) next          # skip. terminal
           if ((cb "/done." fn ".json") in clean && mt <= clean[cb "/done." fn ".json"]) next
           if ((cb "/empty." fn ".json") in clean && mt <= clean[cb "/empty." fn ".json"]) next
@@ -239,73 +247,61 @@ dfx::clean::write() {
   local outputs_json="${13}" cmd_json="${14}" rebuilt="${15:-0}"
 
   [ -n "$prefix" ] || return 0
-  "$DFX_PYTHON" - "$base" "$filename" "$prefix" "$unit" "$source" "$ftype" \
-      "$fetch_done_rel" "$fetch_manifest_rel" "$source_hash" \
-      "$exit_code" "$started_at" "$finished_at" "$outputs_json" "$cmd_json" "$rebuilt" <<'PYEOF'
-import json, os, sys
-from pathlib import Path
+  local jq; jq="$(dfx::done::jq_bin)"
+  local date_key=""
+  if [ -n "$fetch_manifest_rel" ]; then
+    date_key="$(basename "$(dirname "$fetch_manifest_rel")")"
+    [ "$date_key" = "." ] && date_key=""
+  fi
+  local status="unknown"
+  case "$prefix" in
+    done.) status="success" ;;
+    empty.) status="empty" ;;
+    skip.) status="skipped" ;;
+    fail.) status="failed" ;;
+  esac
 
-args = sys.argv[1:16]
-(base, filename, prefix, unit, source, ftype, fetch_done_rel, fetch_manifest_rel,
- source_hash, exit_code, started_at, finished_at,
- outputs_json, cmd_json, rebuilt) = args
-rebuilt = rebuilt == "1"
-if rebuilt:
-    cmd_json = "[]"
-base = Path(base)
+  local target="$base/${prefix}${filename}.json"
+  mkdir -p "$base" || return 1
+  local stale=""
+  for stale in "$base"/*"$filename".json; do
+    [ -e "$stale" ] && rm -f "$stale"
+  done
 
-try:
-    cmd = json.loads(cmd_json)
-except (OSError, ValueError):
-    cmd = []
-if not isinstance(cmd, list):
-    cmd = []
-try:
-    outputs = json.loads(outputs_json)
-except (OSError, ValueError):
-    outputs = []
-if not isinstance(outputs, list):
-    outputs = []
-
-rows = sum(int(o.get("rows", 0)) for o in outputs if isinstance(o, dict))
-status = {"done.": "success", "empty.": "empty", "skip.": "skipped", "fail.": "failed"}.get(prefix, "unknown")
-
-record = {
-    "schema_version": "1",
-    "stage": "clean",
-    "unit": unit,
-    "source": source,
-    "type": ftype,
-    "fetch_done": fetch_done_rel,
-    # Context projection for the D25 event builder: the fetch raw manifest
-    # this unit cleaned (the clean outputs carry their own sidecars).
-    "manifest_path": fetch_manifest_rel,
-    "date_key": Path(fetch_manifest_rel).parent.name if fetch_manifest_rel else "",
-    "source_data_hash": source_hash,
-    "exit_code": int(exit_code),
-    "status": status,
-    "rows": rows,
-    "outputs": outputs,
-    "error": "",
-    "started_at": started_at,
-    "finished_at": finished_at,
-    "cmd": cmd,
-    "rebuilt": rebuilt,
-}
-
-if base.is_dir():
-    for p in base.glob(f"*{filename}.json"):
-        p.unlink()
-
-target = base / f"{prefix}{filename}.json"
-target.parent.mkdir(parents=True, exist_ok=True)
-tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}")
-try:
-    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, target)
-finally:
-    if tmp.exists():
-        tmp.unlink()
-print(target.as_posix())
-PYEOF
+  local tmp="$target.tmp.$$"
+  if ! "$jq" -n \
+      --arg unit "$unit" --arg source "$source" --arg ftype "$ftype" \
+      --arg fetch_done "$fetch_done_rel" --arg manifest "$fetch_manifest_rel" \
+      --arg date_key "$date_key" --arg source_hash "$source_hash" \
+      --arg code "$exit_code" --arg status "$status" \
+      --arg started "$started_at" --arg finished "$finished_at" \
+      --arg raw_outputs "$outputs_json" --arg raw_cmd "$cmd_json" \
+      --arg rebuilt "$rebuilt" \
+      '(($raw_outputs | fromjson? // []) | if type == "array" then . else [] end) as $outs |
+       (($raw_cmd | fromjson? // []) | if type == "array" then . else [] end) as $cmd |
+       {
+         schema_version: "1",
+         stage: "clean",
+         unit: $unit,
+         source: $source,
+         type: $ftype,
+         fetch_done: $fetch_done,
+         manifest_path: $manifest,
+         date_key: $date_key,
+         source_data_hash: $source_hash,
+         exit_code: ($code | tonumber? // 0),
+         status: $status,
+         rows: ([$outs[] | select(type == "object") | (.rows // 0 | tonumber? // 0)] | add // 0),
+         outputs: $outs,
+         error: "",
+         started_at: $started,
+         finished_at: $finished,
+         cmd: (if $rebuilt == "1" then [] else $cmd end),
+         rebuilt: ($rebuilt == "1")
+       }' > "$tmp" 2>/dev/null; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv -f "$tmp" "$target" || { rm -f "$tmp"; return 1; }
+  printf '%s\n' "$target"
 }
