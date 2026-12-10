@@ -172,6 +172,10 @@ while IFS= read -r line; do
   [ -n "$line" ] || continue
   IDX=$((IDX + 1))
   IFS=$'\t' read -r d ct m <<< "$line"
+  # Python's print() on Windows emits CRLF into the piped TSV; the trailing CR
+  # lands in $m and jq >= 1.8 rejects "1700000000\r" as a number (1.7 tolerated
+  # it). Strip it at the read boundary so mtime stays version-independent.
+  m="${m%$'\r'}"
   local_extra_args=()
   [ "$ALL" -eq 1 ]     && local_extra_args+=(--overwrite)
   [ "$DRY_RUN" -eq 1 ] && local_extra_args+=(--dry-run)

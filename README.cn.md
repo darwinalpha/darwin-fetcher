@@ -4,7 +4,8 @@
 
 数据管道的**采集（fetch）阶段**应用：三层 shell/python 链路把各数据源的原始数据采集为
 parquet + manifest，并用四前缀断点文件支持断点续跑与失败重试。设计参考 `darwin-fetch`，
-依赖 PyPI 上已发布的 `darwin-*` 库（ collector / cli / config / logger / calendar / symbols / shell ）。
+依赖 PyPI 上已发布的 `darwin-*` 库（ collector / cli / config / logger / calendar / symbols / shell ），
+以及系统 PATH 上的 `jq`（批量检查点读写；可用 `DARWIN_SH_TOOL_JQ` 覆盖，仓库不再附带二进制）。
 
 > **状态：fetch 阶段已收口。** 8 个数据源、50 种 type（40 启用 / 10 禁用）配置完成；
 > 三层批量链路、断点契约、展开/执行解耦、done 出口事件均已落地并通过真实小批量验证。
@@ -57,8 +58,9 @@ fetch_batch.sh        编排层：全局匹配 (source,type) → 按源分组并
   `derive` 的首行丢弃按 `lag > 0` 依赖动态判定（不写死 `close_prev`）；
   `selector.py` 只做 Stage 1 合并与路由，Stage 2 编排在 `derive.py::run_derive_unit`，
   两阶段共用的等价比较/排序/路径渲染收敛到 `equivalence.py`（无模块级全局状态）。
-- **检查点零冷启动**：`done.sh` / `clean_done.sh` / `stage_done.sh` 统一用 vendored jq
-  原子写记录、统计 outputs 行数，`stage_done.sh` 是 select/derive 的共用层。
+- **检查点零冷启动**：`done.sh` / `clean_done.sh` / `stage_done.sh` 统一用 jq（系统 PATH，
+  可用 `DARWIN_SH_TOOL_JQ` 覆盖）原子写记录、统计 outputs 行数，`stage_done.sh` 是
+  select/derive 的共用层。jq 是运行前置依赖，不再随仓库附带二进制。
 
 权威断点契约见 [done-contract.cn.md](docs/done-contract.cn.md)，批量用法见
 [batch-guide.cn.md](docs/batch-guide.cn.md)，环境与验证命令见 [HANDOFF.md](docs/HANDOFF.md) 第 8 节。
@@ -189,7 +191,9 @@ export MASSIVE_API_KEY="..."
 export FINZDATA_API_KEY="key1,key2,key3"   # 可选：多 key 轮转
 ```
 
-测试：`pytest -m "not live"`（离线，163 项）与 `pytest -m live`（真实下载）。
+测试：`.venv/Scripts/python.exe -m pytest -m "not live" -q`（离线，543 项）与
+`.venv/Scripts/python.exe -m pytest -m live`（真实下载，1 项）；合计 544 项。
+Windows 下集成测试须用 `--basetemp=run/tmp/<name>` 规避宿主 safe-delete 阈值。
 
 ---
 

@@ -238,6 +238,3 @@ run/
 
 # legacy log location (kept ignored for old checkouts and fixtures)
 logs/
-
-# local backups (created during feature work, never committed)
-_backup/

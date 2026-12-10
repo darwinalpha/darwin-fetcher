@@ -3,8 +3,8 @@
 #
 # Mirrors old-fetch's send_wx_notification: WX_ROBOT_KEY -> the robot webhook,
 # POST a text message, require HTTP 200 and errcode:0. Unlike the old inline
-# string interpolation, JSON is built with the vendored jq so quotes/newlines
-# in a message cannot corrupt the payload.
+# string interpolation, JSON is built with jq (from PATH, overridable via
+# DARWIN_SH_TOOL_JQ) so quotes/newlines in a message cannot corrupt the payload.
 #
 # Notification is strictly best-effort: every public function returns 0 on a
 # transport failure after logging it, so a broken webhook never changes a
@@ -18,19 +18,10 @@ if [ -n "${_DFX_NOTIFY_LOADED:-}" ]; then
 fi
 _DFX_NOTIFY_LOADED=1
 
-# Resolve jq: explicit DARWIN_SH_TOOL_JQ wins, else the vendored binary.
+# Resolve jq: explicit DARWIN_SH_TOOL_JQ wins, else jq from PATH.
 dfx::notify::jq_bin() {
   if [ -n "${DARWIN_SH_TOOL_JQ:-}" ] && command -v "$DARWIN_SH_TOOL_JQ" >/dev/null 2>&1; then
     printf '%s\n' "$DARWIN_SH_TOOL_JQ"
-    return 0
-  fi
-  local vendored="${DFX_PROJECT_DIR:-.}/tools/jq.exe"
-  if [ -x "$vendored" ]; then
-    printf '%s\n' "$vendored"
-    return 0
-  fi
-  if [ -x "${vendored%.exe}" ]; then
-    printf '%s\n' "${vendored%.exe}"
     return 0
   fi
   command -v jq 2>/dev/null

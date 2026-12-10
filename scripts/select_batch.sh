@@ -238,6 +238,9 @@ select_unit_handler() {  # <task_id> <task_line>
   local task_id="$1" line="$2"
   local d ct m extra_args=()
   IFS=$'\t' read -r d ct m <<< "$line"
+  # The scan TSV carries Windows CRLF; strip the trailing CR from the mtime
+  # field so numeric checks/jq do not depend on the jq version's leniency.
+  m="${m%$'\r'}"
 
   if grep -qxF "$ct" "$CT_BREAKER" 2>/dev/null; then
     dfx::log::debug "SKIP ${ct}@${d}: ct stopped by the cache-failure breaker"

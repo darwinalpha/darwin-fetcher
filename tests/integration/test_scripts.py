@@ -204,7 +204,6 @@ class TestDoneLib:
         rec = tmp_path / "done.u.json"
         rec.write_text(json.dumps({"rows": 7, "active": True, "empty": ""}), encoding="utf-8")
         e = dict(env)
-        e["DARWIN_SH_TOOL_JQ"] = (REPO / "tools" / "jq.exe").as_posix()
         r = run_bash_inline(
             'echo "rows=$(dfx::done::record_field ' + rec.as_posix() + ' rows)"; '
             'echo "active=$(dfx::done::record_field ' + rec.as_posix() + ' active)"; '
@@ -1443,25 +1442,30 @@ class TestWorker:
     def test_worker_run_bounded_concurrency(self, tmp_path, env):
         tasks = tmp_path / "tasks.txt"
         tasks.write_text("a\nb\nc\nd\n", encoding="utf-8", newline="\n")
-        # Concurrency probe: each handler records its start/end ms via the
-        # project python (race-free, unlike shared files across subshells).
-        # With max-parallel=2 at least one pair of tasks must overlap in time.
-        # The 1.0s hold keeps the overlap window wide enough that scheduler
-        # jitter under a loaded test host cannot erase it.
+        # Concurrency probe: each handler records its start/end instant in a
+        # dedicated file. Concurrent processes must NOT append to one shared
+        # file -- POSIX O_APPEND is atomic but the Windows CRT append is not,
+        # so a dropped line used to produce a spurious KeyError('end') on
+        # ~20% of runs. One file per (tag, mode) removes that race entirely.
+        # With max-parallel=2 at least one pair of tasks must overlap in time;
+        # the 1.0s hold keeps the overlap window wide under scheduler jitter.
         probe = tmp_path / "timeline.py"
         probe.write_text(
             "import sys, time\n"
-            "mode, tag = sys.argv[1], sys.argv[2]\n"
-            "with open(sys.argv[3], 'a', encoding='utf-8') as fh:\n"
-            "    fh.write(f'{tag} {mode} {time.monotonic():.6f}\\n')\n",
+            "from pathlib import Path\n"
+            "mode, tag, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+            "Path(out_dir, tag + '.' + mode).write_text(\n"
+            "    f'{time.monotonic():.6f}\\n', encoding='utf-8'\n"
+            ")\n",
             encoding="utf-8", newline="\n",
         )
-        timeline = tmp_path / "timeline.txt"
+        timeline_dir = tmp_path / "timeline"
+        timeline_dir.mkdir()
         snippet = (
             'worker() { local id="$1" line="$2"; '
-            '  ' + Path(sys.executable).as_posix() + ' ' + probe.as_posix() + ' start "$id" ' + timeline.as_posix() + '; '
+            '  ' + Path(sys.executable).as_posix() + ' ' + probe.as_posix() + ' start "$id" ' + timeline_dir.as_posix() + '; '
             '  sleep 1.0; '
-            '  ' + Path(sys.executable).as_posix() + ' ' + probe.as_posix() + ' end "$id" ' + timeline.as_posix() + '; '
+            '  ' + Path(sys.executable).as_posix() + ' ' + probe.as_posix() + ' end "$id" ' + timeline_dir.as_posix() + '; '
             '  return 0; }; '
             'declare -A ST=(); '
             'dfx::worker::run ' + tasks.as_posix() + ' worker 2 ST; '
@@ -1475,9 +1479,18 @@ class TestWorker:
         # finish first (a sorted starts/ends comparison is order-sensitive and
         # flaky under load).
         rows: dict[str, dict[str, float]] = {}
-        for line in timeline.read_text(encoding="utf-8").splitlines():
-            tag, mode, ts = line.split()
-            rows.setdefault(tag, {})[mode] = float(ts)
+        for path in sorted(timeline_dir.glob("*.start")):
+            rows.setdefault(path.stem, {})["start"] = float(
+                path.read_text(encoding="utf-8").strip()
+            )
+        for path in sorted(timeline_dir.glob("*.end")):
+            rows.setdefault(path.stem, {})["end"] = float(
+                path.read_text(encoding="utf-8").strip()
+            )
+        assert len(rows) == 4, f"expected 4 tasks in timeline: {rows}"
+        assert all(set(v) == {"start", "end"} for v in rows.values()), (
+            f"incomplete timeline: {rows}"
+        )
         tags = list(rows)
         assert any(
             rows[a]["start"] < rows[b]["end"] and rows[b]["start"] < rows[a]["end"]

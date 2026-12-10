@@ -289,9 +289,12 @@ tests/
 
 ## 8. 环境与验证命令
 
-- venv：`C:/Users/admin/darwin_project/darwin-fetcher/.venv`（Windows 下解释器在 `.venv/Scripts/python.exe`）。
-- 离线测试：`cd darwin-fetcher && .venv/Scripts/python.exe -m pytest -m "not live" -q`
-- 真实冒烟：`.venv/Scripts/python.exe -m pytest -m live`
+- venv：`darwin-fetcher/.venv`（Windows 下解释器在 `.venv/Scripts/python.exe`）。
+- 外部依赖：`jq` 必须在 PATH（Git Bash 为 `/usr/bin/jq`）；检查点读写与通知 JSON 组装
+  都依赖它，可用 `DARWIN_SH_TOOL_JQ` 显式覆盖。仓库不再附带二进制（§17）。
+- 离线测试：`cd darwin-fetcher && .venv/Scripts/python.exe -m pytest -m "not live" -q --basetemp=run/tmp/<name>`
+  （Windows 下必须指定项目内临时目录，避免宿主 safe-delete 阈值）
+- 真实冒烟：`.venv/Scripts/python.exe -m pytest -m live --basetemp=run/tmp/<name>`
 - CLI 示例：
   ```bash
   darwin-fetch --source baostock --type stock_daily --date 2026-11-27 --root /path/to/project
@@ -3183,3 +3186,33 @@ safe-delete hook），保持原样，不要改成 `run/tmp`。
 
 Windows 默认 `%TEMP%` 会在清理阶段触发宿主 safe-delete 阈值；集成测试一律用
 `--basetemp=run/tmp/<name>` 指定项目内临时目录（§15.21 规范）。
+
+---
+
+## 17. 移除随仓库附带的 jq 与开发残留（2026-12-10）
+
+**动机**：运行环境已在 Git Bash 安装 `/usr/bin/jq`（`C:\Program Files\Git\usr\bin\jq.exe`，
+1.8.2），无需再随仓库携带 Windows 二进制；`_backup/` 是开发期备份残留；
+`migrate_oldfetch_inventory.sh` 的一次性迁移任务已完成。
+
+**变更**：
+- 删除 `tools/jq.exe`（及空 `tools/` 目录）。jq 现为**运行前置依赖**，从系统 PATH 解析；
+  `DARWIN_SH_TOOL_JQ` 仍可作显式覆盖（测试注入假 jq 即用此路径）。
+- `done.sh`：`dfx::done::jq_bin()` 精简为「显式覆盖 → `jq`（PATH）」；
+  `dfx::done::load_json()` 移除自动发现 vendored 二进制的分支（darwin-shell 的
+  `dsh::core::tool jq` 本就走 PATH）。
+- `notify.sh`：`dfx::notify::jq_bin()` 同样移除 vendored 回退。
+- 删除 `_backup/`（15 个开发备份文件，gitignored）并移除 `.gitignore` 里已失效的 `_backup/` 规则。
+- 删除 `scripts/migrate_oldfetch_inventory.sh`（无脚本/文档引用，历史迁移已完成）。
+- 测试：`test_record_and_manifest_field_read_via_jq` 去掉对 `tools/jq.exe` 的硬编码，
+  改走系统 PATH。`README.cn.md`、`docs/batch-guide.cn.md` 同步说明 jq 为前置依赖。
+- **暴露并修复的潜在 CRLF bug**：`derive_batch.sh` / `select_batch.sh` 读取扫描器
+  TSV 时，Python `print()` 在 Windows 管道输出 CRLF，行尾 `\r` 落进 mtime 字段。
+  vendored jq 1.7.1 的 `tonumber` 容忍尾随 `\r`，系统 jq 1.8.2 严格拒绝 → mtime
+  被写成 0 → derive 幂等判断失效（`test_derive_idempotent_*` / `_reruns_when_deps_move`）。
+  现两处在 `read` 边界用 `${m%$'\r'}` 剥离 CR，mtime 处理不再依赖 jq 版本。
+
+> §15 的历史条目（如 `5037bf8`、`tools/jq.exe`）记录的是当时事实，保留原文；
+> 当前状态以本节为准。**注意 §16.6 的基线表为精修中途记录**，本轮验证（2026-12-10）：
+> `pytest -m "not live"` 全量 **543 passed / 0 failed**；live 冒烟单独跑 **1 passed**
+> （含 live 的一次合并运行曾因外部网络卡顿中止，非代码问题）；合计 544 项全通过。

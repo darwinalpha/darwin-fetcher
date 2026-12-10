@@ -299,7 +299,7 @@ select_batch.sh --worker-handler darwin_fetcher.worker_stages:handle ...
   给 select/derive 注入不同桩。worker 请求失败时一律回退到一次性 CLI，保证批次不会因
   传输问题丢单元。
 - **检查点写入零 Python 冷启动**：`lib/done.sh` / `lib/clean_done.sh` / `lib/stage_done.sh`
-  统一用 `dfx::done::jq_bin`（优先 `$DARWIN_SH_TOOL_JQ`，其次包内 vendored jq，最后 PATH）
+  统一用 `dfx::done::jq_bin`（优先 `$DARWIN_SH_TOOL_JQ`，否则系统 PATH 的 jq）
   以 `jq -n` 原子写盘。`stage_done.sh` 是 select/derive 共用层，提供
   `is_fresh` / `clear` / `write` / `sum_outputs_rows`；三个 wrapper 的 outputs 行数统计也走
   jq，不再为一次 `json.loads` 拉起解释器。故障注入测试因此改用假 jq（`DARWIN_SH_TOOL_JQ`）。

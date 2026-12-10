@@ -40,12 +40,10 @@ export DFX_DONE_DIR
 # Both files live beside their counterparts, so moving the data tree does not
 # invalidate the manifest.
 
-# Load darwin-shell's json module. Point DARWIN_SH_TOOL_JQ at the vendored
-# binary when present so field reads work on a bare checkout (no system jq).
-# An explicit DARWIN_SH_TOOL_JQ always wins.
-# jq binary used by the checkpoint writers. pref: $DARWIN_SH_TOOL_JQ, then the
-# vendored tools/jq(.exe), then PATH. jq is already a hard dependency of the
-# dsh json module, so there is no python fallback.
+# Load darwin-shell's json module. jq is a hard dependency of both dsh::json
+# and the checkpoint writers; it is resolved from PATH (Git Bash /usr/bin/jq),
+# with DARWIN_SH_TOOL_JQ as an explicit override for tests/special hosts.
+# There is no python fallback: installing jq is a documented prerequisite.
 # Git Bash spells a Windows drive as /d/... while the project root is usually
 # D:/...; compare the two forms when relativising a path for the record.
 # Written with parameter expansion only: each fork here costs ~40 ms and this
@@ -91,9 +89,6 @@ dfx::done::jq_bin() {
     printf '%s' "$DARWIN_SH_TOOL_JQ"
     return 0
   fi
-  local vendored="${DFX_PROJECT_DIR:-.}/tools/jq.exe"
-  if [ -x "$vendored" ]; then printf '%s' "$vendored"; return 0; fi
-  if [ -x "${vendored%.exe}" ]; then printf '%s' "${vendored%.exe}"; return 0; fi
   printf 'jq'
 }
 
@@ -105,14 +100,6 @@ dfx::done::load_json() {
   else
     lib="${DFX_PROJECT_DIR:-.}/../darwin-shell/src/darwin_shell/share"
     [ -f "$lib/bootstrap.sh" ] || return 1
-  fi
-  if [ -z "${DARWIN_SH_TOOL_JQ:-}" ]; then
-    local vendored="${DFX_PROJECT_DIR:-.}/tools/jq.exe"
-    if [ -x "$vendored" ]; then
-      export DARWIN_SH_TOOL_JQ="$vendored"
-    elif [ -x "${vendored%.exe}" ]; then
-      export DARWIN_SH_TOOL_JQ="${vendored%.exe}"
-    fi
   fi
   export DARWIN_SH_LIB_DIR="$lib"
   # shellcheck source=/dev/null
