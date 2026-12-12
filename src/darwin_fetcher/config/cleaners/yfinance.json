@@ -32,6 +32,22 @@
           "merge": "${this.clean.field.mapping}"
         }
       },
+      "gold_us_hist": {
+        "outputs": [
+          "gold_ohlcv_us"
+        ],
+        "context": {
+          "symbol": "unit"
+        },
+        "mapping": {
+          "Open": "open",
+          "High": "high",
+          "Low": "low",
+          "Close": "close",
+          "Adj Close": "close_adj",
+          "Volume": "volume"
+        }
+      },
       "stock_us_1m": {
         "outputs": [
           "stk_1m_us"

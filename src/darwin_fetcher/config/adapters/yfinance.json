@@ -41,6 +41,24 @@
           "interval": "1d"
         }
       },
+      "gold_us_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "COMEX gold futures front-month continuous (GC=F) daily history; native USD/oz with real contract volume",
+        "method": "history",
+        "exchange": "COMEX",
+        "loop": "",
+        "item_arg": "",
+        "cli_args": ["start_date", "end_date"],
+        "filename": "GC=F",
+        "kwargs": {
+          "symbol": "GC=F",
+          "start": "{start_date}",
+          "end": "{end_date_next}",
+          "auto_adjust": false,
+          "actions": false,
+          "interval": "1d"
+        }
+      },
       "stock_us_1m": {
         "merge": "${this.fetch.defaults.hist}",
         "help": "One US ticker's 1-minute bars (last ~30 days only; Yahoo limit)",

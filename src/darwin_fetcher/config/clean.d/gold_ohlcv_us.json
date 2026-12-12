@@ -1,0 +1,16 @@
+{
+  "help": "COMEX 黄金期货连续合约日线（原生美元/盎司 + 真实手数成交量）",
+  "mount": "cleaner.clean_type",
+  "import": ["./stk_ohlcv_us.json"],
+  "gold_ohlcv_us": {
+    "merge": "${this.stk_ohlcv_us}",
+    "help": "GC=F 日线；volume=合约手数（×100=盎司），amount 源端不提供，close_adj=close（期货无复权）",
+    "output": ["symbol", "trade_date", "open", "high", "low", "close", "close_adj", "volume"],
+    "fields": {
+      "close_adj": {
+        "help": "期货无分红拆股，调整后收盘价等于原始收盘价",
+        "formula": "close"
+      }
+    }
+  }
+}

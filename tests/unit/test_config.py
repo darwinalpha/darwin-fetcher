@@ -143,6 +143,7 @@ def test_finzdata_types():
 
 def test_yfinance_types():
     assert config.list_types("yfinance") == [
+        "gold_us_hist",
         "stock_us_1m",
         "stock_us_actions",
         "stock_us_daily",
