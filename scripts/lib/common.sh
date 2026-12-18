@@ -212,15 +212,36 @@ dfx::log::dsh_dir() {
   printf '%s\n' "$(dfx::dsh_dir)"
 }
 
-# Locate darwin-shell's share directory. DARWIN_SH_LIB_DIR wins; else the
-# sibling checkout. Shared by the log/cli/json adapters so they agree.
+# Locate darwin-shell's share directory. Resolution order:
+#   1. DARWIN_SH_LIB_DIR (explicit override, when it contains bootstrap.sh)
+#   2. sibling checkout (../darwin-shell/src/darwin_shell/share) -- co-dev layout
+#   3. installed darwin_shell wheel/venv, probed via the python interpreter
+# The installed-layout fallback (3) lets the project run with all darwin-*
+# dependencies coming from PyPI into .venv, with no sibling checkouts present.
+# Shared by the log/cli/json adapters so they agree.
 dfx::dsh_dir() {
   if [ -n "${DARWIN_SH_LIB_DIR:-}" ] && [ -f "$DARWIN_SH_LIB_DIR/bootstrap.sh" ]; then
     printf '%s\n' "$DARWIN_SH_LIB_DIR"
     return 0
   fi
   local candidate="${DFX_PROJECT_DIR:-.}/../darwin-shell/src/darwin_shell/share"
-  [ -f "$candidate/bootstrap.sh" ] || return 1
+  if [ -f "$candidate/bootstrap.sh" ]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  # Installed layout: check the project's own .venv first (derived from this
+  # library's location, so it needs no env var and works from any cwd), then
+  # fall back to asking the active interpreter where darwin_shell is installed.
+  local root
+  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  for candidate in \
+    "$root/.venv/Lib/site-packages/darwin_shell/share" \
+    "$root/.venv/lib/site-packages/darwin_shell/share"
+  do
+    [ -f "$candidate/bootstrap.sh" ] && { printf '%s\n' "$candidate"; return 0; }
+  done
+  candidate="$(dfx::py -c 'import pathlib, darwin_shell; print((pathlib.Path(darwin_shell.__file__).resolve().parent / "share").as_posix())' 2>/dev/null)"
+  [ -n "$candidate" ] && [ -f "$candidate/bootstrap.sh" ] || return 1
   printf '%s\n' "$candidate"
 }
 

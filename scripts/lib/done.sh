@@ -98,8 +98,9 @@ dfx::done::load_json() {
   if [ -n "${DARWIN_SH_LIB_DIR:-}" ] && [ -f "$DARWIN_SH_LIB_DIR/bootstrap.sh" ]; then
     lib="$DARWIN_SH_LIB_DIR"
   else
-    lib="${DFX_PROJECT_DIR:-.}/../darwin-shell/src/darwin_shell/share"
-    [ -f "$lib/bootstrap.sh" ] || return 1
+    # Reuse the shared locator: explicit override -> sibling checkout ->
+    # installed darwin_shell wheel in .venv (no sibling required).
+    lib="$(dfx::dsh_dir)" || return 1
   fi
   export DARWIN_SH_LIB_DIR="$lib"
   # shellcheck source=/dev/null

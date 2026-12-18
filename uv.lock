@@ -442,37 +442,28 @@ wheels = [
 [[package]]
 name = "darwin-calendar"
 version = "0.1.1"
-source = { editable = "../darwin-calendar" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "exchange-calendars" },
     { name = "python-dateutil" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "exchange-calendars", specifier = ">=4.13,<5" },
-    { name = "pytest", marker = "extra == 'all'", specifier = ">=7.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=7.0" },
-    { name = "python-dateutil", specifier = ">=2.9" },
+sdist = { url = "https://files.pythonhosted.org/packages/89/c5/661e13b3013afd8c2a1d0780cd28f51bf8d3dd50c514d1be995f7221a26a/darwin_calendar-0.1.1.tar.gz", hash = "sha256:a9e117d21f175f41140294ff50ed38ed5d7951de3d7898c267761fc64b562969", size = 14361, upload-time = "2026-12-18T06:58:08.334Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/71/4e/b1806d6508727a463873bd847ffafc42ce77607662c234d8bf0086ee5dd0/darwin_calendar-0.1.1-py3-none-any.whl", hash = "sha256:58c65c5ae7f51b0d5873753be029f061c3658a30af0cef0d6736f73a26896ac2", size = 18482, upload-time = "2026-12-18T06:58:07.439Z" },
 ]
-provides-extras = ["test", "all"]
 
 [[package]]
 name = "darwin-cleaner"
 version = "0.5.1"
-source = { editable = "../darwin-cleaner" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pandas" },
     { name = "pyarrow" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "pandas", specifier = ">=2.0" },
-    { name = "pyarrow", specifier = ">=12" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
+sdist = { url = "https://files.pythonhosted.org/packages/73/5f/3dc6189ced0501d7d1f840136900f650e4cd910235b1502e903a64c7f5b7/darwin_cleaner-0.5.1.tar.gz", hash = "sha256:b86bf77d144b66dddc5ba56eb8e63a7c336f3b137061dfa0308e24c2eb54cc1e", size = 30092, upload-time = "2026-12-18T06:58:13.666Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2c/31/7a5445b20ec62807b1d8029d4ae832b50b9638cb4b3e455a4c898739654e/darwin_cleaner-0.5.1-py3-none-any.whl", hash = "sha256:40363c4ef0b2f7d2c5b91c2953eda735d7ac51f033e6d58304af5a136a2cc7c8", size = 27365, upload-time = "2026-12-18T06:58:12.844Z" },
 ]
-provides-extras = ["test"]
 
 [[package]]
 name = "darwin-cli"
@@ -486,17 +477,14 @@ wheels = [
 [[package]]
 name = "darwin-collector"
 version = "0.2.0"
-source = { editable = "../darwin-collector" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pandas" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "pandas", specifier = ">=2.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=7.0" },
+sdist = { url = "https://files.pythonhosted.org/packages/ff/f1/25de3da842913ed5e2535d10d70a981d4af51a3577a83c727efe05dd3697/darwin_collector-0.2.0.tar.gz", hash = "sha256:54720d3f6bc017206d80ae61eb54d3c6670bdb5e8165535ea79a4477a66137e3", size = 22139, upload-time = "2026-12-04T17:56:19.159Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e5/ec/ef4fea1d7569a244d92858e926312e1d1ecf7ce526cc318737efc3095346/darwin_collector-0.2.0-py3-none-any.whl", hash = "sha256:c587f8cf95c63052fc7dd1faebb3390e8f04342cac43fff7e6c4d31b633ad0ee", size = 27842, upload-time = "2026-12-04T17:56:18.118Z" },
 ]
-provides-extras = ["test"]
 
 [[package]]
 name = "darwin-config"
@@ -545,15 +533,15 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "baostock", specifier = ">=0.8.9,<0.10" },
-    { name = "darwin-calendar", editable = "../darwin-calendar" },
-    { name = "darwin-cleaner", editable = "../darwin-cleaner" },
+    { name = "darwin-calendar", specifier = ">=0.1.1,<0.2" },
+    { name = "darwin-cleaner", specifier = ">=0.5.0,<0.6" },
     { name = "darwin-cli", specifier = ">=0.3.2,<0.4" },
-    { name = "darwin-collector", editable = "../darwin-collector" },
+    { name = "darwin-collector", specifier = ">=0.2.0,<0.3" },
     { name = "darwin-config", specifier = ">=0.3.3,<0.4" },
     { name = "darwin-logger", specifier = ">=0.1.4,<0.2" },
-    { name = "darwin-merger", editable = "../darwin-merger" },
-    { name = "darwin-shell", editable = "../darwin-shell" },
-    { name = "darwin-symbols", editable = "../darwin-symbols" },
+    { name = "darwin-merger", specifier = ">=0.1.3,<0.2" },
+    { name = "darwin-shell", specifier = ">=0.2.0,<0.3" },
+    { name = "darwin-symbols", specifier = ">=0.1.0,<0.2" },
     { name = "duckdb", specifier = ">=1.1,<2" },
     { name = "finzdata", specifier = ">=0.1.19" },
     { name = "ftshare" },
@@ -583,31 +571,28 @@ wheels = [
 [[package]]
 name = "darwin-merger"
 version = "0.1.3"
-source = { editable = "../darwin-merger" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pandas" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "pandas", specifier = ">=2.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
+sdist = { url = "https://files.pythonhosted.org/packages/d7/6c/ba73cd3fe027eff76b789345b3d766937d7ff54c7f83bd5fa1c842d638e3/darwin_merger-0.1.3.tar.gz", hash = "sha256:116037899e4b72f6c8d773a7da9f0525ddc3f6f5f1a66c2808c33ff55b840697", size = 22112, upload-time = "2026-11-28T09:17:06.79Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5a/82/a1ea9108ed4554b53a792497042d1ae53ba6abc25b01fd1ad5d378186598/darwin_merger-0.1.3-py3-none-any.whl", hash = "sha256:827faf93614c877ed2984ce23782866f0c44fb6d845fd1be072c1713c9c945d8", size = 17485, upload-time = "2026-11-28T09:17:06.003Z" },
 ]
-provides-extras = ["test"]
 
 [[package]]
 name = "darwin-shell"
 version = "0.2.0"
-source = { editable = "../darwin-shell" }
-
-[package.metadata]
-requires-dist = [{ name = "pytest", marker = "extra == 'test'", specifier = ">=8" }]
-provides-extras = ["test"]
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ea/9f/3c0666fcda2522efa99e8c5787b6faa8503d866be5f123a575c86f35af1e/darwin_shell-0.2.0.tar.gz", hash = "sha256:a4fa813d62c81f9acb3914863a3cd4af3f2ee610b364c67903128e718467de16", size = 94441, upload-time = "2026-12-08T05:30:41.596Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/41/40/593c359e4584020b474caee153e009704a6ba2b158d798dde2e5b9c1f8c9/darwin_shell-0.2.0-py3-none-any.whl", hash = "sha256:bba6d17f32f19d82b48d4d21db95ca5c0274501abc6729e530ea6eba988049a4", size = 78617, upload-time = "2026-12-08T05:30:40.609Z" },
+]
 
 [[package]]
 name = "darwin-symbols"
 version = "0.1.0"
-source = { editable = "../darwin-symbols" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ohlcvault", extra = ["pandas"] },
     { name = "pandas" },
@@ -615,18 +600,10 @@ dependencies = [
     { name = "pyarrow" },
     { name = "tickflow" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "ohlcvault", extras = ["pandas"], specifier = ">=0.3" },
-    { name = "pandas", specifier = ">=2.0" },
-    { name = "platformdirs", specifier = ">=4" },
-    { name = "pyarrow", specifier = ">=14" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
-    { name = "pytest-cov", marker = "extra == 'test'", specifier = ">=5" },
-    { name = "tickflow", specifier = ">=0.1.24" },
+sdist = { url = "https://files.pythonhosted.org/packages/d4/b0/96b53c555e09ef82a3efdd70173cd398673ef89473284de371ffbc511575/darwin_symbols-0.1.0.tar.gz", hash = "sha256:2571a84d831b38a155fa197877ea333b2fa160c7a828dfa9e45ab20b800987cc", size = 14535, upload-time = "2026-11-29T08:56:01.4Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/99/7a/5eff3e4453d05ef4e071eba24b6898e7936750544e64ab9bdeb0e1a3bcc9/darwin_symbols-0.1.0-py3-none-any.whl", hash = "sha256:03905ebe84eef95531e6e773e0fbaa0a142e2459c1df3a305b22e610b361cbfd", size = 17293, upload-time = "2026-11-29T08:56:00.554Z" },
 ]
-provides-extras = ["test"]
 
 [[package]]
 name = "duckdb"

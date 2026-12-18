@@ -4,6 +4,37 @@
 > 本文自包含：不需要阅读历史对话即可继续工作。
 > **最新更新：2026-12-06（select/derive 独立成阶段见 §12–§13；清洗契约补全见 §14）。第 0/6/9 节为早期快照，现状以 §10–§14 为准。**
 
+## 接手导读（2026-12-18，新机器迁移后首次通读）
+
+> 本节是一次完整代码通读后的速览与**环境告警**；权威决策仍以 §10–§17 为准。
+
+**代码现状（通读确认，与文档一致）**：fetch / clean / select / derive 四阶段均已收口，
+`main` 分支干净（HEAD `da4063c`，yfinance 新增 GC=F 黄金期货 `gold_us_hist` 类型）。
+Python 分层清晰：`share/{fetch,clean,select}.py` → `_entry.run_cli`（配置加载 + darwin-cli 解析 + 日志）
+→ 四个无状态引擎 `fetcher.py` / `cleaner.py` / `selector.py` / `derive.py`（只落 parquet + manifest、
+返回退出码，从不碰 `data/done`）；断点由 shell wrapper 依退出码 + manifest 推导。
+常驻 worker 有两套 handler：`worker.py`（fetch，缓存 SDK 登录）与 `worker_stages.py`（clean/select/derive，
+共享 pandas/duckdb 导入）。配置树单一来源在 `src/darwin_fetcher/config/`，`config.py::load_config`
+按 `app.json → _MOUNTED_FILES → adapters/ → clean.d/ → cleaners/ → derive.d/` 顺序挂载。
+11 源 / 52 clean type / 1 derive type（`stk_base` 基线）当前可加载。`derive.py` 的公式用
+占位符替换 + `eval`（`__builtins__` 清空，仅 pd/np/abs）后经拓扑排序逐字段求值。
+
+**✅ 环境已自包含（2026-12-18 解决；原 sibling 阻塞已消除）**：新机 `C:\coding` 不再需要任何
+sibling 库。用户已把 `darwin-calendar 0.1.1` 与 `darwin-cleaner 0.5.1` 发布到 PyPI，至此 9 个
+`darwin-*` 依赖全部可从 registry 解析。改造内容：
+- `pyproject.toml`：删除 `[tool.uv.sources]` 的 6 个 editable sibling path，改为纯 PyPI 解析；
+  `uv.lock` 已重生成，全部 darwin-* 来源均为 `registry = https://pypi.org/simple`。
+- `.venv` 已用 uv 重建（CPython 3.12.16）并 `uv sync --frozen --extra test` 装齐依赖含 pytest。
+- **shell 层路径适配**：`scripts/lib/common.sh::dfx::dsh_dir()` 与 `scripts/lib/done.sh::
+  dfx::done::load_json()` 增加 darwin-shell 定位 fallback：`DARWIN_SH_LIB_DIR` 显式覆盖 →
+  sibling checkout（旧布局不变）→ **项目自身 `.venv/Lib/site-packages/darwin_shell/share`**
+  （由 `BASH_SOURCE` 推导 root，无 env 依赖）→ python 探测。纯增量，旧机器行为不变。
+- **前置系统依赖 `jq`**（HANDOFF §17 约定）：本机 Git Bash 原缺 jq，已安装 jq 1.8.2 到
+  `C:\Users\admin\bin\jq.exe`（在 PATH 中）。装其它机器时须确保 `jq` 在 PATH（见 §17）。
+> uv 重建坑：直接用 `.venv/Scripts/uv.exe` 执行 `uv sync` 会因 Windows 不允许删除自身所在
+> `Scripts` 目录而报 `os error 5`；先把 `uv.exe` 复制到仓库内临时目录（如 `run/tmp/uvtool/`）再执行。
+> 常规回归：`.venv/Scripts/python.exe -m pytest -m "not live" -q --basetemp=run/tmp/<name>`（基线 543 passed）。
+
 ## 0. 一句话现状与接手第一动作
 
 **现状（2026-12-06，权威）**：**fetch、clean、select、derive 四个阶段已各自收口，编排脚本一一对应**。
