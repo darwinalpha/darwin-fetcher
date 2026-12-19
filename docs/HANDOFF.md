@@ -74,6 +74,29 @@ python scripts/utils/migrate_old_data.py --root /opt/darwin --apply --limit 20
 python scripts/utils/migrate_old_data.py --root /opt/darwin --apply
 ```
 
+#### 旧 hist 类型恢复（2026-12-19，48012 个）
+
+生产 scan 里 `unmapped_type` 中 4 个 hist 类型共 **48012** 个文件，按"绝对不跨 source"原则
+在**原 source** 下恢复为 `enabled:false` 的 fetch type（只用于历史落地，cron 永不抓）：
+
+| 旧路径 source/type | 数量 | 新增 fetch type（enabled:false） | clean 输出 |
+| --- | --- | --- | --- |
+| tickflow/stock_hist | 22186 | `tickflow.stock_hist` | stk_ohlcv |
+| tickflow/stock_hist_us | 21324 | `tickflow.stock_us_hist`（BUILTIN 已改名） | stk_ohlcv_us |
+| ftshare/stock_hist | 4485 | `ftshare.stock_hist` | stk_ohlcv + stk_turnover |
+| ftshare/stock_index_hist | 17 | `ftshare.stock_index_hist` | stk_index_ohlcv |
+
+改动文件：`config/adapters/{tickflow,ftshare}.json`（method/kwargs 照抄 old-fetch）、
+`config/cleaners/{tickflow,ftshare}.json`（clean 映射照抄 old-fetch adapter_clean.json）。
+`enabled:false` 生效机制：`config.list_types()` 不过滤 enabled → migrate scan 判为可转换；
+`scripts/lib/batch.sh:662` 按 type enabled 过滤 → cron 不抓。
+
+**CLI disabled 逃逸开关**：`load_type_params`（`actions/load_type_params.py`）默认拒绝
+`enabled:false` 的 type，会让 migrate 调 wrapper 时 resolve-paths rc=2。新增 env 开关
+`DFX_ALLOW_DISABLED_TYPE=1`，**仅** `migrate_old_data.py::invoke_wrapper` 在子进程里设置，
+让 exists→exit-6 回填链路走通；正常 CLI/cron 不设，disabled 仍然拒绝。回归测试
+`tests/unit/test_load_type_params.py`。**single/adj 不恢复、board_code 放弃的判定不变。**
+
 ## 0. 一句话现状与接手第一动作
 
 **现状（2026-12-06，权威）**：**fetch、clean、select、derive 四个阶段已各自收口，编排脚本一一对应**。

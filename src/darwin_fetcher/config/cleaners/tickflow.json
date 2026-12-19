@@ -1,8 +1,24 @@
 {
   "mount": "cleaner.tickflow",
-  "help": "TickFlow fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; renames: stock_hist_hk->stock_hk_hist, stock_single_hk->stock_hk_single; dropped: stock_hist/stock_hist_us/stock_single_us/etf_code - fetch types not in darwin-fetcher)",
+  "help": "TickFlow fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; renames: stock_hist_hk->stock_hk_hist, stock_single_hk->stock_hk_single; stock_hist/stock_hist_us restored enabled=false for legacy-data migration only; dropped: stock_single_us/etf_code - fetch types not in darwin-fetcher)",
   "clean": {
     "types": {
+      "stock_hist": {
+        "outputs": ["stk_ohlcv"],
+        "help": "Legacy tickflow/stock_hist replay (enabled=false in fetch); old clean mapping restored so migrated parquet can be washed",
+        "transform": {
+          "trade_date": { "action": "date_to_compact" },
+          "volume": { "factor": 100 }
+        }
+      },
+      "stock_us_hist": {
+        "outputs": ["stk_ohlcv_us"],
+        "help": "Legacy tickflow/stock_hist_us replay (enabled=false in fetch); old clean mapping restored",
+        "transform": {
+          "trade_date": { "action": "date_to_compact" },
+          "amount": { "action": "zero_to_nan" }
+        }
+      },
       "stock_hist_1m": {
         "outputs": ["stk_1m"],
         "transform": {

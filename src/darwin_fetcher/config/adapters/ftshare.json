@@ -13,6 +13,30 @@
       "interval": 0.3
     },
     "types": {
+      "stock_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One A-share instrument's daily history (old-layout ftshare/stock_hist). Historical replay only: enabled=false so cron never fetches; kept for migrate_old_data.py to land legacy parquet into the new tree",
+        "enabled": false,
+        "method": "stock_candlesticks",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "interval_unit": "day",
+          "since_ts_millis": "{start_date_ms}",
+          "until_ts_millis": "{end_date_ms}"
+        }
+      },
+      "stock_index_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One A-share index's daily history (old-layout ftshare/stock_index_hist). Historical replay only: enabled=false; kept so migrate_old_data.py can land legacy parquet",
+        "enabled": false,
+        "method": "index_candlesticks",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "interval_unit": "day",
+          "since_ts_millis": "{start_date_ms}",
+          "until_ts_millis": "{end_date_ms}"
+        }
+      },
       "stock_snapshot": {
         "merge": "${this.fetch.defaults.daily}",
         "help": "Full-market A-share intraday/close snapshot for one date (D16/D20: renamed from stock_realtime)",

@@ -1,6 +1,6 @@
 {
   "mount": "cleaner.ftshare",
-  "help": "FTShare fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; rename: stock_realtime->stock_snapshot; dropped: types not in darwin-fetcher)",
+  "help": "FTShare fetch type -> clean type mapping (migrated from old-fetch adapter_clean.json; rename: stock_realtime->stock_snapshot; stock_hist/stock_index_hist restored enabled=false for legacy-data migration only; dropped: other types not in darwin-fetcher)",
   "clean": {
     "field": {
       "mapping": {
@@ -20,6 +20,14 @@
       }
     },
     "types": {
+      "stock_hist": {
+        "outputs": ["stk_ohlcv", "stk_turnover"],
+        "help": "Legacy ftshare/stock_hist replay (enabled=false in fetch); old clean mapping restored. Uses source-level clean.field defaults, matching old-fetch"
+      },
+      "stock_index_hist": {
+        "outputs": ["stk_index_ohlcv"],
+        "help": "Legacy ftshare/stock_index_hist replay (enabled=false in fetch); old clean mapping restored"
+      },
       "stock_snapshot": {
         "outputs": ["stk_ohlcv", "stk_valuation", "stk_turnover", "stk_scale", "stk_st", "stk_bidask"],
         "context": { "trade_date": "unit" },

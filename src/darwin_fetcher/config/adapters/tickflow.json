@@ -13,6 +13,37 @@
       "interval": 0.2
     },
     "types": {
+      "stock_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One A-share instrument's daily history (old-layout tickflow/stock_hist). Historical replay only: enabled=false so cron never fetches; kept for migrate_old_data.py to land legacy parquet into the new tree",
+        "enabled": false,
+        "method": "klines.get",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "period": "1d",
+          "start_time": "{start_date_ms}",
+          "end_time": "{end_date_ms}",
+          "count": 10000,
+          "as_dataframe": true,
+          "adjust": "none"
+        }
+      },
+      "stock_us_hist": {
+        "merge": "${this.fetch.defaults.hist}",
+        "help": "One US instrument's daily history (old-layout tickflow/stock_hist_us). Historical replay only: enabled=false; kept so migrate_old_data.py can land legacy parquet",
+        "enabled": false,
+        "exchange": "NYSE",
+        "method": "klines.get",
+        "kwargs": {
+          "symbol": "{symbol}",
+          "period": "1d",
+          "start_time": "{start_date_ms}",
+          "end_time": "{end_date_ms}",
+          "count": 10000,
+          "as_dataframe": true,
+          "adjust": "none"
+        }
+      },
       "stock_hk_hist": {
         "merge": "${this.fetch.defaults.hist}",
         "help": "One HK instrument's daily history (unadjusted, adjust=none)",

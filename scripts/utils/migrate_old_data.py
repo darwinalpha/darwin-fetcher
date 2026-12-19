@@ -583,6 +583,12 @@ def invoke_wrapper(root: Path, unit: Unit) -> Tuple[int, str]:
             cmd += [flag, str(unit.cli[key])]
     env = dict(os.environ)
     env["DFX_DATA_DIR"] = str(unit_data_dir)
+    # Restored hist types are declared `enabled:false` so the batch/cron tier
+    # never fetches them; the CLI's load_type_params action rejects such types
+    # by default. Opt in for THIS wrapper subprocess only so --resolve-paths
+    # and the exists->exit-6 done backfill can run. Nothing else in the system
+    # sets this var, so disabled types stay invisible to cron / normal CLI.
+    env["DFX_ALLOW_DISABLED_TYPE"] = "1"
     # Prefer the project's own venv so `python -m darwin_fetcher...` inside the
     # wrapper resolves the same interpreter/config as this script, even when
     # the caller's PATH only has a bare system python.
