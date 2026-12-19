@@ -1,6 +1,13 @@
 # darwin-fetcher 开发/常驻调度镜像
 # build: docker build -f docker/Dockerfile -t darwin-fetcher:dev .
-# run:   docker run --env-file .env -v /data/data:/opt/darwin/data darwin-fetcher:dev
+# run:   docker run -d --name darwin-fetcher \
+#          --env-file /data/work/darwin-fetcher/.env \
+#          -v /data/work/darwin-fetcher/.env:/opt/darwin/.env:ro \
+#          -v /data/data:/opt/darwin/data \
+#          -v /data/logs:/opt/darwin/run/logs \
+#          -v /data/logs/cron:/opt/darwin/var/log \
+#          -v /data/work/darwin-fetcher/cron:/opt/darwin/cron:ro \
+#          darwin-fetcher:dev
 FROM python:3.12.10-slim
 
 ARG DEBIAN_MIRROR=http://mirrors.tencent.com/debian
@@ -32,7 +39,10 @@ RUN ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
     chown -R darwin:darwin /var/log/cron /var/log/supervisor
 
 # uv（替代 pip 安装依赖，版本对齐本机 0.13.13）
-COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /usr/local/bin/
+# 从 PyPI 安装，规避 ghcr.io 在国内网络不可达；PIP_INDEX_URL 已走腾讯源
+# VIRTUAL_ENV= 确保装到系统 Python（此时 .venv 尚未创建）
+RUN VIRTUAL_ENV= python -m pip install --no-cache-dir uv==0.13.13 && \
+    uv --version
 
 WORKDIR /opt/darwin
 
@@ -47,25 +57,29 @@ RUN uv sync --frozen --no-dev && \
 COPY --chown=darwin:darwin scripts ./scripts
 COPY --chown=darwin:darwin cron ./cron
 # cron 示例把日志写到 /opt/darwin/var/log，需预先建好并给 darwin 用户写权限
+# 另存一份默认 crontab 到挂载目录之外：host 挂 cron/ 时镜像内示例会被遮蔽，回退需用它
 RUN mkdir -p /opt/darwin/data /opt/darwin/run /opt/darwin/var/log && \
+    cp /opt/darwin/cron/fetch.cron.example /opt/darwin/fetch.cron.default && \
     chown -R darwin:darwin /opt/darwin/data /opt/darwin/run /opt/darwin/var/log
 
-# supervisor：常驻 cron（对齐参考 darwin.conf）
+# supervisor：常驻 cron + crontab 热更新 watchdog
 RUN printf '%s\n' \
     '[supervisord]' 'nodaemon=true' 'user=root' '' \
     '[program:cron]' 'command=/usr/sbin/cron -f' 'autostart=true' 'autorestart=true' \
     'user=root' 'stdout_logfile=/var/log/supervisor/cron-stdout.log' \
     'stderr_logfile=/var/log/supervisor/cron-stderr.log' \
-    'environment=PYTHONUNBUFFERED=1,TZ=Asia/Shanghai,PATH=/opt/darwin/.venv/bin:/usr/local/bin:/usr/bin:/bin' \
+    'environment=PYTHONUNBUFFERED=1,TZ=Asia/Shanghai,PATH=/opt/darwin/.venv/bin:/usr/local/bin:/usr/bin:/bin' '' \
+    '[program:cron-watch]' 'command=/usr/local/bin/cron-watch.sh' 'autostart=true' 'autorestart=true' \
+    'user=root' 'stdout_logfile=/var/log/supervisor/watch-stdout.log' \
+    'stderr_logfile=/var/log/supervisor/watch-stderr.log' \
     > /etc/supervisor/conf.d/darwin.conf
 
-# 启动脚本内联生成：加载 crontab + 拉起 supervisor
-# cron job 不继承容器 env，故把 PATH/SHELL/TZ 与 token 作为 VAR=value 行注入 crontab 顶部
+# crontab 装载器：cron job 不继承容器 env，故把 PATH/SHELL/TZ 与 token 作为
+# VAR=value 行注入顶部；WHY 抽成独立脚本：启动和 watchdog 共用同一份逻辑
 RUN printf '%s\n' \
     '#!/bin/bash' 'set -e' \
-    'cd /opt/darwin' \
     'CRON_FILE=/opt/darwin/cron/crontab' \
-    '[ -f "$CRON_FILE" ] || CRON_FILE=/opt/darwin/cron/fetch.cron.example' \
+    '[ -f "$CRON_FILE" ] || CRON_FILE=/opt/darwin/fetch.cron.default' \
     '{' \
     '  echo "PATH=/opt/darwin/.venv/bin:/usr/local/bin:/usr/bin:/bin"' \
     '  echo "SHELL=/bin/bash"' \
@@ -73,7 +87,30 @@ RUN printf '%s\n' \
     '  env | grep -E "^(TUSHARE_TOKEN|TICKFLOW_TOKEN|FTSHARE_API_KEY|FTSHARE_API_KEYS|FINZDATA_API_KEY|MASSIVE_API_KEY|ZZSHARE_TOKEN|THS_TOKEN|TUFILE_DATA_DIR|DFX_DATA_DIR|DFX_RUN_DIR|DFX_LOG_LEVEL)=" || true' \
     '  cat "$CRON_FILE"' \
     '} | crontab -u darwin -' \
-    'echo "crontab loaded from $CRON_FILE"' \
+    'echo "[$(date +%FT%T)] crontab loaded from $CRON_FILE"' \
+    > /usr/local/bin/load-crontab.sh && chmod +x /usr/local/bin/load-crontab.sh
+
+# watchdog：每 30s 比对挂载 crontab 的 sha256，变化即重载（幂等：内容不变不重装）
+RUN printf '%s\n' \
+    '#!/bin/bash' 'set -u' \
+    'CRON_FILE=/opt/darwin/cron/crontab' \
+    '[ -f "$CRON_FILE" ] || CRON_FILE=/opt/darwin/fetch.cron.default' \
+    'LAST=""' \
+    'while true; do' \
+    '  NOW=$(sha256sum "$CRON_FILE" 2>/dev/null | cut -d" " -f1 || true)' \
+    '  if [ -n "$NOW" ] && [ "$NOW" != "$LAST" ]; then' \
+    '    /usr/local/bin/load-crontab.sh' \
+    '    LAST="$NOW"' \
+    '  fi' \
+    '  sleep 30' \
+    'done' \
+    > /usr/local/bin/cron-watch.sh && chmod +x /usr/local/bin/cron-watch.sh
+
+# 启动脚本：先装载一次 crontab 再拉起 supervisor（watchdog 由 supervisor 托管）
+RUN printf '%s\n' \
+    '#!/bin/bash' 'set -e' \
+    'cd /opt/darwin' \
+    '/usr/local/bin/load-crontab.sh' \
     'exec /usr/bin/supervisord -n -c /etc/supervisor/supervisord.conf' \
     > /usr/local/bin/start.sh && chmod +x /usr/local/bin/start.sh
 
