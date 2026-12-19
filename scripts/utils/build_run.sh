@@ -22,7 +22,7 @@
 #   DFX_DEPLOY_PROJECT_DIR / DFX_DEPLOY_IMAGE / DFX_DEPLOY_CONTAINER
 #   DFX_DEPLOY_ENV_FILE / DFX_DEPLOY_DATA_DIR / DFX_DEPLOY_LOG_DIR
 #   DFX_DEPLOY_CRON_LOG_DIR / DFX_DEPLOY_CRON_DIR / DFX_DEPLOY_STATE
-#   DFX_DEPLOY_STOP_TIMEOUT
+#   DFX_DEPLOY_STOP_TIMEOUT / DFX_DEPLOY_OLD_DATA_DIR
 
 set -euo pipefail
 
@@ -37,6 +37,8 @@ DFX_DEPLOY_CRON_LOG_DIR="${DFX_DEPLOY_CRON_LOG_DIR:-$DFX_DEPLOY_LOG_DIR/cron}"
 DFX_DEPLOY_CRON_DIR="${DFX_DEPLOY_CRON_DIR:-$DFX_DEPLOY_PROJECT_DIR/cron}"
 DFX_DEPLOY_STATE="${DFX_DEPLOY_STATE:-/data/work/.darwin-fetcher-deploy-state}"
 DFX_DEPLOY_STOP_TIMEOUT="${DFX_DEPLOY_STOP_TIMEOUT:-60}"
+# 可选历史数据挂载：宿主机目录存在才挂，不存在则跳过（不报致命错）
+DFX_DEPLOY_OLD_DATA_DIR="${DFX_DEPLOY_OLD_DATA_DIR:-/data/backup/data/raw}"
 # ================================================
 
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
@@ -49,6 +51,12 @@ code_fingerprint() {
     cd "$dir"
     {
       printf 'IMAGE=%s\n' "$DFX_DEPLOY_IMAGE"
+      # 可选挂载的目录是否存在 → 影响 docker run 参数，纳入指纹
+      if [ -d "$DFX_DEPLOY_OLD_DATA_DIR" ]; then
+        printf 'OLD_DATA_MOUNT=1\n'
+      else
+        printf 'OLD_DATA_MOUNT=0\n'
+      fi
       git rev-parse HEAD 2>/dev/null || printf 'no-git\n'
       find src scripts -type f \
         ! -name '*.pyc' ! -name '*.pyo' ! -path '*/__pycache__/*' -print0 2>/dev/null \
@@ -118,6 +126,16 @@ replace_container() {
     docker stop -t "$DFX_DEPLOY_STOP_TIMEOUT" "$name" >/dev/null || true
     docker rm "$name" >/dev/null || die "删除旧容器失败"
   fi
+  # 可选挂载：宿主机历史数据目录存在才挂到 /opt/darwin/data/old
+  # 用数组累积 -v 参数，避免空字符串被当成一个无效参数传给 docker
+  local -a volume_args=()
+  if [ -d "$DFX_DEPLOY_OLD_DATA_DIR" ]; then
+    volume_args+=( -v "$DFX_DEPLOY_OLD_DATA_DIR:/opt/darwin/data/old" )
+    log "挂载历史数据: $DFX_DEPLOY_OLD_DATA_DIR -> /opt/darwin/data/old"
+  else
+    log "跳过历史数据挂载（宿主机不存在: $DFX_DEPLOY_OLD_DATA_DIR）"
+  fi
+
   log "starting $name ..."
   docker run -d \
     --name "$name" \
@@ -127,6 +145,7 @@ replace_container() {
     -v "$DFX_DEPLOY_LOG_DIR:/opt/darwin/run/logs" \
     -v "$DFX_DEPLOY_CRON_LOG_DIR:/opt/darwin/run/cron" \
     -v "$DFX_DEPLOY_CRON_DIR:/opt/darwin/cron:ro" \
+    "${volume_args[@]}" \
     "$DFX_DEPLOY_IMAGE" >/dev/null || die "docker run 失败"
 }
 
@@ -170,7 +189,7 @@ main() {
     log "[check] code:   ${code_before:0:12} (上次 ${sc:0:12})"
     log "[check] config: ${config_before:0:12} (上次 ${cc:0:12})"
     if [ "$state_code" != "$code_before" ]; then
-      log "[check] -> 代码有变动，将 rebuild"
+      log "[check] -> 代码/挂载参数有变动，将 rebuild + 替换容器"
     fi
     if [ "$state_config" != "$config_before" ]; then
       log "[check] -> 配置有变动，仅热加载，不 rebuild"
