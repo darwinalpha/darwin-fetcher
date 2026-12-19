@@ -50,10 +50,16 @@ sibling 库。用户已把 `darwin-calendar 0.1.1` 与 `darwin-cleaner 0.5.1` �
 - **type 映射**：`BUILTIN_TYPE_MAP` 内置已知改名（stock_basic_daily→stock_fundamentals_daily、
   gold_sge_daily→gold_daily、stock_flow_daily_eastmoney→stock_em_flow_daily …），`--type-map FILE`
   可覆盖；映射后新版不存在的 type 按 source/type 聚合进汇总表并跳过，不猜测。`tufile` 恒排除。
+- **旧 single 数据显式跳过**：`SKIP_TYPES` 列出旧 single-category 类型（tickflow/stock_single_hk、
+  tickflow/stock_single_us、ftshare/etf_single 等），以 `obsolete_single` 理由汇总跳过，不做
+  single→daily 合并。新版无 single 布局，HK/US 日线由 ohlcvault/massive/yfinance/baostock 的
+  活跃源覆盖；生产 scan 中 stock_single_hk / stock_single_us 各有约 20 万 / 18 万文件、
+  etf_single 约 3.3 万，显式跳过可避免误入 `missing_tokens` / `unmapped_type`。
 - **最小 manifest**：只写新管线实际读取的字段（status/rows/error/data_hash 被 done.sh 投影；
   schema_version/params/timestamps 属新契约），不搬运旧 meta 的额外字段。
-- **CLI**：`--old-root`（必填）、`--root`、`--data-dir`（测试隔离）、`--source`/`--types`（过滤）、
-  `--scan`（打印前 10 个转换、不落盘）、`--apply`（真正执行，默认 dry-run）、`--limit`（小批验证）。
+- **CLI**：`--old-root`（默认 `<root>/data/old`，仅旧数据在别处时才要传）、`--root`（默认 cwd）、
+  `--data-dir`（测试隔离）、`--source`/`--types`（过滤）、`--scan`（打印前 10 个转换、不落盘）、
+  `--apply`（真正执行，默认 dry-run）、`--limit`（小批验证）、`--detail N`（汇总里每类跳过原因显示 N 条样例源路径）。
 - **clean 触发**：迁出的 `done.` 由 `clean_batch.sh`（扫 `data/done/fetch` 的 mtime）在常规 cron 中接管，
   脚本本身不编排 clean。
 - **最终统计**：`try/finally` 保证正常结束、dry-run、`--scan`、Ctrl-C、异常都输出同一份汇总：
@@ -63,9 +69,9 @@ sibling 库。用户已把 `darwin-calendar 0.1.1` 与 `darwin-cleaner 0.5.1` �
 
 用法：
 ```
-python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old --root /opt/darwin --scan
-python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old --root /opt/darwin --apply --limit 20
-python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old --root /opt/darwin --apply
+python scripts/utils/migrate_old_data.py --root /opt/darwin --scan
+python scripts/utils/migrate_old_data.py --root /opt/darwin --apply --limit 20
+python scripts/utils/migrate_old_data.py --root /opt/darwin --apply
 ```
 
 ## 0. 一句话现状与接手第一动作

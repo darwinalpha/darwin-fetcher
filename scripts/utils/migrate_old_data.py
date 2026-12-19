@@ -48,26 +48,27 @@ Idempotency / resumability (daily re-runs while old data is still downloading):
   * sources are scanned fresh every run, so newly downloaded old files enter
     naturally on the next daily pass.
 
-Usage::
+Usage (``--old-root`` defaults to ``<root>/data/old``; pass it only when the
+old data lives elsewhere)::
 
     # preview conversions (no writes), first 10 lines
-    python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old \
-        --root /opt/darwin --scan
+    python scripts/utils/migrate_old_data.py --root /opt/darwin --scan
 
     # copy at most 20 units and verify the engine path end to end
-    python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old \
-        --root /opt/darwin --apply --limit 20
+    python scripts/utils/migrate_old_data.py --root /opt/darwin --apply --limit 20
 
     # full migration (tufile excluded; disabled types ignored)
-    python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old \
-        --root /opt/darwin --apply
+    python scripts/utils/migrate_old_data.py --root /opt/darwin --apply
 
 Type mapping is configurable via ``--type-map FILE`` (JSON:
 ``{"<source>": {"<old_type>": "<new_type>"}}``).  Built-in defaults cover the
 known renames (stock_basic_daily->stock_fundamentals_daily,
 gold_sge_daily->gold_daily, ...).  Same-name types pass through.  ``tufile`` is
-always excluded (separate migration project).  Anything absent from the new
-config is reported, never guessed.
+always excluded (separate migration project).  Old ``single``-category datasets
+(listed in ``SKIP_TYPES``) are explicitly skipped under ``obsolete_single``
+because the new config has no single layout and active daily/hist sources
+already cover them; no single->daily merge is attempted.  Anything absent from
+the new config is reported, never guessed.
 """
 
 from __future__ import annotations
@@ -97,6 +98,20 @@ from darwin_fetcher.writer import hash_data_file  # noqa: E402
 # Sources that belong to a different migration project and are never touched.
 EXCLUDED_SOURCES = frozenset({"tufile"})
 
+# Old "single"-category datasets are one-file-per-symbol daily snapshots.
+# The new config has no single layout; equivalent data is available from
+# active daily/hist sources (ohlcvault / massive / yfinance / baostock).
+# Merging them would be complex and low-value, so skip them explicitly with a
+# clear reason instead of letting them surface as `missing_tokens` / `unmapped_type`.
+SKIP_TYPES = frozenset({
+    ("tickflow", "stock_single_hk"),
+    ("tickflow", "stock_single_us"),
+    ("tickflow", "stock_single_1m"),
+    ("ftshare", "stock_single_us"),
+    ("ftshare", "etf_single"),
+    ("baostock", "stock_single_5m"),
+})
+
 # Known old->new type renames, keyed by source.  Same-name types pass through;
 # anything not in the new config is reported under `unmapped_type`.
 BUILTIN_TYPE_MAP: Dict[str, Dict[str, str]] = {
@@ -117,19 +132,11 @@ BUILTIN_TYPE_MAP: Dict[str, Dict[str, str]] = {
         "stock_index_single_global": "stock_index_global_single",
         "stock_code_us": "stock_us_code_meta",
         "stock_hist_us": "stock_us_hist",
-        "stock_single_us": "stock_us_daily",
-        "etf_single": "etf_daily",
     },
     "tickflow": {
         "stock_hist_hk": "stock_hk_hist",
         "stock_hist_us": "stock_us_hist",
-        "stock_single_hk": "stock_hk_hist",
-        "stock_single_us": "stock_us_hist",
-        "stock_single_1m": "stock_hist_1m",
         "etf_code": "stock_hist_1m",
-    },
-    "baostock": {
-        "stock_single_5m": "stock_hist_5m",
     },
     "ohlcvault": {
         "stock_daily_hk": "stock_hk_daily",
@@ -150,6 +157,7 @@ SCAN_PREVIEW = 10
 # hint) instead of printing one line per file -- see Report.render().
 SKIP_REASON_TEXT = {
     "excluded_source": "source belongs to a separate migration project",
+    "obsolete_single": "old single-category data superseded by active daily/hist sources",
     "unmapped_source": "source absent from new config",
     "unmapped_type": "type (after mapping) absent from new config",
     "too_shallow": "old path has fewer than 3 segments",
@@ -158,8 +166,8 @@ SKIP_REASON_TEXT = {
     "filtered": "excluded by --source / --types filter",
 }
 SKIP_ORDER = (
-    "excluded_source", "unmapped_source", "unmapped_type", "too_shallow",
-    "missing_tokens", "resolve_error", "filtered",
+    "excluded_source", "obsolete_single", "unmapped_source", "unmapped_type",
+    "too_shallow", "missing_tokens", "resolve_error", "filtered",
 )
 FAIL_REASON_TEXT = {
     "copy_error": "copy or manifest write failed",
@@ -203,7 +211,6 @@ class Report:
     scanned: int = 0            # old parquet files discovered
     resolvable: int = 0         # files that mapped to a valid new path (incl. done)
     skipped_done: int = 0       # already had a terminal done record before this run
-    pending: int = 0            # resolvable - skipped_done
     planned: int = 0            # units selected for this run (after --limit)
     copied: int = 0             # parquet files actually copied this run
     skipped_exists: int = 0     # raw+manifest already present, copy skipped
@@ -211,13 +218,27 @@ class Report:
     # (reason, source, old_type, hint) -> count
     skips: Counter = field(default_factory=Counter)
     fails: Counter = field(default_factory=Counter)
+    # per-reason sample paths, only filled when detail_limit > 0
+    samples: Dict[Tuple[str, str, str, str], List[str]] = field(default_factory=dict)
+    detail_limit: int = 0
 
     @property
     def completed(self) -> int:
         return self.wrapper_ok
 
-    def add_skip(self, reason: str, source: str, old_type: str, hint: str = "") -> None:
-        self.skips[(reason, str(source), str(old_type), str(hint))] += 1
+    @property
+    def pending(self) -> int:
+        # Derived live so a Ctrl-C mid-scan still reports the true backlog.
+        return max(0, self.resolvable - self.skipped_done)
+
+    def add_skip(self, reason: str, source: str, old_type: str, hint: str = "",
+                 sample: str = "") -> None:
+        key = (reason, str(source), str(old_type), str(hint))
+        self.skips[key] += 1
+        if self.detail_limit > 0 and sample:
+            bucket = self.samples.setdefault(key, [])
+            if len(bucket) < self.detail_limit:
+                bucket.append(sample)
 
     def add_fail(self, reason: str, source: str, old_type: str, hint: str = "") -> None:
         self.fails[(reason, str(source), str(old_type), str(hint))] += 1
@@ -244,11 +265,11 @@ class Report:
                                       self.skips, SKIP_ORDER, SKIP_REASON_TEXT, "file(s)")
         lines += self._render_counter("FAILED THIS RUN (by reason / source / type)",
                                       self.fails, FAIL_ORDER, FAIL_REASON_TEXT, "unit(s)")
-        lines.append("(per-unit details were printed during the run)")
+        if self.detail_limit:
+            lines.append(f"(--detail {self.detail_limit}: sample paths shown above)")
         return "\n".join(lines)
 
-    @staticmethod
-    def _render_counter(title: str, counter: Counter, order: Tuple[str, ...],
+    def _render_counter(self, title: str, counter: Counter, order: Tuple[str, ...],
                         texts: Dict[str, str], unit_label: str) -> List[str]:
         if not counter:
             return []
@@ -262,11 +283,14 @@ class Report:
                 continue
             total = sum(counter[k] for k in keys)
             lines.append(f"  [{reason}] {texts.get(reason, reason)} -> {total} {unit_label}")
-            for _, source, old_type, hint in keys:
+            for key in keys:
+                _, source, old_type, hint = key
                 label = f"      {source}/{old_type}"
                 if hint:
                     label += f"  ({hint})"
-                lines.append(f"{label}: {counter[(reason, source, old_type, hint)]}")
+                lines.append(f"{label}: {counter[key]}")
+                for sample in self.samples.get(key, []):
+                    lines.append(f"          e.g. {sample}")
         return lines
 
 
@@ -620,24 +644,28 @@ def build_units(
         if len(parts) < 3:
             # No reliable source/type can be recovered; group all such files
             # together and use the relative path as a hint.
-            report.add_skip("too_shallow", "-", "-", str(rel))
+            report.add_skip("too_shallow", "-", "-", str(rel), sample=str(rel))
             continue
         source, old_type = parts[0], parts[1]
         if source in EXCLUDED_SOURCES:
-            report.add_skip("excluded_source", source, old_type)
+            report.add_skip("excluded_source", source, old_type, sample=str(rel))
             continue
         if sources and source not in sources:
-            report.add_skip("filtered", source, old_type)
+            report.add_skip("filtered", source, old_type, sample=str(rel))
             continue
         if source not in known_sources:
-            report.add_skip("unmapped_source", source, old_type)
+            report.add_skip("unmapped_source", source, old_type, sample=str(rel))
+            continue
+        if (source, old_type) in SKIP_TYPES:
+            report.add_skip("obsolete_single", source, old_type, sample=str(rel))
             continue
         new_type = map_type(source, old_type, mapping)
         if not new_type or new_type not in known_types.get(source, set()):
-            report.add_skip("unmapped_type", source, old_type, f"-> {new_type or '-'}")
+            report.add_skip("unmapped_type", source, old_type, f"-> {new_type or '-'}",
+                            sample=str(rel))
             continue
         if types and new_type not in types and old_type not in types:
-            report.add_skip("filtered", source, old_type)
+            report.add_skip("filtered", source, old_type, sample=str(rel))
             continue
 
         tokens = parse_old_relative(rel, source, old_type)
@@ -654,7 +682,8 @@ def build_units(
         ]
         missing = [key for key in needed if key not in tokens]
         if missing:
-            report.add_skip("missing_tokens", source, old_type, ",".join(missing))
+            report.add_skip("missing_tokens", source, old_type, ",".join(missing),
+                            sample=str(rel))
             continue
 
         try:
@@ -667,7 +696,8 @@ def build_units(
                 done_dir_rel=done_dir_rel,
             )
         except Exception as exc:  # config/template errors must not abort a scan
-            report.add_skip("resolve_error", source, old_type, type(exc).__name__)
+            report.add_skip("resolve_error", source, old_type, type(exc).__name__,
+                            sample=str(rel))
             continue
         unit.old_path = old_path
         report.resolvable += 1
@@ -675,7 +705,6 @@ def build_units(
             report.skipped_done += 1
             continue
         units.append(unit)
-    report.pending = len(units)
     return units
 
 
@@ -748,7 +777,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         epilog=__doc__,
     )
     parser.add_argument(
-        "--old-root", required=True, type=Path, help="Old data root (e.g. /opt/darwin/data/old)"
+        "--old-root", type=Path, default=None,
+        help="Old data root (default: <root>/data/old, e.g. /opt/darwin/data/old)",
     )
     parser.add_argument(
         "--root", type=Path, default=Path.cwd(), help="New project root (default: cwd)"
@@ -765,6 +795,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument("--type-map", type=Path, help="JSON overrides for old->new type mapping")
     parser.add_argument(
+        "--detail", type=int, metavar="N", default=0,
+        help="Show up to N sample source paths per skip reason in the final summary",
+    )
+    parser.add_argument(
         "--scan", action="store_true", help="Preview first 10 conversions; no writes"
     )
     parser.add_argument(
@@ -779,6 +813,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.scan and args.apply:
         parser.error("--scan and --apply are mutually exclusive")
+    if args.detail < 0:
+        parser.error("--detail must be >= 0")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be >= 1")
     return args
@@ -801,11 +837,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     unit_root = args.root.resolve()
     unit_data_dir = (args.data_dir or (unit_root / "data")).resolve()
 
-    report = Report()
+    report = Report(detail_limit=args.detail)
     interrupted = False
     status = 0
     try:
-        old_root = args.old_root.resolve()
+        old_root = (args.old_root or (unit_root / "data" / "old")).resolve()
         if not old_root.is_dir():
             print(f"ERROR old root not found: {old_root}", file=sys.stderr)
             status = 2
