@@ -1,0 +1,858 @@
+#!/usr/bin/env python
+"""Migrate old-layout raw parquet files into the new darwin-fetcher data tree.
+
+The old fetcher wrote ``{raw}/{source}/{path_dir}/{filename}.parquet`` where
+``path_dir`` embedded the type and (for daily) the *year*; the new fetcher
+writes ``{raw}/{source}/{type}/{date_c}/{date_c}.parquet``.  Rather than
+re-downloading 30 GB, this script copies each existing parquet to the path the
+*new* engine resolves, writes a minimal new-contract manifest beside it, then
+invokes ``fetch_wrapper.sh`` so the engine's own exit-6 path backfills the fetch
+done record and emits the clean event.
+
+Design contract (matches the user-approved plan):
+
+1. Unknown type -> warn and skip.  After mapping old->new type, the new type
+   must exist in ``config.list_types(new_source)``; otherwise the unit is
+   reported under ``unmapped_type`` and never copied.
+2. Copy then wrapper, per unit.  Immediately after each atomic copy+manifest a
+   ``fetch_wrapper.sh`` call runs; the python tier sees the existing parquet
+   (exists -> exit 6) and ``lib/done.sh`` verifies the manifest and writes
+   ``done.`` + emits the clean event.  Full engine contract, no reimplementation.
+3. Minimal manifest.  Only the fields the new pipeline actually reads are
+   written; old-only fields are dropped.  No re-serialization of the parquet.
+4. ``--limit`` caps the number of units processed (small-batch validation) and
+   ``--scan`` prints the first 10 conversions without touching disk.
+5. Final statistics are emitted through try/finally: normal end, dry-run,
+   ``--scan``, Ctrl-C and unexpected exceptions all print the same summary.
+   It reports total old files, convertible / already-converted / planned /
+   completed counts.  Files that cannot be converted are aggregated by reason
+   and source/type (with the reason spelled out), never one line per file.
+
+Clean stage: the wrapper's exit-6 backfill writes ``done.`` and emits a
+fetch-done event when ``DFX_EVENT_QUEUE_DIR`` is set.  Independent of that,
+``clean_batch.sh`` scans ``data/done/fetch`` by mtime, so migrated units are
+picked up by the normal cron sweep even when this script never emits an event.
+No extra clean orchestration is required here.
+
+Engine prerequisite: the exists gate runs before the mindate gate in
+``fetcher.py`` (see ``test_existing_file_wins_over_mindate``).  That guarantees
+an already-materialised old parquet resolves to exit 6 + ``done.`` instead of a
+mindate ``skip.``, which is what lets migrated data reach clean.
+
+Idempotency / resumability (daily re-runs while old data is still downloading):
+
+  * skip judgement = a terminal fetch done record for the unit
+    (``done.``/``empty.``/``skip.`` prefix), checked before any copy;
+  * if the raw parquet already exists at the new path with a valid success
+    manifest, the unit is also treated as done (copy is safe to repeat);
+  * sources are scanned fresh every run, so newly downloaded old files enter
+    naturally on the next daily pass.
+
+Usage::
+
+    # preview conversions (no writes), first 10 lines
+    python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old \
+        --root /opt/darwin --scan
+
+    # copy at most 20 units and verify the engine path end to end
+    python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old \
+        --root /opt/darwin --apply --limit 20
+
+    # full migration (tufile excluded; disabled types ignored)
+    python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old \
+        --root /opt/darwin --apply
+
+Type mapping is configurable via ``--type-map FILE`` (JSON:
+``{"<source>": {"<old_type>": "<new_type>"}}``).  Built-in defaults cover the
+known renames (stock_basic_daily->stock_fundamentals_daily,
+gold_sge_daily->gold_daily, ...).  Same-name types pass through.  ``tufile`` is
+always excluded (separate migration project).  Anything absent from the new
+config is reported, never guessed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+SRC = Path(__file__).resolve().parents[2] / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from darwin_fetcher import config  # noqa: E402
+from darwin_fetcher.paths import resolve_paths  # noqa: E402
+from darwin_fetcher.request import normalize_params  # noqa: E402
+from darwin_fetcher.constants import MANIFEST_SUFFIX, SCHEMA_VERSION  # noqa: E402
+from darwin_fetcher.writer import hash_data_file  # noqa: E402
+
+# Sources that belong to a different migration project and are never touched.
+EXCLUDED_SOURCES = frozenset({"tufile"})
+
+# Known old->new type renames, keyed by source.  Same-name types pass through;
+# anything not in the new config is reported under `unmapped_type`.
+BUILTIN_TYPE_MAP: Dict[str, Dict[str, str]] = {
+    "tushare": {
+        "stock_basic_daily": "stock_fundamentals_daily",
+        "stock_basic_hist": "stock_fundamentals_hist",
+        "gold_sge_daily": "gold_daily",
+        "gold_sge_hist": "gold_hist",
+        "stock_index": "stock_index_single",
+        "stock_sw": "stock_index_basic_daily",
+    },
+    "ftshare": {
+        "stock_flow_daily_eastmoney": "stock_em_flow_daily",
+        "stock_dapan_daily_eastmoney": "stock_em_market_flow_daily",
+        "stock_board_constituents_eastmoney": "stock_em_board_members_meta",
+        "stock_concept_boards_eastmoney": "stock_em_boards_meta",
+        "stock_index_hist_global": "stock_index_global_hist",
+        "stock_index_single_global": "stock_index_global_single",
+        "stock_code_us": "stock_us_code_meta",
+        "stock_hist_us": "stock_us_hist",
+        "stock_single_us": "stock_us_daily",
+        "etf_single": "etf_daily",
+    },
+    "tickflow": {
+        "stock_hist_hk": "stock_hk_hist",
+        "stock_hist_us": "stock_us_hist",
+        "stock_single_hk": "stock_hk_hist",
+        "stock_single_us": "stock_us_hist",
+        "stock_single_1m": "stock_hist_1m",
+        "etf_code": "stock_hist_1m",
+    },
+    "baostock": {
+        "stock_single_5m": "stock_hist_5m",
+    },
+    "ohlcvault": {
+        "stock_daily_hk": "stock_hk_daily",
+        "stock_daily_us": "stock_us_daily",
+        "stock_code_hk": "stock_code_hk",
+        "stock_code_us": "stock_code_us",
+        "stock_calendar": "stock_calendar",
+        "stock_calendar_hk": "stock_calendar_hk",
+        "stock_calendar_us": "stock_calendar_us",
+    },
+}
+
+# Prefixes that mark a terminal fetch outcome.  Same set as lib/done.sh.
+DONE_PREFIXES = ("done", "empty", "skip")
+SCAN_PREVIEW = 10
+
+# Reasons a file cannot be converted.  Aggregated by (reason, source, old_type,
+# hint) instead of printing one line per file -- see Report.render().
+SKIP_REASON_TEXT = {
+    "excluded_source": "source belongs to a separate migration project",
+    "unmapped_source": "source absent from new config",
+    "unmapped_type": "type (after mapping) absent from new config",
+    "too_shallow": "old path has fewer than 3 segments",
+    "missing_tokens": "required cli tokens missing from path / sidecar",
+    "resolve_error": "new path resolution failed",
+    "filtered": "excluded by --source / --types filter",
+}
+SKIP_ORDER = (
+    "excluded_source", "unmapped_source", "unmapped_type", "too_shallow",
+    "missing_tokens", "resolve_error", "filtered",
+)
+FAIL_REASON_TEXT = {
+    "copy_error": "copy or manifest write failed",
+    "wrapper_fail": "fetch_wrapper.sh returned an unexpected exit code",
+}
+FAIL_ORDER = ("copy_error", "wrapper_fail")
+
+_DATE8 = re.compile(r"^\d{8}$")
+_DATE_DASH = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_RANGE = re.compile(r"^(\d{8})_(\d{8})$")
+_YEAR = re.compile(r"^\d{4}$")
+_TMP = re.compile(r"\.tmp\.")
+
+
+@dataclass
+class Unit:
+    """One old parquet resolved into a new-tier target."""
+
+    old_path: Path
+    source: str
+    old_type: str
+    new_type: str
+    new_data: Path
+    new_manifest: Path
+    done_base: Path
+    date_key: str
+    filename: str
+    cli: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Report:
+    """Self-contained counters for one migration run.
+
+    Volume counters are plain ints; anything that prevented a conversion is
+    aggregated in ``skips`` / ``fails`` keyed by
+    ``(reason, source, old_type, hint)`` so the final summary is a small table
+    rather than one line per parquet file.
+    """
+
+    scanned: int = 0            # old parquet files discovered
+    resolvable: int = 0         # files that mapped to a valid new path (incl. done)
+    skipped_done: int = 0       # already had a terminal done record before this run
+    pending: int = 0            # resolvable - skipped_done
+    planned: int = 0            # units selected for this run (after --limit)
+    copied: int = 0             # parquet files actually copied this run
+    skipped_exists: int = 0     # raw+manifest already present, copy skipped
+    wrapper_ok: int = 0         # wrapper finished the unit (rc 0 / 6)
+    # (reason, source, old_type, hint) -> count
+    skips: Counter = field(default_factory=Counter)
+    fails: Counter = field(default_factory=Counter)
+
+    @property
+    def completed(self) -> int:
+        return self.wrapper_ok
+
+    def add_skip(self, reason: str, source: str, old_type: str, hint: str = "") -> None:
+        self.skips[(reason, str(source), str(old_type), str(hint))] += 1
+
+    def add_fail(self, reason: str, source: str, old_type: str, hint: str = "") -> None:
+        self.fails[(reason, str(source), str(old_type), str(hint))] += 1
+
+    def has_fails(self) -> bool:
+        return bool(self.fails)
+
+    def render(self) -> str:
+        lines = [
+            "SUMMARY (migrate old data)",
+            "-" * 60,
+            f"  old parquet files scanned    : {self.scanned}",
+            f"  convertible (resolved)       : {self.resolvable}",
+            f"  already converted before     : {self.skipped_done}",
+            f"  pending before this run      : {self.pending}",
+            f"  planned this run             : {self.planned}",
+            f"  completed this run           : {self.completed}",
+            f"      copied                   : {self.copied}",
+            f"      reused raw+manifest      : {self.skipped_exists}",
+            f"  not converted                : {sum(self.skips.values())}",
+            f"  failed this run              : {sum(self.fails.values())}",
+        ]
+        lines += self._render_counter("NOT CONVERTED (by reason / source / type)",
+                                      self.skips, SKIP_ORDER, SKIP_REASON_TEXT, "file(s)")
+        lines += self._render_counter("FAILED THIS RUN (by reason / source / type)",
+                                      self.fails, FAIL_ORDER, FAIL_REASON_TEXT, "unit(s)")
+        lines.append("(per-unit details were printed during the run)")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _render_counter(title: str, counter: Counter, order: Tuple[str, ...],
+                        texts: Dict[str, str], unit_label: str) -> List[str]:
+        if not counter:
+            return []
+        lines = ["", f"{title}:"]
+        for reason in order:
+            keys = sorted(
+                (k for k in counter if k[0] == reason),
+                key=lambda k: (k[1], k[2], k[3]),
+            )
+            if not keys:
+                continue
+            total = sum(counter[k] for k in keys)
+            lines.append(f"  [{reason}] {texts.get(reason, reason)} -> {total} {unit_label}")
+            for _, source, old_type, hint in keys:
+                label = f"      {source}/{old_type}"
+                if hint:
+                    label += f"  ({hint})"
+                lines.append(f"{label}: {counter[(reason, source, old_type, hint)]}")
+        return lines
+
+
+# ---------------------------------------------------------------------------
+# old path parsing
+# ---------------------------------------------------------------------------
+
+
+def _dash(date8: str) -> str:
+    return f"{date8[:4]}-{date8[4:6]}-{date8[6:]}"
+
+
+def parse_old_relative(rel: Path, source: str, old_type: str) -> Dict[str, Any]:
+    """Extract cli values from an old parquet's path relative to its source.
+
+    Old layouts seen in the wild (old root == new raw root)::
+
+        {source}/{type}/{year}/{date_c}.parquet         daily
+        {source}/{type}/{start}_{end}/{symbol}.parquet  hist
+        {source}/{type}/{date_c}/{symbol}.parquet       single
+        {source}/{type}/{date_c}/{type}.parquet         meta
+
+    Only date / range / symbol tokens matter; the year directory is ignored
+    because the new engine derives it from the date.  Values are keys of the
+    *new* cli contract (date, symbol, start_date, end_date).
+    """
+    parts = [p for p in rel.parts if p not in (source, old_type)]
+    # Drop the file name; tokens in the directories feed the same context.
+    parts = parts[:-1]
+    out: Dict[str, Any] = {}
+    dates: List[str] = []
+    symbols: List[str] = []
+    for token in parts:
+        m = _RANGE.match(token)
+        if m:
+            out["start_date"] = _dash(m.group(1))
+            out["end_date"] = _dash(m.group(2))
+            continue
+        if _DATE8.match(token):
+            dates.append(_dash(token))
+            continue
+        if _DATE_DASH.match(token):
+            dates.append(token)
+            continue
+        if _YEAR.match(token):
+            continue
+        symbols.append(token)
+        continue
+    stem = rel.stem
+    if _DATE8.match(stem):
+        dates.append(_dash(stem))
+    elif _DATE_DASH.match(stem):
+        dates.append(stem)
+    elif not _YEAR.match(stem) and stem != old_type:
+        symbols.append(stem)
+    if dates:
+        out["date"] = dates[-1]
+    if symbols:
+        out["symbol"] = symbols[-1]
+    return out
+
+
+def parse_old_meta(meta_path: Path) -> Dict[str, Any]:
+    """Read the old sidecar's params (kwargs) as a fallback token source."""
+    if not meta_path.is_file():
+        return {}
+    try:
+        payload = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    raw = payload.get("params") or {}
+    out: Dict[str, Any] = {}
+    if isinstance(raw, dict):
+        for key in ("trade_date", "date", "start_date", "end_date"):
+            value = raw.get(key)
+            if value is None:
+                continue
+            text = str(value).strip()
+            if _DATE8.match(text):
+                out[key if key != "trade_date" else "date"] = _dash(text)
+            elif _DATE_DASH.match(text):
+                out[key if key != "trade_date" else "date"] = text
+        symbol = raw.get("symbol") or raw.get("ts_code") or raw.get("code")
+        if symbol:
+            out["symbol"] = str(symbol)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# config + path resolution
+# ---------------------------------------------------------------------------
+
+
+def load_config(root: Path, data_dir: Optional[Path] = None) -> None:
+    """Point darwin-config at the data dir then load the package config tree.
+
+    ``data_dir`` defaults to ``root/data``; a caller may override it so a test
+    can migrate into an isolated tree without touching production data.  The
+    same value is passed to wrappers via ``DFX_DATA_DIR`` (see invoke_wrapper).
+    """
+    os.environ["DFX_DATA_DIR"] = str((data_dir or (root / "data")).resolve())
+    config.load_config()
+
+
+def merge_type_map(path: Optional[Path]) -> Dict[str, Dict[str, str]]:
+    merged: Dict[str, Dict[str, str]] = {
+        src: dict(mapping) for src, mapping in BUILTIN_TYPE_MAP.items()
+    }
+    if path:
+        extra = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(extra, dict):
+            raise ValueError("--type-map must be a JSON object")
+        for src, mapping in extra.items():
+            if not isinstance(mapping, dict):
+                raise ValueError(f"--type-map[{src}] must be an object")
+            merged.setdefault(str(src), {}).update({k: str(v) for k, v in mapping.items()})
+    return merged
+
+
+def map_type(
+    source: str, old_type: str, mapping: Dict[str, Dict[str, str]]
+) -> Optional[str]:
+    """old_type -> new_type: explicit map first, then same-name passthrough."""
+    return mapping.get(source, {}).get(old_type, old_type)
+
+
+def resolve_unit(
+    *,
+    root: Path,
+    source: str,
+    old_type: str,
+    new_type: str,
+    tokens: Dict[str, Any],
+    done_dir_rel: str,
+) -> Unit:
+    """Resolve new raw/done paths through the engine's single source of truth."""
+    type_cfg = config.type_config(source, new_type)
+    cli_args = type_cfg.get("cli_args") or []
+    cli: Dict[str, Any] = {"source": source, "type": new_type}
+    for key in cli_args:
+        if key in ("date", "symbol", "start_date", "end_date", "board_code"):
+            if key in tokens:
+                cli[key] = tokens[key]
+
+    params = normalize_params(
+        cli, type_config=type_cfg, source=source, fetch_type=new_type
+    )
+    data_path, manifest_path = resolve_paths(
+        params=params,
+        type_config=type_cfg,
+        root=root,
+        outfile=None,
+        manifest=None,
+    )
+    date_key = data_path.parent.name
+    filename = data_path.stem
+    done_base = root / done_dir_rel / source / new_type / date_key
+    return Unit(
+        old_path=Path(),
+        source=source,
+        old_type=old_type,
+        new_type=new_type,
+        new_data=data_path,
+        new_manifest=manifest_path,
+        done_base=done_base,
+        date_key=date_key,
+        filename=filename,
+        cli=cli,
+    )
+
+
+def is_done(unit: Unit) -> bool:
+    return any(
+        (unit.done_base / f"{prefix}.{unit.filename}.json").exists()
+        for prefix in DONE_PREFIXES
+    )
+
+
+def has_valid_manifest(unit: Unit) -> bool:
+    path = unit.new_manifest
+    if not path.is_file():
+        return False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return payload.get("status") in ("success", "empty") and unit.new_data.is_file()
+
+
+# ---------------------------------------------------------------------------
+# manifest (minimal new-contract fields)
+# ---------------------------------------------------------------------------
+
+
+def read_parquet_shape(path: Path) -> Tuple[int, List[str]]:
+    import pyarrow.parquet as pq
+
+    meta = pq.read_metadata(path)
+    schema = pq.ParquetFile(path).schema_arrow
+    return int(meta.num_rows), [str(name) for name in schema.names]
+
+
+def build_manifest(unit: Unit, rows: int, columns: List[str]) -> Dict[str, Any]:
+    """Only the fields the new pipeline reads; no old-only fields carried over.
+
+    Readers: lib/done.sh reads status/rows/error/data_hash from the manifest and
+    projects them into the done record; share/clean reads status/rows from the
+    done record.  schema_version/run_id/params/timestamps stay because they are
+    part of the new manifest contract and cost nothing to fill.
+    """
+    digest, size = hash_data_file(unit.new_data)
+    now = datetime.now(timezone.utc).isoformat()
+    params = {
+        key: value
+        for key, value in unit.cli.items()
+        if key in ("date", "symbol", "start_date", "end_date", "board_code")
+    }
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "run_id": f"migrate-{unit.date_key}-{unit.filename}",
+        "status": "success" if rows > 0 else "empty",
+        "exit_code": 0,
+        "rows": rows,
+        "columns": columns,
+        "params": params,
+        "data_hash": digest,
+        "data_size_bytes": size,
+        "started_at": now,
+        "finished_at": now,
+        "duration_seconds": 0.0,
+        "error": "",
+    }
+
+
+def atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        tmp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def atomic_copy(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.resolve() == src.resolve():
+        return
+    tmp = dst.with_name(f"{dst.name}.tmp.{os.getpid()}")
+    try:
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+# ---------------------------------------------------------------------------
+# wrapper invocation (the engine finishes the unit)
+# ---------------------------------------------------------------------------
+
+
+def invoke_wrapper(root: Path, unit: Unit) -> Tuple[int, str]:
+    wrapper = root / "scripts" / "fetch_wrapper.sh"
+    if not wrapper.is_file():
+        return 2, f"wrapper not found: {wrapper}"
+    cmd = [
+        "bash",
+        str(wrapper),
+        "--source",
+        unit.source,
+        "--type",
+        unit.new_type,
+        "--root",
+        str(root),
+    ]
+    for key, flag in (
+        ("date", "--date"),
+        ("symbol", "--symbol"),
+        ("start_date", "--start-date"),
+        ("end_date", "--end-date"),
+        ("board_code", "--board-code"),
+    ):
+        if key in unit.cli:
+            cmd += [flag, str(unit.cli[key])]
+    env = dict(os.environ)
+    env["DFX_DATA_DIR"] = str(unit_data_dir)
+    # Prefer the project's own venv so `python -m darwin_fetcher...` inside the
+    # wrapper resolves the same interpreter/config as this script, even when
+    # the caller's PATH only has a bare system python.
+    for bindir in (root / ".venv" / "bin", root / ".venv" / "Scripts"):
+        if bindir.is_dir():
+            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+            break
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            cmd, cwd=str(root), env=env, capture_output=True, text=True, timeout=300
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 2, str(exc)
+    last = ""
+    for line in reversed(proc.stdout.splitlines()):
+        if line.strip():
+            last = line.strip()
+            break
+    detail = f"rc={proc.returncode} {last}"
+    if proc.returncode not in (0, 6):
+        detail += f" | stderr={proc.stderr.strip()[-300:]}"
+    return proc.returncode, detail
+
+
+# ---------------------------------------------------------------------------
+# scan / apply
+# ---------------------------------------------------------------------------
+
+
+def iter_old_parquets(old_root: Path) -> Iterable[Path]:
+    for path in sorted(old_root.rglob("*.parquet")):
+        if _TMP.search(path.name):
+            continue
+        yield path
+
+
+def build_units(
+    *,
+    old_root: Path,
+    root: Path,
+    sources: Optional[List[str]],
+    types: Optional[List[str]],
+    mapping: Dict[str, Dict[str, str]],
+    done_dir_rel: str,
+    report: Report,
+) -> List[Unit]:
+    """Scan, map and resolve every old parquet; classify into units or skips."""
+    known_sources = set(config.sources())
+    known_types: Dict[str, set] = {
+        src: set(config.list_types(src)) for src in known_sources
+    }
+    units: List[Unit] = []
+    for old_path in iter_old_parquets(old_root):
+        report.scanned += 1
+        rel = old_path.relative_to(old_root)
+        parts = rel.parts
+        if len(parts) < 3:
+            # No reliable source/type can be recovered; group all such files
+            # together and use the relative path as a hint.
+            report.add_skip("too_shallow", "-", "-", str(rel))
+            continue
+        source, old_type = parts[0], parts[1]
+        if source in EXCLUDED_SOURCES:
+            report.add_skip("excluded_source", source, old_type)
+            continue
+        if sources and source not in sources:
+            report.add_skip("filtered", source, old_type)
+            continue
+        if source not in known_sources:
+            report.add_skip("unmapped_source", source, old_type)
+            continue
+        new_type = map_type(source, old_type, mapping)
+        if not new_type or new_type not in known_types.get(source, set()):
+            report.add_skip("unmapped_type", source, old_type, f"-> {new_type or '-'}")
+            continue
+        if types and new_type not in types and old_type not in types:
+            report.add_skip("filtered", source, old_type)
+            continue
+
+        tokens = parse_old_relative(rel, source, old_type)
+        for key, value in parse_old_meta(old_path.with_name(old_path.stem + MANIFEST_SUFFIX)).items():
+            tokens.setdefault(key, value)
+
+        # Guard against normalize_params silently defaulting a missing date to
+        # "today", which would migrate an old file under the wrong date_key.
+        type_cfg = config.type_config(source, new_type)
+        needed = [
+            key
+            for key in (type_cfg.get("cli_args") or [])
+            if key in ("date", "symbol", "start_date", "end_date", "board_code")
+        ]
+        missing = [key for key in needed if key not in tokens]
+        if missing:
+            report.add_skip("missing_tokens", source, old_type, ",".join(missing))
+            continue
+
+        try:
+            unit = resolve_unit(
+                root=root,
+                source=source,
+                old_type=old_type,
+                new_type=new_type,
+                tokens=tokens,
+                done_dir_rel=done_dir_rel,
+            )
+        except Exception as exc:  # config/template errors must not abort a scan
+            report.add_skip("resolve_error", source, old_type, type(exc).__name__)
+            continue
+        unit.old_path = old_path
+        report.resolvable += 1
+        if is_done(unit):
+            report.skipped_done += 1
+            continue
+        units.append(unit)
+    report.pending = len(units)
+    return units
+
+
+def preview(units: List[Unit], *, scan: bool, limit: Optional[int], root: Path) -> List[Unit]:
+    """Print conversions; --scan shows the first 10, then returns an empty list."""
+    if scan:
+        print(f"SCAN preview (first {min(SCAN_PREVIEW, len(units))} of {len(units)} conversions)")
+        for i, unit in enumerate(units[:SCAN_PREVIEW], 1):
+            try:
+                data_rel = unit.new_data.relative_to(root)
+            except ValueError:
+                data_rel = unit.new_data
+            print(f"  [{i:>2}] {unit.old_path.name}")
+            print(f"       source/type : {unit.source}/{unit.old_type} -> {unit.new_type}")
+            print(f"       cli         : {unit.cli}")
+            print(f"       raw         : {data_rel}")
+            print(f"       done        : {unit.done_base}/{DONE_PREFIXES[0]}.{unit.filename}.json")
+        print("(scan mode: no files written)")
+        return []
+    todo = list(units)
+    if limit is not None:
+        todo = todo[:limit]
+    return todo
+
+
+def apply_units(units: List[Unit], report: Report) -> None:
+    for i, unit in enumerate(units, 1):
+        tag = f"{unit.source}/{unit.new_type}@{unit.date_key}/{unit.filename}"
+        print(f"[{i}/{len(units)}] {tag}")
+        if is_done(unit):
+            report.skipped_done += 1
+            print("  SKIP done record exists")
+            continue
+        if has_valid_manifest(unit):
+            report.skipped_exists += 1
+            print("  SKIP raw parquet + valid manifest already present")
+        else:
+            try:
+                rows, columns = read_parquet_shape(unit.old_path)
+                atomic_copy(unit.old_path, unit.new_data)
+                atomic_write_json(unit.new_manifest, build_manifest(unit, rows, columns))
+                report.copied += 1
+                print(f"  COPY rows={rows} -> {unit.new_data}")
+            except Exception as exc:
+                report.add_fail("copy_error", unit.source, unit.new_type, type(exc).__name__)
+                print(f"  ERROR {exc}")
+                continue
+        rc, detail = invoke_wrapper(unit_root, unit)
+        print(f"  WRAPPER {detail}")
+        if rc in (0, 6):
+            report.wrapper_ok += 1
+        else:
+            report.add_fail("wrapper_fail", unit.source, unit.new_type, f"rc={rc}")
+
+
+# module-level context set in main; keeps the per-unit signatures simple.
+unit_root: Path = Path.cwd()
+unit_data_dir: Path = unit_root / "data"
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Migrate old-layout parquet into the new darwin-fetcher tree.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
+    parser.add_argument(
+        "--old-root", required=True, type=Path, help="Old data root (e.g. /opt/darwin/data/old)"
+    )
+    parser.add_argument(
+        "--root", type=Path, default=Path.cwd(), help="New project root (default: cwd)"
+    )
+    parser.add_argument(
+        "--data-dir", type=Path, default=None,
+        help="Override the new data dir (default: <root>/data); useful for isolated tests",
+    )
+    parser.add_argument(
+        "--source", action="append", default=[], help="Limit sources (repeatable/comma-separated)"
+    )
+    parser.add_argument(
+        "--types", default="", help="Limit new types (comma-separated) - generally unnecessary"
+    )
+    parser.add_argument("--type-map", type=Path, help="JSON overrides for old->new type mapping")
+    parser.add_argument(
+        "--scan", action="store_true", help="Preview first 10 conversions; no writes"
+    )
+    parser.add_argument(
+        "--apply", action="store_true", help="Actually copy + invoke wrapper (default: dry-run)"
+    )
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Cap units processed (small-batch validation)"
+    )
+    parser.add_argument(
+        "--overwrite", action="store_true", help="Re-copy even when target is already done"
+    )
+    args = parser.parse_args(argv)
+    if args.scan and args.apply:
+        parser.error("--scan and --apply are mutually exclusive")
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be >= 1")
+    return args
+
+
+def split_csv(values: Any, extra: str = "") -> List[str]:
+    if isinstance(values, str):
+        parts = [values]
+    else:
+        parts = list(values)
+    if extra:
+        parts.append(extra)
+    joined = ",".join(parts)
+    return [item for item in joined.replace(" ", ",").split(",") if item]
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    global unit_root, unit_data_dir
+    args = parse_args(argv)
+    unit_root = args.root.resolve()
+    unit_data_dir = (args.data_dir or (unit_root / "data")).resolve()
+
+    report = Report()
+    interrupted = False
+    status = 0
+    try:
+        old_root = args.old_root.resolve()
+        if not old_root.is_dir():
+            print(f"ERROR old root not found: {old_root}", file=sys.stderr)
+            status = 2
+            return status
+
+        load_config(unit_root, unit_data_dir)
+        done_dir_rel = str(config.setting("fetcher.storage.done_dir") or "data/done/fetch")
+        mapping = merge_type_map(args.type_map)
+        sources = split_csv(args.source) or None
+        types = split_csv([args.types]) or None
+
+        units = build_units(
+            old_root=old_root,
+            root=unit_root,
+            sources=sources,
+            types=types,
+            mapping=mapping,
+            done_dir_rel=done_dir_rel,
+            report=report,
+        )
+
+        if args.scan:
+            preview(units, scan=True, limit=None, root=unit_root)
+        else:
+            todo = preview(units, scan=False, limit=args.limit, root=unit_root)
+            report.planned = len(todo)
+            print(f"PLAN {len(todo)} unit(s) (apply={args.apply}, limit={args.limit})")
+            if args.apply:
+                apply_units(todo, report)
+                status = 1 if report.has_fails() else 0
+            else:
+                print("(dry-run: pass --apply to copy and invoke wrappers)")
+    except KeyboardInterrupt:
+        interrupted = True
+        status = 130
+        print(
+            "\nINTERRUPTED by user (Ctrl-C); summary below reflects work done so far.",
+            file=sys.stderr,
+        )
+    finally:
+        # Always print the final statistics -- normal finish, dry-run, scan,
+        # Ctrl-C or an unexpected exception during apply.
+        print("-" * 60)
+        print("FINAL" + (" (INTERRUPTED)" if interrupted else ""))
+        print(report.render())
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -331,6 +331,15 @@ def run_fetch(
             manifest=args.get("manifest"),
         )
 
+        # Existence gate runs BEFORE the mindate gate: an already-materialised
+        # parquet is a settled unit, not a fetch decision. Reporting exit 6 here
+        # lets the wrapper backfill done. + emit the clean event even for old
+        # dates (e.g. migrated data), whereas the mindate gate would turn it
+        # into skip. and strand the data outside clean. A real fetch (no file)
+        # still honours mindate below. --overwrite explicitly opts out.
+        if data_path.is_file() and not args.get("overwrite"):
+            raise ExistsError(f"data file already exists: {data_path}")
+
         # mindate gate follows the reference implementation: compare the
         # compacted end_date only. Single-date types get end_date from the
         # date-expansion step above, so etf_daily (mindate) is gated as well.
@@ -339,10 +348,6 @@ def run_fetch(
             end_date = params_for_paths.get("end_date")
             if isinstance(end_date, str) and end_date.replace("-", "") < str(mindate).replace("-", ""):
                 raise SkipError(f"end_date {end_date} < mindate {mindate}")
-
-        # Existence gate.
-        if data_path.is_file() and not args.get("overwrite"):
-            raise ExistsError(f"data file already exists: {data_path}")
 
         result = manager.collect(request)
         frame = result.to_dataframe()

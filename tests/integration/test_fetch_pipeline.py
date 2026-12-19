@@ -119,6 +119,22 @@ def test_mindate_gate_uses_end_date(tmp_path, offline_manager):
     assert not offline_manager["adapter"].calls
 
 
+def test_existing_file_wins_over_mindate(tmp_path, offline_manager):
+    """A materialised parquet is a settled unit: exit 6, not a mindate skip.
+
+    The exists gate runs before the mindate gate so the wrapper can backfill
+    done. + emit the clean event even for migrated/old dates. A real fetch with
+    no file still honours mindate (see test_mindate_gate_uses_end_date).
+    """
+    args = _args(tmp_path, type="etf_daily", date="2026-01-01")
+    data = tmp_path / "data/raw/baostock/etf_daily/20260101/20260101.parquet"
+    data.parent.mkdir(parents=True, exist_ok=True)
+    data.write_bytes(b"settled")
+
+    assert fetcher_module.run_fetch(args) == EXIT_EXISTS
+    assert not offline_manager["adapter"].calls
+
+
 def test_mindate_gate_hist_uses_end_date(tmp_path, offline_manager):
     # Range type: only end_date decides; a low start_date must not trigger skip.
     args = _args(

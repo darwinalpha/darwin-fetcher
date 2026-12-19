@@ -35,6 +35,39 @@ sibling 库。用户已把 `darwin-calendar 0.1.1` 与 `darwin-cleaner 0.5.1` �
 > `Scripts` 目录而报 `os error 5`；先把 `uv.exe` 复制到仓库内临时目录（如 `run/tmp/uvtool/`）再执行。
 > 常规回归：`.venv/Scripts/python.exe -m pytest -m "not live" -q --basetemp=run/tmp/<name>`（基线 543 passed）。
 
+### 旧数据迁移脚本（2026-12-19）
+
+把旧版 `data/raw` 的 30G parquet 迁入新版布局、免重新下载的脚本在
+`scripts/utils/migrate_old_data.py`。设计要点（用户已确认）：
+
+- **skip 判据 = 新 fetch done 是否存在**（`done.`/`empty.`/`skip.` 任一），无状态、天然幂等，
+  每日重跑时新落盘的旧文件自动进入。
+- **每单元 copy 后立刻调 `fetch_wrapper.sh`**：写最小新 manifest → wrapper 的 python tier 见
+  parquet 已存在 → exit 6 → `lib/done.sh` 验 manifest 补 `done.` 并 emit clean 事件。完全复用引擎契约。
+- **引擎前置改动**：`fetcher.py` 把 exists gate 提到 mindate gate **之前**（回归测试
+  `test_existing_file_wins_over_mindate`）。否则旧历史日期（如 2024）会先命中新版 mindate
+  （如 etf_daily=2026-01-05）写 `skip.`，数据进不了 clean。真实抓取（无文件）仍受 mindate 约束。
+- **type 映射**：`BUILTIN_TYPE_MAP` 内置已知改名（stock_basic_daily→stock_fundamentals_daily、
+  gold_sge_daily→gold_daily、stock_flow_daily_eastmoney→stock_em_flow_daily …），`--type-map FILE`
+  可覆盖；映射后新版不存在的 type 按 source/type 聚合进汇总表并跳过，不猜测。`tufile` 恒排除。
+- **最小 manifest**：只写新管线实际读取的字段（status/rows/error/data_hash 被 done.sh 投影；
+  schema_version/params/timestamps 属新契约），不搬运旧 meta 的额外字段。
+- **CLI**：`--old-root`（必填）、`--root`、`--data-dir`（测试隔离）、`--source`/`--types`（过滤）、
+  `--scan`（打印前 10 个转换、不落盘）、`--apply`（真正执行，默认 dry-run）、`--limit`（小批验证）。
+- **clean 触发**：迁出的 `done.` 由 `clean_batch.sh`（扫 `data/done/fetch` 的 mtime）在常规 cron 中接管，
+  脚本本身不编排 clean。
+- **最终统计**：`try/finally` 保证正常结束、dry-run、`--scan`、Ctrl-C、异常都输出同一份汇总：
+  旧文件总数 / 可转换 / 之前已转换 / 本次计划 / 本次完成（复制数单列）/ 不可转换 / 失败。
+  不可转换与失败按「原因 + source/type」聚合成表（含理由，如 no source / no type / 缺 token），
+  逐单元明细只在实际运行时打印，不逐条刷屏。Ctrl-C 退出码 130。
+
+用法：
+```
+python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old --root /opt/darwin --scan
+python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old --root /opt/darwin --apply --limit 20
+python scripts/utils/migrate_old_data.py --old-root /opt/darwin/data/old --root /opt/darwin --apply
+```
+
 ## 0. 一句话现状与接手第一动作
 
 **现状（2026-12-06，权威）**：**fetch、clean、select、derive 四个阶段已各自收口，编排脚本一一对应**。
