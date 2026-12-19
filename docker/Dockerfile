@@ -5,7 +5,7 @@
 #          -v /data/work/darwin-fetcher/.env:/opt/darwin/.env:ro \
 #          -v /data/data:/opt/darwin/data \
 #          -v /data/logs:/opt/darwin/run/logs \
-#          -v /data/logs/cron:/opt/darwin/var/log \
+#          -v /data/logs/cron:/opt/darwin/run/cron \
 #          -v /data/work/darwin-fetcher/cron:/opt/darwin/cron:ro \
 #          darwin-fetcher:dev
 FROM python:3.12.10-slim
@@ -53,8 +53,8 @@ WORKDIR /opt/darwin
 # 改为 uv export 导出精确版本+hash（保持 lock 确定性），pip 认 PIP_INDEX_URL 走腾讯源。
 # --no-emit-index-url：禁止 requirements 写死源地址，强制 pip 用环境变量里的腾讯源
 # --no-emit-project：排除 root project，后面单独 pip install -e . 安装
-COPY pyproject.toml uv.lock README.md LICENSE ./
-COPY src ./src
+COPY --chown=darwin:darwin pyproject.toml uv.lock README.md LICENSE ./
+COPY --chown=darwin:darwin src ./src
 RUN python -m venv /opt/darwin/.venv && \
     uv export --frozen --no-dev --no-emit-project --no-emit-index-url \
         -o /tmp/requirements.txt && \
@@ -66,11 +66,10 @@ RUN python -m venv /opt/darwin/.venv && \
 # wheel 不含 scripts 编排层，必须单独拷入；cron 示例一并带上
 COPY --chown=darwin:darwin scripts ./scripts
 COPY --chown=darwin:darwin cron ./cron
-# cron 示例把日志写到 /opt/darwin/var/log，需预先建好并给 darwin 用户写权限
-# 另存一份默认 crontab 到挂载目录之外：host 挂 cron/ 时镜像内示例会被遮蔽，回退需用它
-RUN mkdir -p /opt/darwin/data /opt/darwin/run /opt/darwin/var/log && \
-    cp /opt/darwin/cron/fetch.cron.example /opt/darwin/fetch.cron.default && \
-    chown -R darwin:darwin /opt/darwin/data /opt/darwin/run /opt/darwin/var/log
+# 运行时目录统一挂在 /opt/darwin/run 下：logs=业务日志，cron=cron 重定向日志
+# 全树属主统一为 darwin
+RUN mkdir -p /opt/darwin/data /opt/darwin/run/logs /opt/darwin/run/cron && \
+    chown -R darwin:darwin /opt/darwin
 
 # supervisor：常驻 cron + crontab 热更新 watchdog
 RUN printf '%s\n' \
@@ -90,7 +89,7 @@ RUN printf '%s\n' \
 RUN printf '%s\n' \
     '#!/bin/bash' 'set -e' \
     'CRON_FILE=/opt/darwin/cron/crontab' \
-    '[ -f "$CRON_FILE" ] || CRON_FILE=/opt/darwin/fetch.cron.default' \
+    '[ -f "$CRON_FILE" ] || CRON_FILE=/opt/darwin/cron/fetch.cron.example' \
     '{' \
     '  echo "PATH=/opt/darwin/.venv/bin:/usr/local/bin:/usr/bin:/bin"' \
     '  echo "SHELL=/bin/bash"' \
@@ -118,7 +117,7 @@ RUN printf '%s\n' \
 RUN printf '%s\n' \
     '#!/bin/bash' 'set -u' \
     'CRON_FILE=/opt/darwin/cron/crontab' \
-    '[ -f "$CRON_FILE" ] || CRON_FILE=/opt/darwin/fetch.cron.default' \
+    '[ -f "$CRON_FILE" ] || CRON_FILE=/opt/darwin/cron/fetch.cron.example' \
     'LAST=""' \
     'while true; do' \
     '  NOW=$(sha256sum "$CRON_FILE" 2>/dev/null | cut -d" " -f1 || true)' \

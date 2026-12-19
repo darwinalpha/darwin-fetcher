@@ -94,7 +94,7 @@ replace_container() {
     -v "$DFX_DEPLOY_ENV_FILE:/opt/darwin/.env:ro" \
     -v "$DFX_DEPLOY_DATA_DIR:/opt/darwin/data" \
     -v "$DFX_DEPLOY_LOG_DIR:/opt/darwin/run/logs" \
-    -v "$DFX_DEPLOY_CRON_LOG_DIR:/opt/darwin/var/log" \
+    -v "$DFX_DEPLOY_CRON_LOG_DIR:/opt/darwin/run/cron" \
     -v "$DFX_DEPLOY_CRON_DIR:/opt/darwin/cron:ro" \
     "$DFX_DEPLOY_IMAGE" >/dev/null || die "docker run 失败"
 }
