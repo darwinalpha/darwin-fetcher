@@ -83,8 +83,9 @@ RUN printf '%s\n' \
     'stderr_logfile=/var/log/supervisor/watch-stderr.log' \
     > /etc/supervisor/conf.d/darwin.conf
 
-# crontab 装载器：cron job 不继承容器 env，故把 PATH/SHELL/TZ 与 token 作为
-# VAR=value 行注入顶部；WHY 抽成独立脚本：启动和 watchdog 共用同一份逻辑
+# crontab 装载器：cron job 不继承容器 env，注入 PATH/SHELL/TZ 与 BASH_ENV 钩子
+# WHY 抽成独立脚本：启动和 watchdog 共用同一份逻辑
+# 不再把 token 明文写进 crontab：避免 inspect/日志泄露，且 .env 改动即时生效
 RUN printf '%s\n' \
     '#!/bin/bash' 'set -e' \
     'CRON_FILE=/opt/darwin/cron/crontab' \
@@ -93,11 +94,24 @@ RUN printf '%s\n' \
     '  echo "PATH=/opt/darwin/.venv/bin:/usr/local/bin:/usr/bin:/bin"' \
     '  echo "SHELL=/bin/bash"' \
     '  echo "TZ=Asia/Shanghai"' \
-    '  env | grep -E "^(TUSHARE_TOKEN|TICKFLOW_TOKEN|FTSHARE_API_KEY|FTSHARE_API_KEYS|FINZDATA_API_KEY|MASSIVE_API_KEY|ZZSHARE_TOKEN|THS_TOKEN|TUFILE_DATA_DIR|DFX_DATA_DIR|DFX_RUN_DIR|DFX_LOG_LEVEL)=" || true' \
+    '  echo "BASH_ENV=/usr/local/bin/dfx-cron-env.sh"' \
     '  cat "$CRON_FILE"' \
     '} | crontab -u darwin -' \
-    'echo "[$(date +%FT%T)] crontab loaded from $CRON_FILE"' \
+    'echo "[$(date +%FT%T)] crontab loaded from $CRON_FILE (env via BASH_ENV)"' \
     > /usr/local/bin/load-crontab.sh && chmod +x /usr/local/bin/load-crontab.sh
+
+# BASH_ENV 钩子：cron 每次起 bash 都 source .env 并 export
+# set -a => source 的变量自动 export；.env 是 mount，改完即时生效、无需 rebuild
+# if 保护：.env 未 mount 时不报错；common.sh 的 load_env_file 作为兜底
+# 约定：.env 必须是 KEY=value 格式、值内不含空格（与 dfx::load_env_file 一致）
+RUN printf '%s\n' \
+    '#!/bin/bash' \
+    'if [ -f /opt/darwin/.env ]; then' \
+    '  set -a' \
+    '  . /opt/darwin/.env' \
+    '  set +a' \
+    'fi' \
+    > /usr/local/bin/dfx-cron-env.sh && chmod +x /usr/local/bin/dfx-cron-env.sh
 
 # watchdog：每 30s 比对挂载 crontab 的 sha256，变化即重载（幂等：内容不变不重装）
 RUN printf '%s\n' \
