@@ -2,19 +2,21 @@
 # scripts/utils/build_run.sh
 #
 # 宿主机一键更新 darwin-fetcher：
-#   git pull -> 检测受控文件变动 -> rebuild image -> 替换容器 -> 验证
+#   git pull -> 分类检测变动 -> 按需 rebuild / 热加载 -> 验证
 #
 # 用法：
-#   bash scripts/utils/build_run.sh           # 执行完整更新
-#   bash scripts/utils/build_run.sh --check   # 只比对指纹，不 pull / 不 build
+#   bash scripts/utils/build_run.sh            # 执行完整更新
+#   bash scripts/utils/build_run.sh --check    # 只比对指纹，不 pull / 不 build
 #
-# 设计要点：
-#   1. 指纹覆盖 src/ scripts/ cron/ docker/Dockerfile pyproject.toml uv.lock .env
-#      —— 代码走 COPY 进镜像，任何相关文件变化都必须 rebuild 才能生效
-#   2. .env 与 crontab 虽是 mount，本脚本仍执行完整 rebuild + 替换容器，
-#      保证 --env-file 注入与 crontab 装载都拿到最新文件
-#   3. 指纹状态文件放在仓库外，不污染 git 工作树
-#   4. 路径 / 镜像名全部走环境变量，配置和代码分离，便于多机部署
+# 变动分类（关键设计）：
+#   1. 代码指纹 —— src/ scripts/ docker/Dockerfile pyproject.toml uv.lock git HEAD
+#      这些走 COPY 进镜像，变化必须 rebuild + 替换容器。
+#   2. 配置指纹 —— .env + cron/（实际 bind mount 的源文件路径）
+#      二者是 mount，改宿主机文件即时生效，无需 rebuild；
+#      仅在容器内触发一次 crontab 重载（watchdog 30s 自动重载是兜底）。
+#
+# 状态文件放仓库外，保存两类指纹，避免重复操作。
+# 路径 / 镜像名全部走 DFX_DEPLOY_* 环境变量，配置与代码分离。
 #
 # 可用环境变量（覆盖下方默认值）：
 #   DFX_DEPLOY_PROJECT_DIR / DFX_DEPLOY_IMAGE / DFX_DEPLOY_CONTAINER
@@ -40,23 +42,51 @@ DFX_DEPLOY_STOP_TIMEOUT="${DFX_DEPLOY_STOP_TIMEOUT:-60}"
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
 
-# 受控文件的内容指纹。git HEAD 覆盖已提交的源码变化，文件 hash 覆盖本地
-# 改动的 .env / crontab（二者不在同一次提交里，且 .env 被 gitignore）。
-fingerprint() {
+# 代码指纹：进入镜像的内容，变化需 rebuild + 替换容器
+code_fingerprint() {
   local dir="$1"
   (
     cd "$dir"
     {
       printf 'IMAGE=%s\n' "$DFX_DEPLOY_IMAGE"
       git rev-parse HEAD 2>/dev/null || printf 'no-git\n'
-      find src scripts cron -type f \
+      find src scripts -type f \
         ! -name '*.pyc' ! -name '*.pyo' ! -path '*/__pycache__/*' -print0 2>/dev/null \
         | sort -z | xargs -0 -r sha256sum
-      for f in docker/Dockerfile pyproject.toml uv.lock .env; do
+      for f in docker/Dockerfile pyproject.toml uv.lock; do
         [ -f "$f" ] && sha256sum "$f"
       done
     } | sha256sum | cut -d' ' -f1
   )
+}
+
+# 配置指纹：仅 bind mount 的源文件，变化实时生效，无需 rebuild
+config_fingerprint() {
+  {
+    [ -f "$DFX_DEPLOY_ENV_FILE" ] && sha256sum "$DFX_DEPLOY_ENV_FILE"
+    find "$DFX_DEPLOY_CRON_DIR" -type f -print0 2>/dev/null \
+      | sort -z | xargs -0 -r sha256sum
+  } | sha256sum | cut -d' ' -f1
+}
+
+# 状态文件：CODE / CONFIG 两行；旧格式（单 hash）读不出，会触发一次 rebuild
+state_code=""
+state_config=""
+load_state() {
+  state_code=""
+  state_config=""
+  [ -f "$DFX_DEPLOY_STATE" ] || return 0
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      CODE=*)   state_code="${line#CODE=}" ;;
+      CONFIG=*) state_config="${line#CONFIG=}" ;;
+    esac
+  done < "$DFX_DEPLOY_STATE"
+}
+
+save_state() {
+  printf 'CODE=%s\nCONFIG=%s\n' "$1" "$2" > "$DFX_DEPLOY_STATE"
 }
 
 preflight() {
@@ -65,6 +95,7 @@ preflight() {
   [ -d "$DFX_DEPLOY_PROJECT_DIR/.git" ] || die "不是 git 仓库: $DFX_DEPLOY_PROJECT_DIR"
   [ -f "$DFX_DEPLOY_ENV_FILE" ] || die "缺少 .env: $DFX_DEPLOY_ENV_FILE"
   [ -f "$DFX_DEPLOY_PROJECT_DIR/docker/Dockerfile" ] || die "缺少 docker/Dockerfile"
+  [ -d "$DFX_DEPLOY_CRON_DIR" ] || die "缺少 cron 目录: $DFX_DEPLOY_CRON_DIR"
   mkdir -p "$DFX_DEPLOY_DATA_DIR" "$DFX_DEPLOY_LOG_DIR" "$DFX_DEPLOY_CRON_LOG_DIR"
 }
 
@@ -99,6 +130,17 @@ replace_container() {
     "$DFX_DEPLOY_IMAGE" >/dev/null || die "docker run 失败"
 }
 
+# 仅配置变动：不 rebuild，触发一次 crontab 重载（watchdog 是兜底）
+reload_config() {
+  if docker ps --format '{{.Names}}' | grep -qx "$DFX_DEPLOY_CONTAINER"; then
+    log "触发 crontab 立即重载（.env 已由 mount 实时生效）..."
+    docker exec "$DFX_DEPLOY_CONTAINER" /usr/local/bin/load-crontab.sh \
+      || log "WARN: 重载失败，watchdog 会在 30s 内重试"
+  else
+    log "容器未运行，配置变更会在下次启动时生效"
+  fi
+}
+
 verify() {
   log "容器状态:"
   docker ps --filter "name=$DFX_DEPLOY_CONTAINER" \
@@ -118,32 +160,50 @@ main() {
   esac
 
   preflight
-  local before after
-  before="$(fingerprint "$DFX_DEPLOY_PROJECT_DIR")"
+  local code_before config_before code_after config_after
+  code_before="$(code_fingerprint "$DFX_DEPLOY_PROJECT_DIR")"
+  config_before="$(config_fingerprint)"
+  load_state
 
   if [ "$check_only" -eq 1 ]; then
-    log "[check] 当前指纹: $before"
-    if [ -f "$DFX_DEPLOY_STATE" ]; then
-      log "[check] 上次部署: $(cat "$DFX_DEPLOY_STATE")"
-    else
-      log "[check] 无部署记录，首次运行会 rebuild"
+    local sc="${state_code:-无}" cc="${state_config:-无}"
+    log "[check] code:   ${code_before:0:12} (上次 ${sc:0:12})"
+    log "[check] config: ${config_before:0:12} (上次 ${cc:0:12})"
+    if [ "$state_code" != "$code_before" ]; then
+      log "[check] -> 代码有变动，将 rebuild"
+    fi
+    if [ "$state_config" != "$config_before" ]; then
+      log "[check] -> 配置有变动，仅热加载，不 rebuild"
+    fi
+    if [ "$state_code" = "$code_before" ] && [ "$state_config" = "$config_before" ]; then
+      log "[check] -> 无变动"
     fi
     return 0
   fi
 
   do_pull
-  after="$(fingerprint "$DFX_DEPLOY_PROJECT_DIR")"
+  code_after="$(code_fingerprint "$DFX_DEPLOY_PROJECT_DIR")"
+  config_after="$(config_fingerprint)"
 
-  if [ "$before" = "$after" ] && [ -f "$DFX_DEPLOY_STATE" ] &&
-     [ "$(cat "$DFX_DEPLOY_STATE")" = "$before" ]; then
-    log "无变动，跳过 rebuild"
+  local code_changed=0 config_changed=0
+  [ "$state_code" = "$code_after" ] || code_changed=1
+  [ "$state_config" = "$config_after" ] || config_changed=1
+
+  if [ "$code_changed" -eq 0 ] && [ "$config_changed" -eq 0 ]; then
+    log "无变动，跳过"
     return 0
   fi
 
-  log "检测到变动，开始 rebuild ..."
-  rebuild
-  replace_container
-  printf '%s\n' "$after" > "$DFX_DEPLOY_STATE"
+  if [ "$code_changed" -eq 1 ]; then
+    log "代码变动 -> rebuild + 替换容器（配置变更一并生效）"
+    rebuild
+    replace_container
+  else
+    log "仅 .env / cron 变动 -> 不 rebuild"
+    reload_config
+  fi
+
+  save_state "$code_after" "$config_after"
   verify
   log "完成"
 }
