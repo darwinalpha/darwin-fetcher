@@ -35,6 +35,7 @@ RUN ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
     echo "Asia/Shanghai" > /etc/timezone && \
     groupadd -g 1002 darwin && \
     useradd -m -u 1002 -g darwin -s /bin/bash darwin && \
+    printf '%s\n' 'export PATH=/opt/darwin/.venv/bin:$PATH' >> /home/darwin/.bashrc && \
     mkdir -p /var/log/cron /var/log/supervisor && \
     chown -R darwin:darwin /var/log/cron /var/log/supervisor
 
