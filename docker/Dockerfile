@@ -38,19 +38,28 @@ RUN ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
     mkdir -p /var/log/cron /var/log/supervisor && \
     chown -R darwin:darwin /var/log/cron /var/log/supervisor
 
-# uv（替代 pip 安装依赖，版本对齐本机 0.13.13）
-# 从 PyPI 安装，规避 ghcr.io 在国内网络不可达；PIP_INDEX_URL 已走腾讯源
+# uv（仅用于 export 锁文件，版本对齐本机 0.13.13）
+# 从 PyPI 安装，规避 ghcr.io 在国内网络不可达；pip 走 PIP_INDEX_URL 腾讯源
 # VIRTUAL_ENV= 确保装到系统 Python（此时 .venv 尚未创建）
 RUN VIRTUAL_ENV= python -m pip install --no-cache-dir uv==0.13.13 && \
     uv --version
 
 WORKDIR /opt/darwin
 
-# uv.lock 中 root project 为 editable="."，uv sync 需要 src/ 已就位才能构建安装
-# --frozen 严格按 uv.lock；--no-dev 不装开发组
+# uv.lock 中 root project 为 editable="."，装 root project 需要 src/ 已就位
+# 不用 uv sync --frozen：它按 lock 里 files.pythonhosted.org 的绝对 URL 直连下载，
+# PIP_INDEX_URL 对它无效，国内 106MB 依赖要十几分钟。
+# 改为 uv export 导出精确版本+hash（保持 lock 确定性），pip 认 PIP_INDEX_URL 走腾讯源。
+# --no-emit-index-url：禁止 requirements 写死源地址，强制 pip 用环境变量里的腾讯源
+# --no-emit-project：排除 root project，后面单独 pip install -e . 安装
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
-RUN uv sync --frozen --no-dev && \
+RUN python -m venv /opt/darwin/.venv && \
+    uv export --frozen --no-dev --no-emit-project --no-emit-index-url \
+        -o /tmp/requirements.txt && \
+    /opt/darwin/.venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt && \
+    /opt/darwin/.venv/bin/pip install --no-cache-dir --no-deps -e . && \
+    rm -f /tmp/requirements.txt && \
     chown -R darwin:darwin /opt/darwin/.venv
 
 # wheel 不含 scripts 编排层，必须单独拷入；cron 示例一并带上
