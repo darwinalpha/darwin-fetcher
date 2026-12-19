@@ -357,8 +357,12 @@ from darwin_fetcher import config
 # Windows python prints CRLF; sleep would then see "6\r" and fail.
 sys.stdout.reconfigure(newline="\n")
 config.load_config()
-sources = [s for s in sys.argv[1].split(",") if s]
-types = [t for t in sys.argv[2].split(",") if t]
+# Accept both comma- and space-separated args: the shell passes SOURCES
+# space-joined via "${SOURCES[*]}", while TYPES_SPEC is comma-joined. Splitting
+# on commas alone turned "baostock tushare" into one bogus source name, which
+# yielded interval=0 and an unmatched lookup downstream (empty sleep).
+sources = [s for s in sys.argv[1].replace(",", " ").split() if s]
+types = [t for t in sys.argv[2].replace(",", " ").split() if t]
 for source in sources:
     for ftype in types:
         type_config = config.type_config(source, ftype) or {}
@@ -451,7 +455,10 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
       fi
     done < "$TYPE_INTERVAL_FILE"
   fi
-  if [ -n "${pause:-0}" ] && [ "$pause" != "0" ]; then
+  # Guard against an empty pause explicitly: `${pause:-0}` is "0" (non-empty)
+  # when $pause is unset, so the old test fell through to `sleep ""` and GNU
+  # sleep errored with "invalid time interval". Treat empty as "no pause".
+  if [ -n "${pause:-}" ] && [ "$pause" != "0" ]; then
     case "$rc" in
       5|6|8) ;;
       *) sleep "$pause" ;;
