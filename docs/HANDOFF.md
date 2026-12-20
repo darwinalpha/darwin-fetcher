@@ -74,6 +74,25 @@ python scripts/utils/migrate_old_data.py --root /opt/darwin --apply --limit 20
 python scripts/utils/migrate_old_data.py --root /opt/darwin --apply
 ```
 
+**两项新改进（2026-12-20）**：
+
+1. **manifest 时间戳按交易所时区**：`writer.py::manifest()` 新增可选参数 `display_tz`，
+   `started_at`/`finished_at` 以该 type 交易所时区渲染（如 SSE→`+08:00`、NYSE→`-05:00`；
+   未声明 exchange 的 type 默认 CST `+08:00`）。`fetcher.py` 从 `type_config.exchange`
+   取时区并传给四个 writer 调用；migrate 的合成 manifest 也用同样时区。
+   `display_tz` **只改显示**：`duration_seconds` 仍用原始 UTC aware datetime 计算；
+   done 记录与 watermark 时间戳来自 wrapper 自己的 UTC 时钟（`dfx::now_iso()`），
+   不读 manifest，故 checkpoint 门控完全不受影响。clean/select/derive 跨多交易所，
+   不传 `display_tz`，保持 UTC。回归：`test_writer.py`、`test_fetch_pipeline.py`。
+
+2. **migrate 驱动 clean queue（D25，与 fetch_batch 一致）**：`--apply` 时脚本导出
+   `DFX_EVENT_QUEUE_DIR`（默认 `<root>/run/queue/fetch-done`，遵循 `DFX_RUN_DIR` 与显式
+   env），每个 wrapper 的 done. 回填因此发出 fetch-done 事件；apply 结束后调用
+   `clean_consumer.sh` 排空队列，让迁移单元**立即**进入 clean，而非等 cron sweep。
+   `--no-clean` 恢复纯抓取（不发事件、不排空）。summary 新增
+   `clean queue drained: consumed/acked/failed`。回归：`test_migrate_clean_queue.py`；
+   夹具端到端验证 copy→done→事件→clean 输出（`stk_ohlcv` 等）全链路打通。
+
 #### 旧 hist 类型恢复（2026-12-19，48012 个）
 
 生产 scan 里 `unmapped_type` 中 4 个 hist 类型共 **48012** 个文件，按"绝对不跨 source"原则

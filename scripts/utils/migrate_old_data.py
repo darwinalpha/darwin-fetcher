@@ -28,11 +28,13 @@ Design contract (matches the user-approved plan):
    completed counts.  Files that cannot be converted are aggregated by reason
    and source/type (with the reason spelled out), never one line per file.
 
-Clean stage: the wrapper's exit-6 backfill writes ``done.`` and emits a
-fetch-done event when ``DFX_EVENT_QUEUE_DIR`` is set.  Independent of that,
-``clean_batch.sh`` scans ``data/done/fetch`` by mtime, so migrated units are
-picked up by the normal cron sweep even when this script never emits an event.
-No extra clean orchestration is required here.
+Clean stage: exactly like ``fetch_batch.sh``, the wrapper's exit-6 backfill
+writes ``done.`` and emits a fetch-done event because this script exports
+``DFX_EVENT_QUEUE_DIR`` (default ``<root>/run/queue/fetch-done``).  After apply,
+``clean_consumer.sh`` drains that queue inline so migrated units reach clean
+immediately instead of waiting for the cron sweep.  ``--no-clean`` restores the
+old fetch-only behaviour (no event, no drain); ``clean_batch.sh`` still remains
+the reconciliation backstop.
 
 Engine prerequisite: the exists gate runs before the mindate gate in
 ``fetcher.py`` (see ``test_existing_file_wins_over_mindate``).  That guarantees
@@ -93,6 +95,7 @@ from darwin_fetcher import config  # noqa: E402
 from darwin_fetcher.paths import resolve_paths  # noqa: E402
 from darwin_fetcher.request import normalize_params  # noqa: E402
 from darwin_fetcher.constants import MANIFEST_SUFFIX, SCHEMA_VERSION  # noqa: E402
+from darwin_fetcher.dates import exchange_timezone  # noqa: E402
 from darwin_fetcher.writer import hash_data_file  # noqa: E402
 
 # Sources that belong to a different migration project and are never touched.
@@ -215,6 +218,10 @@ class Report:
     copied: int = 0             # parquet files actually copied this run
     skipped_exists: int = 0     # raw+manifest already present, copy skipped
     wrapper_ok: int = 0         # wrapper finished the unit (rc 0 / 6)
+    clean_consumed: int = 0     # fetch-done events leased by clean_consumer
+    clean_acked: int = 0        # clean jobs settled successfully
+    clean_failed: int = 0       # clean jobs parked in failed/
+    clean_run: bool = False     # whether the clean drain was attempted
     # (reason, source, old_type, hint) -> count
     skips: Counter = field(default_factory=Counter)
     fails: Counter = field(default_factory=Counter)
@@ -261,6 +268,11 @@ class Report:
             f"  not converted                : {sum(self.skips.values())}",
             f"  failed this run              : {sum(self.fails.values())}",
         ]
+        if self.clean_run:
+            lines.append(
+                f"  clean queue drained          : consumed={self.clean_consumed} "
+                f"acked={self.clean_acked} failed={self.clean_failed}"
+            )
         lines += self._render_counter("NOT CONVERTED (by reason / source / type)",
                                       self.skips, SKIP_ORDER, SKIP_REASON_TEXT, "file(s)")
         lines += self._render_counter("FAILED THIS RUN (by reason / source / type)",
@@ -502,7 +514,12 @@ def build_manifest(unit: Unit, rows: int, columns: List[str]) -> Dict[str, Any]:
     part of the new manifest contract and cost nothing to fill.
     """
     digest, size = hash_data_file(unit.new_data)
-    now = datetime.now(timezone.utc).isoformat()
+    # Match the native fetch manifest: human-facing timestamps in the type's
+    # exchange timezone (default CST +08:00 when the type declares none).
+    tz = exchange_timezone(
+        (config.type_config(unit.source, unit.new_type) or {}).get("exchange")
+    )
+    now = datetime.now(timezone.utc).astimezone(tz).isoformat()
     params = {
         key: value
         for key, value in unit.cli.items()
@@ -558,7 +575,9 @@ def atomic_copy(src: Path, dst: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def invoke_wrapper(root: Path, unit: Unit) -> Tuple[int, str]:
+def invoke_wrapper(
+    root: Path, unit: Unit, queue_dir: Optional[str] = None
+) -> Tuple[int, str]:
     wrapper = root / "scripts" / "fetch_wrapper.sh"
     if not wrapper.is_file():
         return 2, f"wrapper not found: {wrapper}"
@@ -589,6 +608,13 @@ def invoke_wrapper(root: Path, unit: Unit) -> Tuple[int, str]:
     # and the exists->exit-6 done backfill can run. Nothing else in the system
     # sets this var, so disabled types stay invisible to cron / normal CLI.
     env["DFX_ALLOW_DISABLED_TYPE"] = "1"
+    # D25 clean trigger: mirror fetch_batch.sh by giving the wrapper a queue so
+    # its done. backfill emits a fetch-done event. None (--no-clean) leaves the
+    # queue unset, so emit is a no-op and clean is left to the cron sweep.
+    if queue_dir:
+        env["DFX_EVENT_QUEUE_DIR"] = queue_dir
+    else:
+        env.pop("DFX_EVENT_QUEUE_DIR", None)
     # Prefer the project's own venv so `python -m darwin_fetcher...` inside the
     # wrapper resolves the same interpreter/config as this script, even when
     # the caller's PATH only has a bare system python.
@@ -613,6 +639,52 @@ def invoke_wrapper(root: Path, unit: Unit) -> Tuple[int, str]:
     if proc.returncode not in (0, 6):
         detail += f" | stderr={proc.stderr.strip()[-300:]}"
     return proc.returncode, detail
+
+
+def drain_clean_queue(root: Path, queue_dir: str) -> Tuple[int, int, int, str]:
+    """Drain the fetch-done event queue via clean_consumer.sh (D25).
+
+    Same mechanism fetch_batch.sh uses for its inline/final sweeps: the consumer
+    leases each event, runs clean_wrapper on the fetch done record, and settles
+    the job.  It is drain-once and idempotent (a fresh clean unit is an ack), so
+    a leftover from a prior interrupted run is harmless.
+
+    Returns ``(consumed, acked, failed, detail)`` parsed from the consumer's
+    final ``CONSUMER drained:`` log line.  A missing consumer script, or a
+    consumer-level error, is reported as a synthetic failed drain rather than
+    raising -- a clean failure must not abort the migration summary.
+    """
+    import re
+    import subprocess
+
+    consumer = root / "scripts" / "utils" / "clean_consumer.sh"
+    if not consumer.is_file():
+        return 0, 0, 0, f"consumer not found: {consumer}"
+    cmd = [
+        "bash", str(consumer),
+        "--queue", queue_dir,
+        "--root", str(root),
+    ]
+    env = dict(os.environ)
+    for bindir in (root / ".venv" / "bin", root / ".venv" / "Scripts"):
+        if bindir.is_dir():
+            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+            break
+    try:
+        proc = subprocess.run(
+            cmd, cwd=str(root), env=env, capture_output=True, text=True, timeout=1800
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 0, 0, 0, f"consumer error: {exc}"
+    text = proc.stdout + "\n" + proc.stderr
+    match = re.search(
+        r"CONSUMER drained:\s*consumed=(\d+)\s+acked=(\d+)\s+failed=(\d+)", text
+    )
+    if match:
+        consumed, acked, failed = (int(match.group(i)) for i in (1, 2, 3))
+        return consumed, acked, failed, f"rc={proc.returncode}"
+    tail = text.strip().splitlines()
+    return 0, 0, 0, f"rc={proc.returncode} no drain line; tail={tail[-1][:120] if tail else ''}"
 
 
 # ---------------------------------------------------------------------------
@@ -736,7 +808,9 @@ def preview(units: List[Unit], *, scan: bool, limit: Optional[int], root: Path) 
     return todo
 
 
-def apply_units(units: List[Unit], report: Report) -> None:
+def apply_units(
+    units: List[Unit], report: Report, queue_dir: Optional[str] = None
+) -> None:
     for i, unit in enumerate(units, 1):
         tag = f"{unit.source}/{unit.new_type}@{unit.date_key}/{unit.filename}"
         print(f"[{i}/{len(units)}] {tag}")
@@ -758,7 +832,7 @@ def apply_units(units: List[Unit], report: Report) -> None:
                 report.add_fail("copy_error", unit.source, unit.new_type, type(exc).__name__)
                 print(f"  ERROR {exc}")
                 continue
-        rc, detail = invoke_wrapper(unit_root, unit)
+        rc, detail = invoke_wrapper(unit_root, unit, queue_dir=queue_dir)
         print(f"  WRAPPER {detail}")
         if rc in (0, 6):
             report.wrapper_ok += 1
@@ -816,6 +890,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--overwrite", action="store_true", help="Re-copy even when target is already done"
     )
+    parser.add_argument(
+        "--no-clean", action="store_true",
+        help="Do not drive the clean queue (no fetch-done event, no inline drain); "
+             "leave cleaning to clean_batch.sh / cron",
+    )
     args = parser.parse_args(argv)
     if args.scan and args.apply:
         parser.error("--scan and --apply are mutually exclusive")
@@ -846,6 +925,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     report = Report(detail_limit=args.detail)
     interrupted = False
     status = 0
+    # D25: mirror fetch_batch.sh -- when applying with clean enabled, export a
+    # fetch-done queue to each wrapper and drain it after the units land.
+    # Explicit DFX_EVENT_QUEUE_DIR wins; otherwise use the configured queue
+    # (honors DFX_RUN_DIR), resolved against root. --no-clean / dry-run / scan
+    # leave it unset so no event is emitted and no drain runs.
+    queue_dir: Optional[str] = None
     try:
         old_root = (args.old_root or (unit_root / "data" / "old")).resolve()
         if not old_root.is_dir():
@@ -855,6 +940,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         load_config(unit_root, unit_data_dir)
         done_dir_rel = str(config.setting("fetcher.storage.done_dir") or "data/done/fetch")
+        if args.apply and not args.no_clean:
+            queue_dir = os.environ.get("DFX_EVENT_QUEUE_DIR")
+            if not queue_dir:
+                configured = config.setting("storage.queue") or "run/queue/fetch-done"
+                qpath = Path(str(configured))
+                queue_dir = str(qpath if qpath.is_absolute() else unit_root / qpath)
         mapping = merge_type_map(args.type_map)
         sources = split_csv(args.source) or None
         types = split_csv([args.types]) or None
@@ -876,7 +967,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             report.planned = len(todo)
             print(f"PLAN {len(todo)} unit(s) (apply={args.apply}, limit={args.limit})")
             if args.apply:
-                apply_units(todo, report)
+                apply_units(todo, report, queue_dir=queue_dir)
+                if queue_dir and report.wrapper_ok:
+                    # Final sweep, like fetch_batch.sh: drain all events the
+                    # wrappers emitted so migrated units reach clean now.
+                    report.clean_run = True
+                    consumed, acked, failed, detail = drain_clean_queue(
+                        unit_root, queue_dir
+                    )
+                    report.clean_consumed = consumed
+                    report.clean_acked = acked
+                    report.clean_failed = failed
+                    print(f"CLEAN QUEUE drain: {detail} consumed={consumed} "
+                          f"acked={acked} failed={failed}")
                 status = 1 if report.has_fails() else 0
             else:
                 print("(dry-run: pass --apply to copy and invoke wrappers)")

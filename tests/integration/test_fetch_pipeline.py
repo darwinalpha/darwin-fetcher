@@ -58,6 +58,10 @@ def test_full_pipeline_writes_data_and_manifest(tmp_path, offline_manager):
     assert manifest["status"] == "success"
     assert manifest["rows"] == 1
     assert manifest["schema_version"] == "1"
+    # baostock has no explicit exchange -> default CST (+08:00), not UTC.
+    assert manifest["started_at"].endswith("+08:00")
+    assert manifest["finished_at"].endswith("+08:00")
+    assert manifest["duration_seconds"] >= 0
 
     method, kwargs = offline_manager["adapter"].calls[0]
     assert method == "query_daily_history_k_AStock"
