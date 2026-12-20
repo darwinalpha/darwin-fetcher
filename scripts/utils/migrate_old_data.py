@@ -30,11 +30,12 @@ Design contract (matches the user-approved plan):
 
 Clean stage: exactly like ``fetch_batch.sh``, the wrapper's exit-6 backfill
 writes ``done.`` and emits a fetch-done event because this script exports
-``DFX_EVENT_QUEUE_DIR`` (default ``<root>/run/queue/fetch-done``).  After apply,
-``clean_consumer.sh`` drains that queue inline so migrated units reach clean
-immediately instead of waiting for the cron sweep.  ``--no-clean`` restores the
-old fetch-only behaviour (no event, no drain); ``clean_batch.sh`` still remains
-the reconciliation backstop.
+``DFX_EVENT_QUEUE_DIR`` (default ``<root>/run/queue/fetch-done``).  The queue is
+drained incrementally every ``--clean-every N`` units (default 10) via
+``clean_consumer.sh``, plus a final sweep, so migrated units reach clean promptly
+and the pending-event peak stays bounded.  ``--no-clean`` restores the old
+fetch-only behaviour (no event, no drain); ``clean_batch.sh`` remains the
+reconciliation backstop.
 
 Engine prerequisite: the exists gate runs before the mindate gate in
 ``fetcher.py`` (see ``test_existing_file_wins_over_mindate``).  That guarantees
@@ -223,6 +224,7 @@ class Report:
     clean_acked: int = 0        # clean jobs settled successfully
     clean_failed: int = 0       # clean jobs parked in failed/
     clean_run: bool = False     # whether the clean drain was attempted
+    clean_pending: int = 0      # events emitted since the last drain (drives --clean-every)
     # (reason, source, old_type, hint) -> count
     skips: Counter = field(default_factory=Counter)
     fails: Counter = field(default_factory=Counter)
@@ -684,6 +686,21 @@ def drain_clean_queue(root: Path, queue_dir: str) -> Tuple[int, int, int, str]:
     return 0, 0, 0, f"rc={proc.returncode} no drain line; tail={tail[-1][:120] if tail else ''}"
 
 
+def drain_and_record(root: Path, queue_dir: str, report: Report) -> Tuple[int, int, int]:
+    """Drain once and fold the result into the report (cumulative counters).
+
+    Used both by the inline ``--clean-every`` drains and the final sweep, so
+    the summary always reports the total across all drains in the run.
+    """
+    consumed, acked, failed, detail = drain_clean_queue(root, queue_dir)
+    report.clean_run = True
+    report.clean_consumed += consumed
+    report.clean_acked += acked
+    report.clean_failed += failed
+    print(f"CLEAN QUEUE drain: {detail} consumed={consumed} acked={acked} failed={failed}")
+    return consumed, acked, failed
+
+
 # ---------------------------------------------------------------------------
 # scan / apply
 # ---------------------------------------------------------------------------
@@ -820,8 +837,17 @@ def preview(
 
 
 def apply_units(
-    units: List[Unit], report: Report, queue_dir: Optional[str] = None
+    units: List[Unit], report: Report, queue_dir: Optional[str] = None,
+    clean_every: int = 0,
 ) -> None:
+    """Copy+backfill each unit; drain the clean queue every ``clean_every`` units.
+
+    Mirrors fetch_batch.sh's per-group drain: bounding the queue keeps the
+    pending-event peak low and limits what an interrupt can strand. A final
+    sweep in main still catches the tail. ``clean_every=0`` disables inline
+    drains (final sweep only).
+    """
+    since_drain = 0
     for i, unit in enumerate(units, 1):
         tag = f"{unit.source}/{unit.new_type}@{unit.date_key}/{unit.filename}"
         print(f"[{i}/{len(units)}] {tag}")
@@ -847,6 +873,11 @@ def apply_units(
         print(f"  WRAPPER {detail}")
         if rc in (0, 6):
             report.wrapper_ok += 1
+            if queue_dir:
+                since_drain += 1
+                if clean_every and since_drain >= clean_every:
+                    drain_and_record(unit_root, queue_dir, report)
+                    since_drain = 0
         else:
             report.add_fail("wrapper_fail", unit.source, unit.new_type, f"rc={rc}")
 
@@ -922,6 +953,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Do not drive the clean queue (no fetch-done event, no inline drain); "
              "leave cleaning to clean_batch.sh / cron",
     )
+    parser.add_argument(
+        "--clean-every", type=int, metavar="N", default=10,
+        help="Drain the clean queue after every N migrated units (default: 10; "
+             "0 disables inline drains, keeping only the final sweep)",
+    )
     args = parser.parse_args(argv)
     if args.scan and args.apply:
         parser.error("--scan and --apply are mutually exclusive")
@@ -929,6 +965,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         parser.error("--detail must be >= 0")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be >= 1")
+    if args.clean_every < 0:
+        parser.error("--clean-every must be >= 0")
     return args
 
 
@@ -997,19 +1035,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             report.planned = len(todo)
             print(f"PLAN {len(todo)} unit(s) (apply={args.apply}, limit={args.limit})")
             if args.apply:
-                apply_units(todo, report, queue_dir=queue_dir)
+                apply_units(todo, report, queue_dir=queue_dir,
+                            clean_every=args.clean_every)
                 if queue_dir and report.wrapper_ok:
-                    # Final sweep, like fetch_batch.sh: drain all events the
-                    # wrappers emitted so migrated units reach clean now.
-                    report.clean_run = True
-                    consumed, acked, failed, detail = drain_clean_queue(
-                        unit_root, queue_dir
-                    )
-                    report.clean_consumed = consumed
-                    report.clean_acked = acked
-                    report.clean_failed = failed
-                    print(f"CLEAN QUEUE drain: {detail} consumed={consumed} "
-                          f"acked={acked} failed={failed}")
+                    # Final sweep, like fetch_batch.sh: catch the events left
+                    # after the last inline drain (incl. clean_every=0).
+                    drain_and_record(unit_root, queue_dir, report)
                 status = 1 if report.has_fails() else 0
             else:
                 print("(dry-run: pass --apply to copy and invoke wrappers)")
@@ -1020,6 +1051,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             "\nINTERRUPTED by user (Ctrl-C); summary below reflects work done so far.",
             file=sys.stderr,
         )
+        # Inline drains ran every N units; sweep the sub-N tail so an interrupt
+        # does not strand the last few events for the cron sweep.
+        if queue_dir and report.wrapper_ok:
+            drain_and_record(unit_root, queue_dir, report)
     finally:
         # Always print the final statistics -- normal finish, dry-run, scan,
         # Ctrl-C or an unexpected exception during apply.

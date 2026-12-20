@@ -102,11 +102,14 @@ python scripts/utils/migrate_old_data.py --apply
 
 3. **migrate 驱动 clean queue（D25，与 fetch_batch 一致）**：`--apply` 时脚本导出
    `DFX_EVENT_QUEUE_DIR`（默认 `<root>/run/queue/fetch-done`，遵循 `DFX_RUN_DIR` 与显式
-   env），每个 wrapper 的 done. 回填因此发出 fetch-done 事件；apply 结束后调用
-   `clean_consumer.sh` 排空队列，让迁移单元**立即**进入 clean，而非等 cron sweep。
-   `--no-clean` 恢复纯抓取（不发事件、不排空）。summary 新增
-   `clean queue drained: consumed/acked/failed`。回归：`test_migrate_clean_queue.py`；
-   夹具端到端验证 copy→done→事件→clean 输出（`stk_ohlcv` 等）全链路打通。
+   env），每个 wrapper 的 done. 回填因此发出 fetch-done 事件。**增量 drain**：每迁移
+   `--clean-every N` 个单元（默认 10）就调 `clean_consumer.sh` 排空一次，末尾再 sweep
+   兜底（Ctrl-C 时也 sweep 尾部），使迁移单元**及时**进入 clean、pending 事件峰值受控，
+   不再像初版那样只在全部结束后排空一次。`--clean-every 0` 关闭增量、只留末尾 sweep；
+   `--no-clean` 恢复纯抓取（不发事件、不排空）。summary 的
+   `clean queue drained: consumed/acked/failed` 为多次 drain 的**累计**。
+   回归：`test_migrate_clean_queue.py`（14 例）；夹具验证 12 单元 `--clean-every 5`
+   产生 5+5+2 三次 drain、累计 12，copy→done→事件→clean 输出全链路打通。
 
 4. **路径相对化 + 入口 cd root（D26）**：四个 wrapper 在解析 `--root` 后统一
    `dfx::cd_root "$ROOT"`（cd 到解析后的根，容器里即 `/opt/darwin`），所有相对路径

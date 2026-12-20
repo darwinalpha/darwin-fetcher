@@ -179,3 +179,76 @@ def test_build_manifest_uses_exchange_timezone(migrate, tmp_path):
     assert manifest["finished_at"].endswith("+08:00")
     assert manifest["started_at_utc"].endswith("Z")
     assert manifest["finished_at_utc"].endswith("Z")
+
+
+def test_clean_every_default_and_override(migrate):
+    """--clean-every defaults to 10; 0 disables inline drains."""
+    assert migrate.parse_args([]).clean_every == 10
+    assert migrate.parse_args(["--clean-every", "25"]).clean_every == 25
+    assert migrate.parse_args(["--clean-every", "0"]).clean_every == 0
+
+
+def test_clean_every_negative_rejected(migrate):
+    with pytest.raises(SystemExit):
+        migrate.parse_args(["--clean-every", "-1"])
+
+
+def test_apply_units_drains_inline_every_n(monkeypatch, migrate, tmp_path):
+    """With clean_every=2 over 5 wrapper-ok units, 2 inline drains fire."""
+    drained = []
+
+    def fake_invoke(root, unit, queue_dir=None):
+        return 0, "WRAPPER_RESULT 0 done."
+
+    def fake_drain(root, queue_dir, report):
+        drained.append(report.wrapper_ok)
+        return 1, 1, 0
+
+    monkeypatch.setattr(migrate, "invoke_wrapper", fake_invoke)
+    monkeypatch.setattr(migrate, "drain_and_record", fake_drain)
+    monkeypatch.setattr(migrate, "unit_root", tmp_path)
+    # Take the "raw+manifest already present" path so the wrapper still runs.
+    monkeypatch.setattr(migrate, "has_valid_manifest", lambda u: True)
+
+    report = migrate.Report()
+    units = [SimpleNamespace(**_unit(tmp_path)) for _ in range(5)]
+    migrate.apply_units(units, report, queue_dir="/q", clean_every=2)
+    # drains after unit 2 and unit 4; unit 5 left for the final sweep
+    assert drained == [2, 4]
+    assert report.wrapper_ok == 5
+
+
+def test_clean_every_zero_disables_inline(monkeypatch, migrate, tmp_path):
+    monkeypatch.setattr(migrate, "invoke_wrapper", lambda *a, **k: (0, "ok"))
+    monkeypatch.setattr(migrate, "has_valid_manifest", lambda u: True)
+    monkeypatch.setattr(migrate, "unit_root", tmp_path)
+    drained = []
+    monkeypatch.setattr(migrate, "drain_and_record",
+                        lambda *a: drained.append(1))
+    report = migrate.Report()
+    units = [SimpleNamespace(**_unit(tmp_path)) for _ in range(5)]
+    migrate.apply_units(units, report, queue_dir="/q", clean_every=0)
+    assert drained == []
+
+
+def test_drain_and_record_accumulates(migrate, tmp_path):
+    """Multiple drains accumulate into the report (not overwrite)."""
+    monkeypatch_calls = []
+
+    def fake_drain(root, queue_dir):
+        return 2, 1, 1, "rc=0"
+
+    # patch the low-level drain that drain_and_record calls
+    import pytest as _pytest
+    monkeypatch = _pytest.MonkeyPatch()
+    monkeypatch.setattr(migrate, "drain_clean_queue", fake_drain)
+    try:
+        report = migrate.Report()
+        migrate.drain_and_record(tmp_path, "/q", report)
+        migrate.drain_and_record(tmp_path, "/q", report)
+        assert report.clean_run is True
+        assert report.clean_consumed == 4
+        assert report.clean_acked == 2
+        assert report.clean_failed == 2
+    finally:
+        monkeypatch.undo()
