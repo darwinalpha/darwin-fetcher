@@ -503,11 +503,12 @@ dfx::done::command_json() {  # <script> [args...]
       *) argv[$idx]="$(dfx::done::normalize_rel "${argv[$idx]}")" ;;
     esac
   done
-  # NUL-joined payload: jq escapes every element as a JSON string, and the
-  # separator cannot appear inside an argv entry. Works on jq 1.6 and 1.7
-  # (--args moved positionally in 1.7, so it is not portable here).
-  { printf '%s\0' "$script" "${argv[@]}"; } \
-    | "$jq" -Rs 'split("\u0000")[:-1]' 2>/dev/null || printf '[]'
+  # NUL-joined payload with an explicit sentinel. Filtering empty segments and
+  # dropping the sentinel is robust across jq versions: older jq may omit the
+  # trailing empty from split(), in which case a bare [:-1] would silently drop
+  # the last real argument (seen on the container's jq 1.6/1.7).
+  { printf '%s\0' "$script" "${argv[@]}"; printf '%s\0' '__DFX_CMD_END__'; } \
+    | "$jq" -Rs 'split("\u0000") | map(select(length > 0)) | .[:-1]' 2>/dev/null || printf '[]'
 }
 
 # Write one checkpoint record for the unit.

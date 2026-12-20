@@ -100,6 +100,19 @@ def test_normalize_rel_collapses_dotdot():
     assert out.strip() == "scripts/clean_wrapper.sh"
 
 
+def test_command_json_keeps_last_arg_with_sentinel():
+    """The last argv element survives serialization (guards jq 1.6/1.7 where
+    split() may omit the trailing empty and a bare [:-1] drops a real arg)."""
+    out = _bash(_source() + (
+        'dfx::done::command_json "scripts/clean_wrapper.sh" '
+        '--fetch-done "data/done/fetch/x/done.x.json" --csv'
+    ))
+    cmd = json.loads(out)
+    assert cmd[-1] == "--csv"           # last flag not swallowed
+    assert cmd[-2] == "data/done/fetch/x/done.x.json"  # value not swallowed
+    assert "__DFX_CMD_END__" not in cmd  # sentinel removed
+
+
 def test_replay_args_injects_no_root_and_appends_overwrite():
     """replay of a portable cmd emits clean args; --overwrite appended."""
     import tempfile
