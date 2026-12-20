@@ -65,31 +65,51 @@ def test_stamp_json_fallback_no_manifest():
     assert data["started_at_utc"] == "2026-01-01T00:00:00Z"
 
 
-def test_command_json_relativizes_path_args():
-    """script and --fetch-done become root-relative; --root stays absolute."""
+def test_command_json_is_portable_no_root():
+    """script + --fetch-done are root-relative; --root is dropped entirely."""
     out = _bash(_source() + (
         'dfx::done::command_json "/opt/darwin/scripts/utils/../clean_wrapper.sh" '
         '--fetch-done "/opt/darwin/data/done/fetch/baostock/etf_daily/20260105/done.20260105.json" '
         '--root "/opt/darwin"'
     ))
     cmd = json.loads(out)
-    assert cmd[0] == "scripts/clean_wrapper.sh"          # .. collapsed
-    assert cmd[2] == "data/done/fetch/baostock/etf_daily/20260105/done.20260105.json"
-    assert cmd[3] == "--root"
-    assert cmd[4] == "/opt/darwin"                         # real invocation root kept
+    assert cmd == [
+        "scripts/clean_wrapper.sh",                        # .. collapsed
+        "--fetch-done",
+        "data/done/fetch/baostock/etf_daily/20260105/done.20260105.json",
+    ]
+    assert "--root" not in cmd                             # environment-specific
+    assert "/opt/darwin" not in cmd
 
 
-def test_command_json_trailing_slash_root_not_dangling():
-    """A root ending in '/' relativizes to '.' rather than an empty element."""
+def test_command_json_drops_root_regardless_of_form():
+    """--root and its value are skipped whether absolute, trailing-slash or '.',
+    leaving no dangling flag."""
     out = _bash(_source() + (
         'dfx::done::command_json "/opt/darwin/scripts/clean_wrapper.sh" '
-        '--fetch-done "/opt/darwin/data/x.json" --root "/opt/darwin/"'
+        '--fetch-done "/opt/darwin/data/x.json" --root "/opt/darwin/" '
+        '--csv --dry-run'
     ))
     cmd = json.loads(out)
-    assert cmd[-1] == "."            # --root value present, not swallowed
-    assert "--root" in cmd
+    assert cmd == ["scripts/clean_wrapper.sh", "--fetch-done", "data/x.json", "--csv", "--dry-run"]
+    assert "--root" not in cmd
 
 
 def test_normalize_rel_collapses_dotdot():
     out = _bash(_source() + 'dfx::done::normalize_rel "scripts/utils/../clean_wrapper.sh"')
     assert out.strip() == "scripts/clean_wrapper.sh"
+
+
+def test_replay_args_injects_no_root_and_appends_overwrite():
+    """replay of a portable cmd emits clean args; --overwrite appended."""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        json.dump({"cmd": [
+            "scripts/clean_wrapper.sh",
+            "--fetch-done", "data/done/fetch/x/done.x.json",
+        ]}, fh)
+        path = fh.name
+    out = _bash(_source() + f'dfx::done::replay_args "{path}" "/opt/darwin" clean_wrapper.sh')
+    args = out.strip().splitlines()
+    assert args == ["--fetch-done", "data/done/fetch/x/done.x.json", "--overwrite"]
+    assert "--root" not in args

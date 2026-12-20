@@ -132,7 +132,8 @@ dfx::done::base_path() {
 # Rules:
 #   - argv[0] (the script path) is dropped: the caller keeps control of which
 #     wrapper runs, and relative script paths may be stale after a repo move.
-#   - --root is replaced by the caller's --root when given, else kept as-is.
+#   - --root is never stored in cmd (portable snapshots); the --run caller
+#     re-injects its own --root via EXTRA, so no substitution is needed here.
 #   - --overwrite is appended so the replay really re-runs the unit instead of
 #     hitting the checkpoint gate and exiting 6 (idempotent if already there).
 #   - the record path may be cwd-relative while --root differs, so make it
@@ -168,18 +169,8 @@ dfx::done::replay_args() {  # <done-file> [root] [script-name]
   prev=""
   for ((i = 1; i < cmd_count; i++)); do
     arg="$("$jq" -r --argjson i "$i" '(.cmd // [])[$i]' "$record" 2>/dev/null)" || return 1
-    if [ "$prev" = "--root" ]; then
-      if [ -n "$root" ]; then
-        arg="$root"
-      else
-        dfx::done::native_path_into arg "$arg"
-      fi
-      # The caller re-enters with `cd "$ROOT"`, which needs the Git Bash POSIX
-      # spelling; the wrapper normalizes back to native for Python itself.
-      declare -F dfx::path::posix >/dev/null 2>&1 && arg="$(dfx::path::posix "$arg")"
-    else
-      dfx::done::native_path_into arg "$arg"
-    fi
+    # cmd is portable (no --root): restore native path spelling for bash.
+    dfx::done::native_path_into arg "$arg"
     printf '%s\n' "$arg"
     prev="$arg"
   done
@@ -463,9 +454,10 @@ dfx::done::normalize_rel() {  # <relative-path>
 }
 
 # Render the wrapper invocation as a JSON argv array for the done record.
-# Every path-like value is stored project-relative (D26): the script, --root,
-# and the value of any path flag (--fetch-done / --run / --manifest / --outfile).
-# A path outside the project is kept absolute as the real invocation context.
+# The stored command is portable: the script and path-flag values are made
+# project-relative and ".." segments are collapsed. --root is deliberately
+# DROPPED (with its value) -- it is environment-specific and must not be baked
+# into a portable cmd; the --run replay path re-injects the caller's root.
 # jq rather than python: a python start is ~0.24 s per unit and this runs on
 # every one of them.
 dfx::done::command_json() {  # <script> [args...]
@@ -474,10 +466,19 @@ dfx::done::command_json() {  # <script> [args...]
   local project="${DFX_PROJECT_DIR:-}"
 
   local -a argv=() path_arg_idx=()
-  local arg prev="" rel="" prev_was_path=0 idx
+  local arg skip_root_value=0 rel="" prev_was_path=0 idx
   for arg in "$@"; do
-    # --root always carries a path; so do these flags' values.
-    if [ "$prev" = "--root" ] || [ "$prev_was_path" -eq 1 ]; then
+    # Drop --root and the token that follows it (the environment-specific root).
+    if [ "$skip_root_value" -eq 1 ]; then
+      skip_root_value=0
+      continue
+    fi
+    if [ "$arg" = "--root" ]; then
+      skip_root_value=1
+      continue
+    fi
+    # Path-flag values are made project-relative.
+    if [ "$prev_was_path" -eq 1 ]; then
       _dfx_done_rel_into rel "$arg" "$project"
       arg="$rel"
       path_arg_idx+=("${#argv[@]}")
@@ -487,7 +488,6 @@ dfx::done::command_json() {  # <script> [args...]
       --fetch-done|--run|--manifest|--outfile) prev_was_path=1 ;;
     esac
     argv+=("$arg")
-    prev="$arg"
   done
   _dfx_done_rel_into rel "$script" "$project"
   script="$rel"

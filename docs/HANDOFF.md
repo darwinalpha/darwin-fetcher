@@ -110,12 +110,17 @@ python scripts/utils/migrate_old_data.py --apply
 
 4. **路径相对化 + 入口 cd root（D26）**：四个 wrapper 在解析 `--root` 后统一
    `dfx::cd_root "$ROOT"`（cd 到解析后的根，容器里即 `/opt/darwin`），所有相对路径
-   共享同一基准。`done.sh::command_json` 统一把脚本、`--root` 及 path 标志
-   （`--fetch-done`/`--run`/`--manifest`/`--outfile`）的值相对化，并新增
-   `dfx::done::normalize_rel` 折叠 `..`（`scripts/utils/../clean_wrapper.sh` →
-   `scripts/clean_wrapper.sh`）；`_dfx_done_rel_into` 空结果回退 `.`，修掉 jq 吞掉
-   尾部空元素导致 `--root` 悬空的 bug。consumer 现在给 wrapper 传相对 `--fetch-done`。
-   回归：`test_stamp_shell.py`；夹具验证 done 记录 cmd 全相对。
+   共享同一基准。`done.sh::command_json` 生成**可移植 cmd**：脚本与 path 标志
+   （`--fetch-done`/`--run`/`--manifest`/`--outfile`）的值相对化，`normalize_rel` 折叠
+   `..`（`scripts/utils/../clean_wrapper.sh` → `scripts/clean_wrapper.sh`）；
+   **`--root` 及其值完全不写入 cmd**（环境相关，不可移植，且曾是悬空 bug 的根源）。
+   `replay_args` 相应删掉 `--root` 覆盖分支；四个 wrapper 的 `--run` 路径各自从调用
+   参数 `EXTRA+=(--root ...)` 重新注入 root，故重放仍带正确 root。consumer 现在给
+   wrapper 传相对 `--fetch-done`。回归：`test_stamp_shell.py`（含"cmd 无 --root +
+   重放仍正确"）；夹具验证 done 记录 cmd 全相对且无 `--root`。
+
+   注：测试容器 out2.tar 里仍见到悬空 `--root`，是镜像未重建（scripts 烘焙进镜像，
+   git pull 只更新了 Python 包）导致 shell 脚本是旧版；重建镜像即可对齐。
 
 #### 旧 hist 类型恢复（2026-12-19，48012 个）
 
