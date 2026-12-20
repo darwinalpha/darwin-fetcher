@@ -447,6 +447,8 @@ def run_clean(args: Dict[str, Any]) -> int:
                 params=clean_params,
                 overwrite=True,
                 csv=bool(args.get("csv")),
+                source=source,
+                fetch_type=fetch_type,
             )
             outputs.append(
                 {

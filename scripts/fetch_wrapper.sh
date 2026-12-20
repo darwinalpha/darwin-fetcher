@@ -133,6 +133,8 @@ fi
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
+# D26: operate from the project root so all relative paths share one base.
+dfx::cd_root "$ROOT" || true
 UNIT_TAG="${SOURCE}/${FTYPE}"
 [ -n "$DATE" ] && UNIT_TAG="${UNIT_TAG}@${DATE}"
 [ -n "$SYMBOL" ] && UNIT_TAG="${UNIT_TAG}@${SYMBOL}"

@@ -184,6 +184,16 @@ dfx::path::join() {
   esac
 }
 
+# Enter the project root so every relative path in the pipeline resolves from
+# the same base (D26). Idempotent: repeated calls are a no-op. Only entry
+# scripts call this -- libraries must never change the caller's cwd.
+dfx::cd_root() {  # [root]  (default: resolved --root / DFX_PROJECT_DIR)
+  local root="${1:-$DFX_PROJECT_DIR}"
+  [ -d "$root" ] || return 1
+  cd "$root" 2>/dev/null || return 1
+  return 0
+}
+
 # UTC timestamp, ISO-8601 with second precision (portable across GNU/BSD date).
 dfx::now_iso() {
   # Bash's printf time builtin: no fork (~45 ms here), same UTC format.

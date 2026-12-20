@@ -100,6 +100,8 @@ dfx::cli::finish select_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG NO_EQUIV_FLAG 
 ROOT="$(cd "${ROOT:-.}" && pwd)"
 ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
+# D26: operate from the project root so all relative paths share one base.
+dfx::cd_root "$ROOT" || true
 
 # Business logging: leveled + persisted (DFX_LOG_FILE is inherited when the
 # batch owns the run, so all units land in one file).

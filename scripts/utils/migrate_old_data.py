@@ -50,17 +50,18 @@ Idempotency / resumability (daily re-runs while old data is still downloading):
   * sources are scanned fresh every run, so newly downloaded old files enter
     naturally on the next daily pass.
 
-Usage (``--old-root`` defaults to ``<root>/data/old``; pass it only when the
-old data lives elsewhere)::
+Usage (``--root`` defaults to ``/opt/darwin`` when that directory exists, else
+the current directory; ``--old-root`` defaults to ``<root>/data/old``)::
 
-    # preview conversions (no writes), first 10 lines
-    python scripts/utils/migrate_old_data.py --root /opt/darwin --scan
+    # scan only (no writes): final summary; add --preview for the first 10 lines
+    python scripts/utils/migrate_old_data.py --scan
+    python scripts/utils/migrate_old_data.py --scan --preview
 
     # copy at most 20 units and verify the engine path end to end
-    python scripts/utils/migrate_old_data.py --root /opt/darwin --apply --limit 20
+    python scripts/utils/migrate_old_data.py --apply --limit 20
 
     # full migration (tufile excluded; disabled types ignored)
-    python scripts/utils/migrate_old_data.py --root /opt/darwin --apply
+    python scripts/utils/migrate_old_data.py --apply
 
 Type mapping is configurable via ``--type-map FILE`` (JSON:
 ``{"<source>": {"<old_type>": "<new_type>"}}``).  Built-in defaults cover the
@@ -95,7 +96,7 @@ from darwin_fetcher import config  # noqa: E402
 from darwin_fetcher.paths import resolve_paths  # noqa: E402
 from darwin_fetcher.request import normalize_params  # noqa: E402
 from darwin_fetcher.constants import MANIFEST_SUFFIX, SCHEMA_VERSION  # noqa: E402
-from darwin_fetcher.dates import exchange_timezone  # noqa: E402
+from darwin_fetcher.dates import stamp_fields  # noqa: E402
 from darwin_fetcher.writer import hash_data_file  # noqa: E402
 
 # Sources that belong to a different migration project and are never touched.
@@ -514,12 +515,10 @@ def build_manifest(unit: Unit, rows: int, columns: List[str]) -> Dict[str, Any]:
     part of the new manifest contract and cost nothing to fill.
     """
     digest, size = hash_data_file(unit.new_data)
-    # Match the native fetch manifest: human-facing timestamps in the type's
-    # exchange timezone (default CST +08:00 when the type declares none).
-    tz = exchange_timezone(
-        (config.type_config(unit.source, unit.new_type) or {}).get("exchange")
-    )
-    now = datetime.now(timezone.utc).astimezone(tz).isoformat()
+    # Same timestamp contract as a native fetch manifest (shared stamp helper).
+    started = datetime.now(timezone.utc)
+    stamps = stamp_fields(started, source=unit.source, fetch_type=unit.new_type,
+                          finished_utc=started)
     params = {
         key: value
         for key, value in unit.cli.items()
@@ -535,9 +534,7 @@ def build_manifest(unit: Unit, rows: int, columns: List[str]) -> Dict[str, Any]:
         "params": params,
         "data_hash": digest,
         "data_size_bytes": size,
-        "started_at": now,
-        "finished_at": now,
-        "duration_seconds": 0.0,
+        **stamps,
         "error": "",
     }
 
@@ -786,10 +783,22 @@ def build_units(
     return units
 
 
-def preview(units: List[Unit], *, scan: bool, limit: Optional[int], root: Path) -> List[Unit]:
-    """Print conversions; --scan shows the first 10, then returns an empty list."""
-    if scan:
-        print(f"SCAN preview (first {min(SCAN_PREVIEW, len(units))} of {len(units)} conversions)")
+def preview(
+    units: List[Unit],
+    *,
+    scan: bool,
+    show_preview: bool,
+    limit: Optional[int],
+    root: Path,
+) -> List[Unit]:
+    """Optionally print the first 10 conversions; scan mode returns no units.
+
+    The 10-line detail is opt-in via ``--preview`` so a plain scan/apply run stays
+    quiet until the final summary. ``scan`` only controls whether units are
+    returned for execution (no writes); the two flags are independent.
+    """
+    if show_preview:
+        print(f"PREVIEW (first {min(SCAN_PREVIEW, len(units))} of {len(units)} conversions)")
         for i, unit in enumerate(units[:SCAN_PREVIEW], 1):
             try:
                 data_rel = unit.new_data.relative_to(root)
@@ -800,7 +809,9 @@ def preview(units: List[Unit], *, scan: bool, limit: Optional[int], root: Path) 
             print(f"       cli         : {unit.cli}")
             print(f"       raw         : {data_rel}")
             print(f"       done        : {unit.done_base}/{DONE_PREFIXES[0]}.{unit.filename}.json")
-        print("(scan mode: no files written)")
+    if scan:
+        if not show_preview:
+            print("(scan mode: no files written)")
         return []
     todo = list(units)
     if limit is not None:
@@ -850,6 +861,17 @@ unit_data_dir: Path = unit_root / "data"
 # ---------------------------------------------------------------------------
 
 
+def default_root() -> Path:
+    """Production root when present, else cwd.
+
+    The script normally runs inside the container at ``/opt/darwin``; defaulting
+    there means an operator typing only the subcommand gets the right tree.
+    Local dev/checkout runs fall back to the current directory.
+    """
+    prod = Path("/opt/darwin")
+    return prod if prod.is_dir() else Path.cwd()
+
+
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Migrate old-layout parquet into the new darwin-fetcher tree.",
@@ -861,7 +883,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Old data root (default: <root>/data/old, e.g. /opt/darwin/data/old)",
     )
     parser.add_argument(
-        "--root", type=Path, default=Path.cwd(), help="New project root (default: cwd)"
+        "--root", type=Path, default=None,
+        help="New project root (default: /opt/darwin if present, else cwd)"
     )
     parser.add_argument(
         "--data-dir", type=Path, default=None,
@@ -879,7 +902,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Show up to N sample source paths per skip reason in the final summary",
     )
     parser.add_argument(
-        "--scan", action="store_true", help="Preview first 10 conversions; no writes"
+        "--scan", action="store_true", help="Scan only, no writes (add --preview for details)"
+    )
+    parser.add_argument(
+        "--preview", action="store_true",
+        help="Print details of the first 10 conversions (combine with --scan/--apply)"
     )
     parser.add_argument(
         "--apply", action="store_true", help="Actually copy + invoke wrapper (default: dry-run)"
@@ -919,7 +946,7 @@ def split_csv(values: Any, extra: str = "") -> List[str]:
 def main(argv: Optional[List[str]] = None) -> int:
     global unit_root, unit_data_dir
     args = parse_args(argv)
-    unit_root = args.root.resolve()
+    unit_root = (args.root or default_root()).resolve()
     unit_data_dir = (args.data_dir or (unit_root / "data")).resolve()
 
     report = Report(detail_limit=args.detail)
@@ -961,9 +988,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
 
         if args.scan:
-            preview(units, scan=True, limit=None, root=unit_root)
+            preview(units, scan=True, show_preview=args.preview, limit=None, root=unit_root)
         else:
-            todo = preview(units, scan=False, limit=args.limit, root=unit_root)
+            todo = preview(
+                units, scan=False, show_preview=args.preview,
+                limit=args.limit, root=unit_root,
+            )
             report.planned = len(todo)
             print(f"PLAN {len(todo)} unit(s) (apply={args.apply}, limit={args.limit})")
             if args.apply:

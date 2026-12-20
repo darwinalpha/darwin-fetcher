@@ -23,9 +23,32 @@ dfx::watermark::python() {  # <mode> <root> <now> [record_path]
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.stdout.reconfigure(newline="\n")
+
+
+def sort_key(rec):
+    """Absolute instant for ordering, robust to mixed timezone formats.
+
+    Prefers finished_at_utc (canonical Z). Legacy records without that field
+    fall back to parsing finished_at as an ISO-8601 string with an offset (or
+    a bare Z), so old UTC data and new exchange-local data sort together.
+    """
+    text = str(rec.get("finished_at_utc") or "")
+    if not text:
+        text = str(rec.get("finished_at") or "")
+    if not text:
+        return ""
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat()
+    except ValueError:
+        return text
+
 
 mode, root, now, record_arg = sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 done_root = Path(os.environ.get("DFX_CLEAN_DONE_DIR", "data/done/clean"))
@@ -47,7 +70,7 @@ if mode == "update":
     if rec is None:
         print("unreadable clean done record", file=sys.stderr)
         sys.exit(1)
-    items = [(str(rec.get("finished_at") or ""), rec)]
+    items = [(sort_key(rec), rec)]
 else:
     items = []
     if done_root.is_dir():
@@ -58,7 +81,7 @@ else:
                 continue
             rec = load(path)
             if rec is not None:
-                items.append((str(rec.get("finished_at") or ""), rec))
+                items.append((sort_key(rec), rec))
     items.sort(key=lambda pair: pair[0])  # last finished unit wins latest_*
     if wm_root.is_dir():
         for path in wm_root.glob("*/*.json"):

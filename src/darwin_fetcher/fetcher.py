@@ -30,7 +30,6 @@ from .errors import (
     SkipError,
     exit_code_for_exception,
 )
-from .dates import exchange_timezone
 from .logconfig import ensure_business_logging, get_logger
 from .paths import resolve_paths
 from .request import build_request, normalize_params
@@ -193,12 +192,6 @@ def run_fetch(
     if not type_config:
         LOG.error("Unsupported type: %s/%s", source, fetch_type)
         return EXIT_UNSUPPORTED
-
-    # Human-facing manifest timestamps use the type's exchange timezone so an
-    # operator cat-ing a sidecar sees local wall-clock time (e.g. +08:00 for
-    # SSE). Checkpoint/done logic still uses the wrapper's own UTC clock, so
-    # this is display-only; types without an exchange fall back to CST (+08:00).
-    display_tz = exchange_timezone(type_config.get("exchange"))
 
     root = Path(args.get("root") or Path.cwd()).resolve()
 
@@ -380,7 +373,8 @@ def run_fetch(
             overwrite=bool(args.get("overwrite")),
             dry_run=dry_run,
             csv=bool(args.get("csv")),
-            display_tz=display_tz,
+            source=source,
+            fetch_type=fetch_type,
         )
         LOG.info(
             "fetch %s/%s: rows=%d empty=%s -> %s",
@@ -415,7 +409,8 @@ def run_fetch(
                 started_at=started,
                 params=fetch_params,
                 error="KeyboardInterrupt",
-                display_tz=display_tz,
+                source=source,
+                fetch_type=fetch_type,
             )
         return EXIT_INTERRUPTED
     except FetchError as exc:
@@ -433,7 +428,8 @@ def run_fetch(
                     started_at=started,
                     params=fetch_params,
                     error=str(exc),
-                    display_tz=display_tz,
+                    source=source,
+                    fetch_type=fetch_type,
                 )
         # Mirror the clean tier (cleaner.run_clean): surface the reason on
         # stderr so a human at the console / a CI log sees it, not only the
@@ -453,7 +449,8 @@ def run_fetch(
                 started_at=started,
                 params=fetch_params,
                 error=f"{type(exc).__name__}: {exc}",
-                display_tz=display_tz,
+                source=source,
+                fetch_type=fetch_type,
             )
         LOG.error("FAIL fetch: %s: %s", type(exc).__name__, exc)
         return code

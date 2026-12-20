@@ -43,6 +43,7 @@ from darwin_calendar import (
     exchange_timezone,
     millis_to_date,
 )
+from zoneinfo import ZoneInfo
 
 
 def date_to_compact(value: str) -> str:
@@ -188,6 +189,81 @@ def run_date_params(
     }
 
 
+# ---------------------------------------------------------------------------
+# Timestamp field bundle (single source of truth for manifest + done records)
+#
+# Every artifact that carries timestamps -- raw/clean manifests, fetch/clean
+# done records -- is built from these helpers. The contract is deliberately
+# redundant so it serves both humans and machines:
+#
+#   timezone          IANA zone name (e.g. Asia/Shanghai) for reconstruction;
+#   started_at /
+#   finished_at       wall-clock in that zone, ISO-8601 with offset (readable);
+#   started_at_utc /
+#   finished_at_utc   the same instants in canonical UTC "Z" form (sortable);
+#   duration_seconds  true elapsed seconds, independent of display timezone.
+#
+# Keeping the UTC copies is essential: ISO strings with *different* offsets do
+# not sort lexicographically by instant (13:00+08:00 < 06:00-05:00 is false).
+# All downstream ordering/comparison must use the *_utc fields.
+# ---------------------------------------------------------------------------
+
+
+def exchange_tz_for(source: str, fetch_type: str) -> tzinfo:
+    """Exchange tzinfo for one fetch type, falling back to the app timezone.
+
+    A type without an explicit ``exchange`` uses ``app.timezone`` (a real IANA
+    zone, Asia/Shanghai by default) rather than darwin-calendar's fixed
+    ``UTC+08:00`` offset, so the ``timezone`` field is always a named zone.
+    """
+    from . import config  # local import: config loads this module indirectly
+
+    cfg = config.type_config(source, fetch_type) or {}
+    exchange = cfg.get("exchange")
+    if exchange:
+        return exchange_timezone(exchange)
+    configured = config.setting("app.timezone") or "Asia/Shanghai"
+    try:
+        return ZoneInfo(str(configured))
+    except Exception:  # unknown zone -> named default, never a bare offset
+        return ZoneInfo("Asia/Shanghai")
+
+
+def stamp_fields(
+    started_utc: datetime,
+    *,
+    source: str,
+    fetch_type: str,
+    finished_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Build the timestamp field bundle for a manifest or done record.
+
+    Args:
+        started_utc: aware UTC datetime when the unit started.
+        source: source name (for exchange lookup).
+        fetch_type: fetch type name (for exchange lookup).
+        finished_utc: aware UTC datetime when it finished; defaults to now.
+
+    Returns:
+        Dict with timezone, started_at/finished_at (local, offset-aware),
+        started_at_utc/finished_at_utc (canonical Z), duration_seconds.
+    """
+    tz = exchange_tz_for(source, fetch_type)
+    finished = finished_utc or datetime.now(timezone.utc)
+    if started_utc.tzinfo is None:
+        started_utc = started_utc.replace(tzinfo=timezone.utc)
+    if finished.tzinfo is None:
+        finished = finished.replace(tzinfo=timezone.utc)
+    return {
+        "timezone": str(tz),
+        "started_at": started_utc.astimezone(tz).isoformat(),
+        "finished_at": finished.astimezone(tz).isoformat(),
+        "started_at_utc": started_utc.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "finished_at_utc": finished.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "duration_seconds": (finished - started_utc).total_seconds(),
+    }
+
+
 __all__ = [
     "date_to_compact",
     "iso_date",
@@ -196,4 +272,6 @@ __all__ = [
     "last_trading_day",
     "run_date",
     "run_date_params",
+    "exchange_tz_for",
+    "stamp_fields",
 ]

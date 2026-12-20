@@ -79,7 +79,14 @@ _dfx_done_rel_into() {  # <out-var> <value> <project>
     pn="$d:/${pn:3}"
   fi
   case "$vn" in
-    "$pn"/*) printf -v "$__out" '%s' "${vn#"$pn"/}" ;;
+    "$pn"/*)
+      local trimmed="${vn#"$pn"/}"
+      # An empty relative path (value == project root + trailing slash) must
+      # stay usable: jq's split("\u0000")[:-1] drops a trailing empty element,
+      # which would leave the preceding flag (e.g. --root) dangling in cmd.
+      [ -n "$trimmed" ] || trimmed="."
+      printf -v "$__out" '%s' "$trimmed"
+      ;;
     *) printf -v "$__out" '%s' "$v" ;;
   esac
 }
@@ -222,7 +229,10 @@ dfx::done::is_processed() {
         if dfx::done::hash_mismatch "$p" "$manifest"; then continue; fi
         local today finished
         today="$(date -u +%Y-%m-%d)"
-        finished="$(dfx::done::record_field "$p" finished_at)"
+        # D26: prefer the canonical UTC stamp; legacy records fall back to
+        # finished_at (which was UTC "Z" before localization).
+        finished="$(dfx::done::record_field "$p" finished_at_utc)"
+        [ -n "$finished" ] || finished="$(dfx::done::record_field "$p" finished_at)"
         case "$finished" in
           "$today"*) ;;      # today's empty: retriable
           *) return 0 ;;     # older empty: terminal
@@ -402,29 +412,97 @@ sys.exit(0 if record_hash and manifest_hash and record_hash != manifest_hash els
 PYEOF
 }
 
+# Shared timestamp-field bundle for done records (D26).
+#
+# The manifest written by the Python tier already carries the full stamp
+# contract: timezone (IANA zone), started_at/finished_at (local, offset-aware),
+# started_at_utc/finished_at_utc (canonical Z, the sort key) and
+# duration_seconds. Done records mirror those fields so every artifact is
+# self-describing and downstream ordering uses the UTC copies.
+#
+# Reading the manifest is free here: the caller already forks jq for status /
+# rows / hash. On a failure path with no (or a legacy) manifest, fall back to
+# the wrapper's UTC timestamps with timezone="UTC" -- old data stays readable.
+#
+# stdout: one compact JSON object with the six stamp fields.
+dfx::done::stamp_json() {  # <manifest_abs> <fallback_started> <fallback_finished>
+  local manifest="${1:-}" fs="${2:-}" ff="${3:-}"
+  local jq; jq="$(dfx::done::jq_bin)"
+  local blank='{"timezone":"UTC","started_at":"","finished_at":"","started_at_utc":"","finished_at_utc":"","duration_seconds":0}'
+  if [ -z "$manifest" ] || [ ! -f "$manifest" ]; then
+    printf '%s' "$blank" | "$jq" -c --arg s "$fs" --arg f "$ff" \
+      '.started_at=$s | .finished_at=$f | .started_at_utc=$s | .finished_at_utc=$f'
+    return
+  fi
+  "$jq" -c \
+    --arg s "$fs" --arg f "$ff" \
+    '{timezone:(.timezone // "UTC"),
+      started_at:(.started_at // $s), finished_at:(.finished_at // $f),
+      started_at_utc:(.started_at_utc // $s), finished_at_utc:(.finished_at_utc // $f),
+      duration_seconds:(.duration_seconds // 0)}' \
+    "$manifest" 2>/dev/null || printf '%s' "$blank"
+}
+
+# Lexically collapse ".." segments in a relative path (no filesystem access).
+# e.g. scripts/utils/../clean_wrapper.sh -> scripts/clean_wrapper.sh.
+dfx::done::normalize_rel() {  # <relative-path>
+  local p="${1//\\//}" out=() seg
+  IFS='/' read -r -a seg <<< "$p"
+  for seg in "${seg[@]}"; do
+    case "$seg" in
+      ""|.) continue ;;
+      ..)
+        if [ "${#out[@]}" -gt 0 ]; then unset 'out[${#out[@]}-1]'; fi
+        ;;
+      *) out+=("$seg") ;;
+    esac
+  done
+  local result
+  result="$(IFS=/; echo "${out[*]}")"
+  printf '%s\n' "${result:-.}"
+}
+
 # Render the wrapper invocation as a JSON argv array for the done record.
-# The script path and a --root under DFX_PROJECT_DIR are stored relative; an
-# absolute root outside the project is kept as the actual invocation context.
+# Every path-like value is stored project-relative (D26): the script, --root,
+# and the value of any path flag (--fetch-done / --run / --manifest / --outfile).
+# A path outside the project is kept absolute as the real invocation context.
+# jq rather than python: a python start is ~0.24 s per unit and this runs on
+# every one of them.
 dfx::done::command_json() {  # <script> [args...]
-  # JSON array of argv, with the script and the --root value made project
-  # relative. jq rather than python: a python start is ~0.24 s per unit and
-  # this runs on every one of them.
   local script="$1"; shift
   local jq; jq="$(dfx::done::jq_bin)"
   local project="${DFX_PROJECT_DIR:-}"
 
-  local -a argv=()
-  local arg prev="" rel=""
+  local -a argv=() path_arg_idx=()
+  local arg prev="" rel="" prev_was_path=0 idx
   for arg in "$@"; do
-    if [ "$prev" = "--root" ]; then
+    # --root always carries a path; so do these flags' values.
+    if [ "$prev" = "--root" ] || [ "$prev_was_path" -eq 1 ]; then
       _dfx_done_rel_into rel "$arg" "$project"
       arg="$rel"
+      path_arg_idx+=("${#argv[@]}")
     fi
+    prev_was_path=0
+    case "$arg" in
+      --fetch-done|--run|--manifest|--outfile) prev_was_path=1 ;;
+    esac
     argv+=("$arg")
     prev="$arg"
   done
   _dfx_done_rel_into rel "$script" "$project"
   script="$rel"
+  # Collapse interior ".." segments (e.g. scripts/utils/../clean_wrapper.sh)
+  # without touching the filesystem: a pure lexical normalize.
+  script="$(dfx::done::normalize_rel "$script")"
+  # Normalize only values we relativized (tracked by index) -- never touch
+  # ordinary flags/values that merely contain ".." as text.
+  for i in "${!path_arg_idx[@]}"; do
+    idx="${path_arg_idx[$i]}"
+    case "${argv[$idx]}" in
+      /*|[A-Za-z]:[\\/]*) : ;;  # absolute (outside project): keep verbatim
+      *) argv[$idx]="$(dfx::done::normalize_rel "${argv[$idx]}")" ;;
+    esac
+  done
   # NUL-joined payload: jq escapes every element as a JSON string, and the
   # separator cannot appear inside an argv entry. Works on jq 1.6 and 1.7
   # (--args moved positionally in 1.7, so it is not portable here).
@@ -459,13 +537,26 @@ dfx::done::write() {
   local jq; jq="$(dfx::done::jq_bin)"
 
   # Manifest facts in one fork; a missing/garbage manifest keeps the defaults.
-  local facts='{"status":"unknown","rows":0,"error":"","data_hash":""}'
+  # Stamp fields ride along in the same fork (D26): no extra jq/python startup.
+  local facts='{"status":"unknown","rows":0,"error":"","data_hash":"","timezone":"UTC","started_at":"","finished_at":"","started_at_utc":"","finished_at_utc":"","duration_seconds":0}'
   if [ -f "$manifest_abs" ]; then
     local parsed
-    parsed="$("$jq" -c '{status:(.status // "unknown"), rows:(.rows // 0),
-                        error:(.error // ""), data_hash:(.data_hash // "")}' \
+    parsed="$("$jq" -c --arg s "$started_at" --arg f "$finished_at" \
+      '{status:(.status // "unknown"), rows:(.rows // 0),
+        error:(.error // ""), data_hash:(.data_hash // ""),
+        timezone:(.timezone // "UTC"),
+        started_at:(.started_at // $s), finished_at:(.finished_at // $f),
+        started_at_utc:(.started_at_utc // $s), finished_at_utc:(.finished_at_utc // $f),
+        duration_seconds:(.duration_seconds // 0)}' \
       "$manifest_abs" 2>/dev/null)" && [ -n "$parsed" ] && facts="$parsed"
   fi
+  # A manifest may predate the stamp contract (only status/rows/hash): fill any
+  # missing stamp fields from the wrapper's UTC clock via the shared helper.
+  facts="$(printf '%s' "$facts" | "$jq" -c \
+    --arg s "$started_at" --arg f "$finished_at" \
+    '.timezone=(.timezone // "UTC") | .started_at=(.started_at // $s) |
+     .finished_at=(.finished_at // $f) | .started_at_utc=(.started_at_utc // $s) |
+     .finished_at_utc=(.finished_at_utc // $f) | .duration_seconds=(.duration_seconds // 0)')"
 
   local target="$base/${prefix}${filename}.json"
   mkdir -p "$base" || return 1
@@ -493,8 +584,12 @@ dfx::done::write() {
          status: .status,
          rows: .rows,
          error: .error,
-         started_at: $started,
-         finished_at: $finished,
+         timezone: .timezone,
+         started_at: .started_at,
+         finished_at: .finished_at,
+         started_at_utc: .started_at_utc,
+         finished_at_utc: .finished_at_utc,
+         duration_seconds: .duration_seconds,
          manifest_path: $manifest,
          data_path: $data,
          data_hash: .data_hash,

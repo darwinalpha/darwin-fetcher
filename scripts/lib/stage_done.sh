@@ -68,14 +68,19 @@ dfx::stage_done::write() {
     [ -e "$stale" ] && rm -f "$stale"
   done
 
+  # Timestamp fields (D26): no per-stage manifest path here, so the wrapper's
+  # UTC clock is the authoritative stamp (timezone="UTC"). Shared helper keeps
+  # the field set identical to fetch/clean done records.
+  local stamps
+  stamps="$(dfx::done::stamp_json "" "$started_at" "$finished_at")"
   local tmp="$target.tmp.$$"
-  if ! "$jq" -n \
+  if ! printf '%s' "$stamps" | "$jq" \
       --arg stage "$stage" --arg unit "$unit" --arg date "$date" --arg ct "$ct" \
       --arg input_mtime "$input_mtime" --arg code "$exit_code" --arg status "$status" \
-      --arg started "$started_at" --arg finished "$finished_at" \
       --arg raw_outputs "$outputs_json" --arg raw_cmd "$cmd_json" \
       --arg rebuilt "$rebuilt" \
-      '(($raw_outputs | fromjson? // []) | if type == "array" then . else [] end) as $outs |
+      '. as $stamp |
+       (($raw_outputs | fromjson? // []) | if type == "array" then . else [] end) as $outs |
        (($raw_cmd | fromjson? // []) | if type == "array" then . else [] end) as $cmd |
        {
          schema_version: "1",
@@ -89,8 +94,12 @@ dfx::stage_done::write() {
          rows: ([$outs[] | select(type == "object") | (.rows // 0 | tonumber? // 0)] | add // 0),
          outputs: $outs,
          error: "",
-         started_at: $started,
-         finished_at: $finished,
+         timezone: $stamp.timezone,
+         started_at: $stamp.started_at,
+         finished_at: $stamp.finished_at,
+         started_at_utc: $stamp.started_at_utc,
+         finished_at_utc: $stamp.finished_at_utc,
+         duration_seconds: $stamp.duration_seconds,
          cmd: (if $rebuilt == "1" then [] else $cmd end),
          rebuilt: ($rebuilt == "1")
        }' > "$tmp" 2>/dev/null; then

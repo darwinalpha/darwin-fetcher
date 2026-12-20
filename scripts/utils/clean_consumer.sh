@@ -176,7 +176,16 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
   [ "$DRY_RUN" -eq 1 ] && extra_args+=(--dry-run)
 
   local out rc
-  out="$(bash "$WRAPPER" --fetch-done "$resolved" --root "$ROOT" \
+  # D26: pass the root-relative path; the wrapper cd's to --root, so the done
+  # record's cmd snapshot stores a relative --fetch-done instead of an absolute
+  # /opt/darwin/... path. `resolved` is still used above for the existence gate.
+  local pass_path
+  case "$done_path" in
+    /*|[A-Za-z]:[\\/]*)
+      pass_path="$(dfx::path::relative "$ROOT" "$resolved")" ;;
+    *) pass_path="$done_path" ;;
+  esac
+  out="$(bash "$WRAPPER" --fetch-done "$pass_path" --root "$ROOT" \
         "${extra_args[@]}" 2>&1)"
   rc=$?
   printf '%s\n' "$out" | grep -a '^WRAPPER_RESULT' | tail -1

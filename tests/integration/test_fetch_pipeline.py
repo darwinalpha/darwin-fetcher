@@ -58,9 +58,12 @@ def test_full_pipeline_writes_data_and_manifest(tmp_path, offline_manager):
     assert manifest["status"] == "success"
     assert manifest["rows"] == 1
     assert manifest["schema_version"] == "1"
-    # baostock has no explicit exchange -> default CST (+08:00), not UTC.
+    # baostock has no explicit exchange -> app default Asia/Shanghai (+08:00).
+    assert manifest["timezone"] == "Asia/Shanghai"
     assert manifest["started_at"].endswith("+08:00")
     assert manifest["finished_at"].endswith("+08:00")
+    assert manifest["started_at_utc"].endswith("Z")
+    assert manifest["finished_at_utc"].endswith("Z")
     assert manifest["duration_seconds"] >= 0
 
     method, kwargs = offline_manager["adapter"].calls[0]

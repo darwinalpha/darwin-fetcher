@@ -67,31 +67,55 @@ sibling 库。用户已把 `darwin-calendar 0.1.1` 与 `darwin-cleaner 0.5.1` �
   不可转换与失败按「原因 + source/type」聚合成表（含理由，如 no source / no type / 缺 token），
   逐单元明细只在实际运行时打印，不逐条刷屏。Ctrl-C 退出码 130。
 
-用法：
+用法（`--root` 默认 `/opt/darwin`（若存在）否则 cwd；10 条明细需显式 `--preview`）：
 ```
-python scripts/utils/migrate_old_data.py --root /opt/darwin --scan
-python scripts/utils/migrate_old_data.py --root /opt/darwin --apply --limit 20
-python scripts/utils/migrate_old_data.py --root /opt/darwin --apply
+python scripts/utils/migrate_old_data.py --scan              # 仅汇总
+python scripts/utils/migrate_old_data.py --scan --preview    # 汇总 + 前 10 条明细
+python scripts/utils/migrate_old_data.py --apply --limit 20
+python scripts/utils/migrate_old_data.py --apply
 ```
 
-**两项新改进（2026-12-20）**：
+**三项新改进（2026-12-20）**：
 
-1. **manifest 时间戳按交易所时区**：`writer.py::manifest()` 新增可选参数 `display_tz`，
-   `started_at`/`finished_at` 以该 type 交易所时区渲染（如 SSE→`+08:00`、NYSE→`-05:00`；
-   未声明 exchange 的 type 默认 CST `+08:00`）。`fetcher.py` 从 `type_config.exchange`
-   取时区并传给四个 writer 调用；migrate 的合成 manifest 也用同样时区。
-   `display_tz` **只改显示**：`duration_seconds` 仍用原始 UTC aware datetime 计算；
-   done 记录与 watermark 时间戳来自 wrapper 自己的 UTC 时钟（`dfx::now_iso()`），
-   不读 manifest，故 checkpoint 门控完全不受影响。clean/select/derive 跨多交易所，
-   不传 `display_tz`，保持 UTC。回归：`test_writer.py`、`test_fetch_pipeline.py`。
+1. **统一时间戳字段契约（D26）**：所有 manifest 与 done 记录都带同一组 6 字段，由
+   `dates.py::stamp_fields(source, fetch_type)` 单一生成：
+   - `timezone`：IANA 区名（如 `Asia/Shanghai` / `America/New_York`；无 exchange 的
+     type 用 `app.timezone`，不再是裸偏移），供数据重建还原时区；
+   - `started_at`/`finished_at`：该时区的墙钟 ISO（带偏移），便于人工阅读；
+   - `started_at_utc`/`finished_at_utc`：同一时刻的规范 UTC `Z` 串，**排序/比较只用这两个**；
+   - `duration_seconds`：按 UTC 时刻相减，不受显示时区影响。
+   
+   **为什么必须有 UTC 副本**：带不同偏移的 ISO 串字典序 ≠ 时间序
+   （`13:42+08:00` = 05:42Z 却 > `06:00-05:00` = 11:00Z）。`watermark.sh` 排序与
+   `done.sh` 的 `empty.` 重试比较都改用 `*_utc`，并对旧数据回退解析 `finished_at`。
+   
+   落地：Python 侧 `writer.manifest()` 接收 source/type 调 `stamp_fields`；fetcher/
+   cleaner/migrate 都传 type 坐标。Shell 侧 `done.sh::stamp_json` 从新鲜 manifest 用 jq
+   读出同一组字段注入 done 记录（零额外 fork）；无 manifest 的失败路径回退 wrapper UTC
+   时钟 + `timezone:UTC`。clean done 从 `outputs[0].path` 推导 clean manifest 取戳。
+   回归：`test_writer.py`、`test_stamp_shell.py`、`test_migrate_clean_queue.py`、
+   `test_fetch_pipeline.py`；夹具端到端验证四种产物字段一致。
 
-2. **migrate 驱动 clean queue（D25，与 fetch_batch 一致）**：`--apply` 时脚本导出
+2. **CLI 小调整（2026-12-20）**：新增 `--preview` 显式打印前 10 条转换明细
+   （`--scan` 不再默认打印，只出最终汇总；可与 `--scan`/`--apply` 组合）；
+   `--root` 默认值改为 `/opt/darwin`（该目录存在时）否则 cwd，容器内裸跑即用正确根目录。
+
+3. **migrate 驱动 clean queue（D25，与 fetch_batch 一致）**：`--apply` 时脚本导出
    `DFX_EVENT_QUEUE_DIR`（默认 `<root>/run/queue/fetch-done`，遵循 `DFX_RUN_DIR` 与显式
    env），每个 wrapper 的 done. 回填因此发出 fetch-done 事件；apply 结束后调用
    `clean_consumer.sh` 排空队列，让迁移单元**立即**进入 clean，而非等 cron sweep。
    `--no-clean` 恢复纯抓取（不发事件、不排空）。summary 新增
    `clean queue drained: consumed/acked/failed`。回归：`test_migrate_clean_queue.py`；
    夹具端到端验证 copy→done→事件→clean 输出（`stk_ohlcv` 等）全链路打通。
+
+4. **路径相对化 + 入口 cd root（D26）**：四个 wrapper 在解析 `--root` 后统一
+   `dfx::cd_root "$ROOT"`（cd 到解析后的根，容器里即 `/opt/darwin`），所有相对路径
+   共享同一基准。`done.sh::command_json` 统一把脚本、`--root` 及 path 标志
+   （`--fetch-done`/`--run`/`--manifest`/`--outfile`）的值相对化，并新增
+   `dfx::done::normalize_rel` 折叠 `..`（`scripts/utils/../clean_wrapper.sh` →
+   `scripts/clean_wrapper.sh`）；`_dfx_done_rel_into` 空结果回退 `.`，修掉 jq 吞掉
+   尾部空元素导致 `--root` 悬空的 bug。consumer 现在给 wrapper 传相对 `--fetch-done`。
+   回归：`test_stamp_shell.py`；夹具验证 done 记录 cmd 全相对。
 
 #### 旧 hist 类型恢复（2026-12-19，48012 个）
 

@@ -35,6 +35,7 @@ def _unit(tmp_path):
     base = tmp_path / "done"
     return {
         "source": "baostock", "old_type": "stock_daily", "new_type": "stock_daily",
+        "old_path": tmp_path / "old" / "20261214.parquet",
         "new_data": tmp_path / "x.parquet", "new_manifest": tmp_path / "x.meta.json",
         "done_base": base, "date_key": "20261214", "filename": "20261214",
         "cli": {"date": "2026-12-14"},
@@ -111,6 +112,58 @@ def test_no_clean_flag_defaults_off(migrate):
     assert args.no_clean is True
 
 
+def test_preview_flag_defaults_off(migrate):
+    """--preview is opt-in: the 10-line detail is not printed by default."""
+    assert migrate.parse_args([]).preview is False
+    assert migrate.parse_args(["--preview"]).preview is True
+
+
+def test_preview_only_prints_when_flagged(migrate, tmp_path, capsys):
+    """preview() prints the 10 detail lines only with show_preview=True."""
+    unit = SimpleNamespace(**_unit(tmp_path))
+    units = [unit] * 12  # more than SCAN_PREVIEW (10)
+
+    # Without --preview: no detail lines in scan mode.
+    migrate.preview(units, scan=True, show_preview=False, limit=None, root=tmp_path)
+    out = capsys.readouterr().out
+    assert "PREVIEW" not in out
+    assert "[ 1]" not in out
+
+    # With --preview: header + first 10 lines, capped at SCAN_PREVIEW.
+    migrate.preview(units, scan=True, show_preview=True, limit=None, root=tmp_path)
+    out = capsys.readouterr().out
+    assert out.startswith("PREVIEW (first 10 of 12 conversions)")
+    assert "[ 1]" in out and "[10]" in out
+    assert "[11]" not in out
+
+
+def test_scan_mode_still_returns_no_units(migrate, tmp_path):
+    """scan=True returns an empty work list regardless of --preview."""
+    unit = SimpleNamespace(**_unit(tmp_path))
+    assert migrate.preview([unit], scan=True, show_preview=False,
+                           limit=None, root=tmp_path) == []
+    assert migrate.preview([unit], scan=True, show_preview=True,
+                           limit=None, root=tmp_path) == []
+
+
+def test_default_root_prefers_opt_darwin_when_present(monkeypatch, migrate):
+    """--root defaults to /opt/darwin if that dir exists, else cwd."""
+    # Patch the module's Path so is_dir() on /opt/darwin is controllable.
+    # Match on the path's parts (Windows normalizes "/opt/darwin" differently).
+    probe = {"exists": True}
+
+    class ProbePath(Path):
+        def is_dir(self):
+            return self.parts[-2:] == ("opt", "darwin") and probe["exists"]
+
+    monkeypatch.setattr(migrate, "Path", ProbePath)
+    probe["exists"] = True
+    assert migrate.default_root() == ProbePath("/opt/darwin")
+    probe["exists"] = False
+    # cwd() is a classmethod on the patched Path -> returns a ProbePath too.
+    assert migrate.default_root() == Path.cwd()
+
+
 def test_build_manifest_uses_exchange_timezone(migrate, tmp_path):
     """The synthetic manifest mirrors a native fetch manifest's local stamps."""
     from darwin_fetcher import config
@@ -120,6 +173,9 @@ def test_build_manifest_uses_exchange_timezone(migrate, tmp_path):
     data.write_bytes(b"not-a-real-parquet-but-hash-only-needs-bytes")
     unit = SimpleNamespace(**_unit(tmp_path))
     manifest = migrate.build_manifest(unit, rows=1, columns=["date"])
-    # baostock/stock_daily has no explicit exchange -> default CST (+08:00).
+    # baostock/stock_daily -> app default Asia/Shanghai (+08:00), full contract.
+    assert manifest["timezone"] == "Asia/Shanghai"
     assert manifest["started_at"].endswith("+08:00")
     assert manifest["finished_at"].endswith("+08:00")
+    assert manifest["started_at_utc"].endswith("Z")
+    assert manifest["finished_at_utc"].endswith("Z")

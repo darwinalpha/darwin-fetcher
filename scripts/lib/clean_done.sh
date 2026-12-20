@@ -235,19 +235,35 @@ PYEOF
 # usage: dfx::clean::write <base> <filename> <prefix> <unit> <source> <type> \
 #            <fetch_done_rel> <fetch_manifest_rel> <source_data_hash> \
 #            <exit_code> <started_at> <finished_at> \
-#            <outputs_json> <cmd_json> [rebuilt]
+#            <outputs_json> <cmd_json> [rebuilt] [clean_manifest_abs]
 #
 # rows are summed from outputs_json; status follows the prefix. The record
 # projects manifest_path/date_key from the fetch raw manifest so D25's
 # event builder can fill payloads without special-casing the clean stage.
+# Timestamp fields (D26) come from the clean output manifest when given, else
+# from the wrapper's UTC clock via dfx::done::stamp_json.
 dfx::clean::write() {
   local base="$1" filename="$2" prefix="$3" unit="$4" source="$5" ftype="$6"
   local fetch_done_rel="$7" fetch_manifest_rel="$8" source_hash="$9"
   local exit_code="${10}" started_at="${11}" finished_at="${12}"
   local outputs_json="${13}" cmd_json="${14}" rebuilt="${15:-0}"
+  local clean_manifest_abs="${16:-}"
+  local jq; jq="$(dfx::done::jq_bin)"
+  # Fallback: derive the clean manifest from the first output's parquet path.
+  # The cleaner writes one manifest per output, all sharing the same run stamps.
+  if [ -z "$clean_manifest_abs" ] && [ "$prefix" = "done." ]; then
+    local first_out
+    first_out="$(printf '%s' "$outputs_json" | "$jq" -r \
+      'if type=="array" and length>0 then (.[0].path // "") else "" end' 2>/dev/null)"
+    if [ -n "$first_out" ]; then
+      case "$first_out" in
+        /*|[A-Za-z]:[\\/]*) clean_manifest_abs="${first_out}.meta.json" ;;
+        *) clean_manifest_abs="$(pwd)/${first_out}.meta.json" ;;
+      esac
+    fi
+  fi
 
   [ -n "$prefix" ] || return 0
-  local jq; jq="$(dfx::done::jq_bin)"
   local date_key=""
   if [ -n "$fetch_manifest_rel" ]; then
     date_key="$(basename "$(dirname "$fetch_manifest_rel")")"
@@ -268,16 +284,18 @@ dfx::clean::write() {
     [ -e "$stale" ] && rm -f "$stale"
   done
 
+  local stamps
+  stamps="$(dfx::done::stamp_json "$clean_manifest_abs" "$started_at" "$finished_at")"
   local tmp="$target.tmp.$$"
-  if ! "$jq" -n \
+  if ! printf '%s' "$stamps" | "$jq" \
       --arg unit "$unit" --arg source "$source" --arg ftype "$ftype" \
       --arg fetch_done "$fetch_done_rel" --arg manifest "$fetch_manifest_rel" \
       --arg date_key "$date_key" --arg source_hash "$source_hash" \
       --arg code "$exit_code" --arg status "$status" \
-      --arg started "$started_at" --arg finished "$finished_at" \
       --arg raw_outputs "$outputs_json" --arg raw_cmd "$cmd_json" \
       --arg rebuilt "$rebuilt" \
-      '(($raw_outputs | fromjson? // []) | if type == "array" then . else [] end) as $outs |
+      '. as $stamp |
+       (($raw_outputs | fromjson? // []) | if type == "array" then . else [] end) as $outs |
        (($raw_cmd | fromjson? // []) | if type == "array" then . else [] end) as $cmd |
        {
          schema_version: "1",
@@ -294,8 +312,12 @@ dfx::clean::write() {
          rows: ([$outs[] | select(type == "object") | (.rows // 0 | tonumber? // 0)] | add // 0),
          outputs: $outs,
          error: "",
-         started_at: $started,
-         finished_at: $finished,
+         timezone: $stamp.timezone,
+         started_at: $stamp.started_at,
+         finished_at: $stamp.finished_at,
+         started_at_utc: $stamp.started_at_utc,
+         finished_at_utc: $stamp.finished_at_utc,
+         duration_seconds: $stamp.duration_seconds,
          cmd: (if $rebuilt == "1" then [] else $cmd end),
          rebuilt: ($rebuilt == "1")
        }' > "$tmp" 2>/dev/null; then

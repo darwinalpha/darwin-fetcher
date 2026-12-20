@@ -119,59 +119,73 @@ def test_manifest_constructor_takes_no_path(tmp_path):
     assert payload["data_size_bytes"] == 7
 
 
-def test_manifest_localizes_timestamps_without_changing_duration(tmp_path):
-    """display_tz renders started/finished in the exchange tz; the instant and
-    duration_seconds are unchanged, so localization is display-only.
-    """
-    from datetime import timedelta
-    from zoneinfo import ZoneInfo
+def _load_config():
+    from darwin_fetcher import config
+    config.load_config()
 
+
+def test_manifest_has_full_stamp_contract(tmp_path):
+    """source/type drive the exchange zone; all six stamp fields are written."""
+    from datetime import timedelta
+    _load_config()
     writer = Writer(tmp_path)
-    shanghai = ZoneInfo("Asia/Shanghai")
-    # Fixed instant proves the wall-clock shift; a near-now instant proves the
-    # duration is still the true elapsed time, not a wall-clock difference.
+    # baostock/etf_daily has no explicit exchange -> app default Asia/Shanghai.
     fixed = writer.manifest(
         status="success", exit_code=0, rows=1, columns=["a"],
         started_at=datetime(2026, 12, 19, 22, 0, 0, tzinfo=timezone.utc),
-        display_tz=shanghai,
+        source="baostock", fetch_type="etf_daily",
     )
-    # UTC 22:00 -> Shanghai next day 06:00 (+08:00), same instant.
+    assert fixed["timezone"] == "Asia/Shanghai"
     assert fixed["started_at"].startswith("2026-12-20T06:00:00+08:00")
     assert fixed["finished_at"].endswith("+08:00")
+    assert fixed["started_at_utc"] == "2026-12-19T22:00:00Z"
+    assert fixed["finished_at_utc"].endswith("Z")
 
     near_now = writer.manifest(
         status="success", exit_code=0, rows=1, columns=["a"],
         started_at=datetime.now(timezone.utc) - timedelta(seconds=2),
-        display_tz=shanghai,
+        source="baostock", fetch_type="etf_daily",
     )
     assert 0 <= near_now["duration_seconds"] < 5
 
 
-def test_manifest_default_tz_stays_utc(tmp_path):
-    """Stages without a single exchange (clean/select/derive) keep UTC."""
+def test_manifest_us_exchange_and_fallback_zone(tmp_path):
+    """An explicit US exchange yields -05:00; no source falls back to app zone."""
+    _load_config()
     writer = Writer(tmp_path)
-    started = datetime(2026, 12, 19, 22, 0, 0, tzinfo=timezone.utc)
-    payload = writer.manifest(
-        status="success", exit_code=0, rows=1, columns=["a"], started_at=started,
+    us = writer.manifest(
+        status="success", exit_code=0, rows=1, columns=["a"],
+        started_at=datetime(2026, 12, 19, 22, 0, 0, tzinfo=timezone.utc),
+        source="yfinance", fetch_type="stock_us_daily",
     )
-    assert payload["started_at"].startswith("2026-12-19T22:00:00+00:00")
-    assert payload["finished_at"].endswith("+00:00")
+    assert us["timezone"] == "America/New_York"
+    assert us["started_at"].endswith("-05:00")
+
+    # No source/type -> app default zone (never a bare UTC offset).
+    plain = writer.manifest(
+        status="success", exit_code=0, rows=1, columns=["a"],
+        started_at=datetime(2026, 12, 19, 22, 0, 0, tzinfo=timezone.utc),
+    )
+    assert plain["timezone"] == "Asia/Shanghai"
+    assert plain["started_at_utc"] == "2026-12-19T22:00:00Z"
 
 
 def test_write_localizes_manifest_on_disk(tmp_path):
-    """The tz choice reaches the sidecar file written by write()."""
-    from zoneinfo import ZoneInfo
-
+    """The full stamp contract reaches the sidecar written by write()."""
+    _load_config()
     writer = Writer(tmp_path)
     result = writer.write(
         pd.DataFrame({"a": [1]}),
         data_path=tmp_path / "x.parquet",
         started_at=datetime(2026, 12, 19, 22, 0, 0, tzinfo=timezone.utc),
-        display_tz=ZoneInfo("Asia/Shanghai"),
+        source="baostock", fetch_type="etf_daily",
     )
     manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["timezone"] == "Asia/Shanghai"
     assert "+08:00" in manifest["started_at"]
     assert "+08:00" in manifest["finished_at"]
+    assert manifest["started_at_utc"].endswith("Z")
+    assert "duration_seconds" in manifest
 
 
 def test_write_manifest_only(tmp_path):

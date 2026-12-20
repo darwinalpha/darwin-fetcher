@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
@@ -19,6 +19,7 @@ from uuid import uuid4
 import pandas as pd
 
 from .constants import MANIFEST_SUFFIX, SCHEMA_VERSION
+from .dates import stamp_fields
 
 
 def atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
@@ -126,7 +127,8 @@ class Writer:
         error: Optional[str] = None,
         data_hash: str = "",
         data_size_bytes: int = 0,
-        display_tz: Optional[tzinfo] = None,
+        source: str = "",
+        fetch_type: str = "",
     ) -> Dict[str, Any]:
         """Build the manifest dict with the flat field set.
 
@@ -137,17 +139,18 @@ class Writer:
         and passed in as values. ``params`` holds fetch-level arguments only;
         wrapper-level arguments belong in the done record.
 
-        ``display_tz`` localizes the human-facing ``started_at``/``finished_at``
-        strings to the type's exchange timezone (e.g. Asia/Shanghai). It never
-        changes the instant: ``duration_seconds`` is computed from the original
-        UTC-aware datetimes, so swapping display timezone is lossless. Downstream
-        checkpoint logic uses the wrapper's own UTC clock, not these strings, so
-        localization cannot affect gating. Defaults to None (UTC) for stages that
-        span multiple exchanges (clean/select/derive).
+        Timestamp fields come from ``dates.stamp_fields`` -- the single source
+        of truth shared with done records -- using the type's exchange timezone.
+        ``source``/``fetch_type`` drive the zone lookup; when omitted (a direct
+        unit test, or a stage spanning exchanges) the app default zone is used.
+        Both human-readable local stamps and canonical ``*_utc`` stamps are
+        written; downstream ordering uses only the UTC fields.
         """
-        finished = datetime.now(timezone.utc)
-        shown_started = started_at.astimezone(display_tz) if display_tz else started_at
-        shown_finished = finished.astimezone(display_tz) if display_tz else finished
+        stamps = stamp_fields(
+            started_at,
+            source=source or str((params or {}).get("source") or ""),
+            fetch_type=fetch_type or str((params or {}).get("type") or ""),
+        )
         return {
             "schema_version": SCHEMA_VERSION,
             "run_id": uuid4().hex,
@@ -158,9 +161,7 @@ class Writer:
             "params": dict(params or {}),
             "data_hash": data_hash,
             "data_size_bytes": data_size_bytes,
-            "started_at": shown_started.isoformat(),
-            "finished_at": shown_finished.isoformat(),
-            "duration_seconds": (finished - started_at).total_seconds(),
+            **stamps,
             "error": error or "",
         }
 
@@ -175,7 +176,8 @@ class Writer:
         overwrite: bool = False,
         dry_run: bool = False,
         csv: bool = False,
-        display_tz: Optional[tzinfo] = None,
+        source: str = "",
+        fetch_type: str = "",
     ) -> WriteResult:
         """Write parquet + manifest. Dry-run skips all disk writes."""
         started = started_at or datetime.now(timezone.utc)
@@ -221,7 +223,8 @@ class Writer:
             params=params,
             data_hash=data_hash,
             data_size_bytes=data_size_bytes,
-            display_tz=display_tz,
+            source=source,
+            fetch_type=fetch_type,
         )
         self._write_manifest(manifest_path, payload)
         return WriteResult(data_path, manifest_path, rows, columns, empty)
@@ -235,7 +238,8 @@ class Writer:
         started_at: datetime,
         params: Optional[Dict[str, Any]] = None,
         error: Optional[str] = None,
-        display_tz: Optional[tzinfo] = None,
+        source: str = "",
+        fetch_type: str = "",
     ) -> None:
         """Write a failure/skip manifest even when no data was written."""
         payload = self.manifest(
@@ -246,7 +250,8 @@ class Writer:
             started_at=started_at,
             params=params,
             error=error,
-            display_tz=display_tz,
+            source=source,
+            fetch_type=fetch_type,
         )
         self._write_manifest(Path(manifest_path), payload)
 
