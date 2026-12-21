@@ -235,7 +235,7 @@ def test_drain_and_record_accumulates(migrate, tmp_path):
     """Multiple drains accumulate into the report (not overwrite)."""
     monkeypatch_calls = []
 
-    def fake_drain(root, queue_dir):
+    def fake_drain(root, queue_dir, worker=None):
         return 2, 1, 1, "rc=0"
 
     # patch the low-level drain that drain_and_record calls
@@ -307,13 +307,17 @@ def test_worker_start_failure_is_none(monkeypatch, migrate, tmp_path):
 
 
 def test_jobs_default_and_validation(migrate):
-    # Default 4 matches fetch_batch.sh: the resident worker is serial, so jobs
-    # parallelises the copy + wrapper shell work the worker cannot cover.
-    assert migrate.parse_args([]).jobs == 4
-    assert migrate.parse_args(["--jobs", "1"]).jobs == 1
-    assert migrate.parse_args(["--jobs", "8"]).jobs == 8
+    # Two independent knobs: copy/fetch jobs=2, clean consumers=4. Clean gets
+    # more concurrency on purpose so it drains faster than copy produces.
+    args = migrate.parse_args([])
+    assert args.jobs == 2
+    assert args.clean_jobs == 4
+    assert migrate.parse_args(["--jobs", "1", "--clean-jobs", "6"]).jobs == 1
+    assert migrate.parse_args(["--jobs", "1", "--clean-jobs", "6"]).clean_jobs == 6
     with pytest.raises(SystemExit):
         migrate.parse_args(["--jobs", "0"])
+    with pytest.raises(SystemExit):
+        migrate.parse_args(["--clean-jobs", "0"])
 
 
 def test_no_worker_flag(migrate):
@@ -360,7 +364,7 @@ def test_background_cleaner_stops_and_final_sweeps(monkeypatch, migrate, tmp_pat
     """stop() joins the loop and always does one final drain."""
     drains = []
 
-    def fake_drain(root, queue_dir, report):
+    def fake_drain(root, queue_dir, report, worker=None):
         drains.append(1)
         report.clean_run = True
         report.clean_acked += 1
@@ -376,3 +380,90 @@ def test_background_cleaner_stops_and_final_sweeps(monkeypatch, migrate, tmp_pat
     assert len(drains) >= 2  # at least one loop drain + final sweep
     assert report.clean_run is True
     assert report.clean_acked >= 2
+
+
+# ---------------------------------------------------------------------------
+# Clean-side worker + parallel drain (no backlog)
+# ---------------------------------------------------------------------------
+
+
+def test_drain_clean_queue_passes_clean_worker(monkeypatch, migrate, tmp_path):
+    """Clean worker coords reach the consumer env (so clean_wrapper uses it)."""
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["env"] = kwargs["env"]
+        return SimpleNamespace(
+            returncode=0,
+            stdout="CONSUMER drained: consumed=1 acked=1 failed=0\n", stderr="",
+        )
+
+    import subprocess as real_subprocess
+    monkeypatch.setattr(real_subprocess, "run", fake_run)
+    # A fake consumer file so the guard passes.
+    (tmp_path / "scripts" / "utils").mkdir(parents=True)
+    (tmp_path / "scripts" / "utils" / "clean_consumer.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    worker = {"DFX_WORKER_DIR": "/run/worker", "DFX_WORKER_NAME": "migrate_clean_1"}
+    migrate.drain_clean_queue(tmp_path, "/q", worker=worker)
+    assert captured["env"]["DFX_WORKER_DIR"] == "/run/worker"
+    assert captured["env"]["DFX_WORKER_NAME"] == "migrate_clean_1"
+
+
+def test_worker_start_custom_handler(migrate, monkeypatch, tmp_path):
+    """worker_start uses the given handler/on_exit/name for the clean worker."""
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["script"] = cmd[-1]
+        return SimpleNamespace(returncode=0, stdout="DIR=/run/worker\nNAME=migrate_clean_1\n", stderr="")
+
+    import subprocess as real_subprocess
+    monkeypatch.setattr(real_subprocess, "run", fake_run)
+    result = migrate.worker_start(
+        tmp_path, {}, handler="darwin_fetcher.worker_stages:handle",
+        on_exit="", name="migrate_clean",
+    )
+    assert result == {"DFX_WORKER_DIR": "/run/worker", "DFX_WORKER_NAME": "migrate_clean_1"}
+    assert "darwin_fetcher.worker_stages:handle" in captured["script"]
+    assert "migrate_clean_" in captured["script"]
+
+
+def test_no_clean_worker_flag(migrate):
+    assert migrate.parse_args([]).no_clean_worker is False
+    assert migrate.parse_args(["--no-clean-worker"]).no_clean_worker is True
+
+
+def test_background_cleaner_spawns_jobs_threads(monkeypatch, migrate, tmp_path):
+    """jobs=4 creates 4 drain threads; each folds results via the lock."""
+    monkeypatch.setattr(migrate, "drain_and_record",
+                        lambda *a, **k: (0, 0, 0))
+    report = migrate.Report()
+    cleaner = migrate.BackgroundCleaner(tmp_path, "/q", report, jobs=4, poll=0.01)
+    assert len(cleaner._threads) == 4
+    cleaner.start()
+    import time
+    time.sleep(0.03)
+    cleaner.stop()
+    for thread in cleaner._threads:
+        assert not thread.is_alive()
+
+
+def test_report_merge_clean_thread_safe(migrate):
+    """Concurrent merges lose no counts (the lock protects the += updates)."""
+    import threading
+    report = migrate.Report()
+    n_threads, per_thread = 8, 500
+
+    def worker():
+        for _ in range(per_thread):
+            report.merge_clean(1, 1, 0)
+
+    threads = [threading.Thread(target=worker) for _ in range(n_threads)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    expected = n_threads * per_thread
+    assert report.clean_consumed == expected
+    assert report.clean_acked == expected
+    assert report.clean_totals() == (expected, expected, 0)

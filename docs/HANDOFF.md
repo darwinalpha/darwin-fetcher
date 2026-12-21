@@ -129,17 +129,26 @@ python scripts/utils/migrate_old_data.py --apply
    - **常驻 worker（默认开，`--no-worker` 关）**：apply 前调 `dfx::worker::start_stage`
      （fetch handler），把 `DFX_WORKER_DIR/NAME` 注入每个 wrapper env；resolve+fetch 走
      热进程，省掉每单元 ~0.5s 冷启动。worker 不可用时 wrapper 自动 one-shot 回退。
-   - **`--jobs N` 并行（默认 4，对齐 fetch_batch）**：worker 是串行的，jobs 并行化它
+   - **`--jobs N` 并行（默认 2，copy/fetch 侧）**：worker 是串行的，jobs 并行化它
      盖不到的 copy(I/O) + wrapper shell 工作（启动/source/jq/done/事件）。
      ThreadPoolExecutor 并行 copy+wrapper（I/O/子进程密集，线程足够）。`_apply_one`
      在线程里不碰 report，主线程按提交顺序 fold，计数无竞态、输出稳定；
      `atomic_copy` 临时名加 thread id 防碰撞。`--jobs 1` 可回退串行。
-   - **后台常驻 cleaner（默认开，`--no-background-clean` 关）**：daemon 线程持续调
-     `drain_clean_queue`，clean 与 copy 并行、无每 N 停顿；`stop()` join 后再 sweep 尾部。
+   - **clean 侧对称提速（否则积压）**：fetch 侧 jobs×worker 产能远高于单 consumer 的
+     串行冷启动（~1.6s/job），队列会无限增长。修复：① 再起一个 clean 常驻 worker
+     （`darwin_fetcher.worker_stages:handle`，`--no-clean-worker` 关），经 `child_env`
+     传给 `drain_clean_queue` → `clean_wrapper` 走热进程；② `BackgroundCleaner` 用
+     `--clean-jobs N`（默认 4）个 daemon 线程并发跑 `clean_consumer.sh`（queue lease
+     原子 `mv`，多消费者不重复领 job），`stop()` join 所有线程再 sweep 尾部；
+     ③ `Report.merge_clean` 用 Lock 保护 clean_* 计数，多线程 fold 不丢数。
+     **两个旋钮独立**：copy 默认 2、clean 默认 4 —— clean 更重且要吃掉 fetch 产能，
+     故意给更多并发。`--no-background-clean` 回退旧式每 N 内联 drain；
      `--clean-poll SEC`（默认 0.5）控制空闲轮询。
-   共用层：`child_env()` 统一 wrapper/consumer/worker 的 venv/data/queue/worker env。
-   回归：`test_migrate_clean_queue.py`（22 例）；夹具验证 worker 实际服务 resolve
-   （24 个 res）、jobs=4 并发（4 个 wrapper 同秒启动）、三路径产物 done/clean 齐全。
+   共用层：`child_env()` 统一 wrapper/consumer/worker 的 venv/data/queue/worker env；
+   `worker_start/stop` 经 handler/on_exit/name 参数同时服务 fetch 与 clean worker。
+   回归：`test_migrate_clean_queue.py`（27 例）；夹具验证双 worker 就绪、clean worker
+   服务 20 个 res、clean 多 consumer 同秒 RUN、pending/leased/failed 全 0（无积压）、
+   产物 fetch done 20 + clean done 20 + clean parquet 40、无 tmp 残留。
 
 #### 旧 hist 类型恢复（2026-12-19，48012 个）
 

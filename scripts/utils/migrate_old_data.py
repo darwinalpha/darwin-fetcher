@@ -233,6 +233,11 @@ class Report:
     # per-reason sample paths, only filled when detail_limit > 0
     samples: Dict[Tuple[str, str, str, str], List[str]] = field(default_factory=dict)
     detail_limit: int = 0
+    # Guards the clean_* counters: multiple background drain threads fold their
+    # results concurrently. exclude from repr/eq so tests comparing reports are
+    # unaffected.
+    _clean_lock: threading.Lock = field(default_factory=threading.Lock,
+                                        repr=False, compare=False)
 
     @property
     def completed(self) -> int:
@@ -254,6 +259,19 @@ class Report:
 
     def add_fail(self, reason: str, source: str, old_type: str, hint: str = "") -> None:
         self.fails[(reason, str(source), str(old_type), str(hint))] += 1
+
+    def merge_clean(self, consumed: int, acked: int, failed: int) -> None:
+        """Fold one drain's clean counters in, atomically across drain threads."""
+        with self._clean_lock:
+            self.clean_run = True
+            self.clean_consumed += consumed
+            self.clean_acked += acked
+            self.clean_failed += failed
+
+    def clean_totals(self) -> Tuple[int, int, int]:
+        """Snapshot the clean counters under the same lock."""
+        with self._clean_lock:
+            return self.clean_consumed, self.clean_acked, self.clean_failed
 
     def has_fails(self) -> bool:
         return bool(self.fails)
@@ -614,24 +632,34 @@ def child_env(
     return env
 
 
-def worker_start(root: Path, env: Dict[str, str]) -> Optional[Dict[str, str]]:
-    """Start one resident fetch worker; return its env coords or None.
+def worker_start(
+    root: Path,
+    env: Dict[str, str],
+    *,
+    handler: str = "darwin_fetcher.worker:handle",
+    on_exit: str = "darwin_fetcher.worker:shutdown",
+    name: str = "migrate",
+) -> Optional[Dict[str, str]]:
+    """Start one resident worker; return its env coords or None.
 
-    Mirrors fetch_batch.sh's ``dfx::worker::start_stage`` with the fetch
-    handler. The wrapper detects DFX_WORKER_DIR/NAME and sends resolve+fetch
-    to this warm process instead of paying a cold ``darwin-fetch`` start per
-    unit. Failure is non-fatal: the wrappers fall back to one-shot calls.
+    Mirrors ``dfx::worker::start_stage``. The fetch worker uses the fetch
+    handler (resolve+fetch); the clean worker uses ``worker_stages:handle``
+    (clean) and has no on_exit hook (clean needs no SDK logout). The wrapper
+    detects DFX_WORKER_DIR/NAME and sends its op to this warm process instead
+    of paying a cold python start. Failure is non-fatal: wrappers fall back.
     """
     import subprocess
 
     lib = (root / "scripts" / "lib").as_posix()
-    name = f"migrate_{os.getpid()}"
+    name = f"{name}_{os.getpid()}"
     run_dir = env.get("DFX_RUN_DIR") or str(root / "run")
+    # start_stage is positional: <name> <dir> <handler> <max_units> <max_age>
+    # <on_exit> <fail_codes>. Always pass the on_exit slot (empty for clean,
+    # which needs no SDK logout) so fail_codes stays at position 7.
     script = (
         f'. "{lib}/common.sh"; . "{lib}/worker.sh"; '
         f'dfx::worker::start_stage "{name}" "{run_dir}/worker" '
-        f'darwin_fetcher.worker:handle 1000000 86400 '
-        f'darwin_fetcher.worker:shutdown 1,2,3,4,7,130 '
+        f'"{handler}" 1000000 86400 "{on_exit}" 1,2,3,4,7,130 '
         '&& printf "DIR=%s\\nNAME=%s\\n" "$DFX_WORKER_DIR" "$DFX_WORKER_NAME"'
     )
     try:
@@ -724,13 +752,18 @@ def invoke_wrapper(
     return proc.returncode, detail
 
 
-def drain_clean_queue(root: Path, queue_dir: str) -> Tuple[int, int, int, str]:
+def drain_clean_queue(
+    root: Path, queue_dir: str,
+    worker: Optional[Dict[str, str]] = None,
+) -> Tuple[int, int, int, str]:
     """Drain the fetch-done event queue via clean_consumer.sh (D25).
 
     Same mechanism fetch_batch.sh uses for its inline/final sweeps: the consumer
     leases each event, runs clean_wrapper on the fetch done record, and settles
     the job.  It is drain-once and idempotent (a fresh clean unit is an ack), so
-    a leftover from a prior interrupted run is harmless.
+    a leftover from a prior interrupted run is harmless. When ``worker`` is
+    given, its coords reach clean_wrapper so its clean op uses the warm stage
+    worker instead of a cold ``darwin-clean`` start per job.
 
     Returns ``(consumed, acked, failed, detail)`` parsed from the consumer's
     final ``CONSUMER drained:`` log line.  A missing consumer script, or a
@@ -749,9 +782,9 @@ def drain_clean_queue(root: Path, queue_dir: str) -> Tuple[int, int, int, str]:
         "--root", str(root),
     ]
     # The consumer forks clean_wrapper.sh per job; give it the same venv/data
-    # environment as the fetch wrappers. No worker/queue needed on the consumer
-    # itself (its own wrappers re-inherit from this env).
-    env = child_env(root, unit_data_dir)
+    # environment plus the clean worker coords, so each clean op hits the warm
+    # stage worker. No event queue on the consumer (it drains the one we pass).
+    env = child_env(root, unit_data_dir, worker=worker)
     try:
         proc = subprocess.run(
             cmd, cwd=str(root), env=env, capture_output=True, text=True, timeout=1800
@@ -769,58 +802,68 @@ def drain_clean_queue(root: Path, queue_dir: str) -> Tuple[int, int, int, str]:
     return 0, 0, 0, f"rc={proc.returncode} no drain line; tail={tail[-1][:120] if tail else ''}"
 
 
-def drain_and_record(root: Path, queue_dir: str, report: Report) -> Tuple[int, int, int]:
+def drain_and_record(
+    root: Path, queue_dir: str, report: Report,
+    worker: Optional[Dict[str, str]] = None,
+) -> Tuple[int, int, int]:
     """Drain once and fold the result into the report (cumulative counters).
 
-    Used both by the background cleaner and the final sweep, so the summary
-    always reports the total across all drains in the run.
+    Used by every background drain thread and the final sweep, so the summary
+    always reports the total across all drains in the run. Counter folding is
+    lock-protected because several drain threads call this concurrently.
     """
-    consumed, acked, failed, detail = drain_clean_queue(root, queue_dir)
-    report.clean_run = True
-    report.clean_consumed += consumed
-    report.clean_acked += acked
-    report.clean_failed += failed
+    consumed, acked, failed, detail = drain_clean_queue(root, queue_dir, worker=worker)
+    report.merge_clean(consumed, acked, failed)
     print(f"CLEAN QUEUE drain: {detail} consumed={consumed} acked={acked} failed={failed}")
     return consumed, acked, failed
 
 
 class BackgroundCleaner:
-    """Keep a clean consumer working continuously while units are migrated.
+    """Run N clean consumers in parallel while units are migrated.
 
-    Instead of pausing the fetch loop every N units to drain the queue (which
-    is visible as a stall), a daemon thread repeatedly calls the same
-    ``drain_clean_queue`` used by fetch_batch.sh. Leasing is atomic (``mv`` in
-    the queue), so this thread and the fetch wrappers never contend; the
-    producer keeps emitting events while the consumer settles them. ``stop()``
-    joins the thread and does a final sweep so no event is left for cron.
+    A single consumer was the bottleneck: fetch produced events at jobs×worker
+    speed while clean settled them one at a time with a cold python start per
+    job, so the queue grew unboundedly. Now ``jobs`` daemon threads each run the
+    same ``drain_clean_queue`` used by fetch_batch.sh; each consumer process
+    leases jobs atomically (``mv``), so threads never claim the same job. The
+    clean worker (if started) makes each clean op a warm request. ``stop()``
+    joins every thread and does a final sweep so no event is left for cron.
     """
 
     def __init__(self, root: Path, queue_dir: str, report: Report,
-                 poll: float = 0.5):
+                 poll: float = 0.5, jobs: int = 4,
+                 worker: Optional[Dict[str, str]] = None):
         self.root = root
         self.queue_dir = queue_dir
         self.report = report
         self.poll = poll
+        self.worker = worker
         self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True,
-                                        name="migrate-clean-drainer")
+        self._threads = [
+            threading.Thread(target=self._run, daemon=True,
+                             name=f"migrate-clean-drainer-{i + 1}")
+            for i in range(max(1, jobs))
+        ]
 
     def start(self) -> None:
-        self._thread.start()
+        for thread in self._threads:
+            thread.start()
 
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                drain_and_record(self.root, self.queue_dir, self.report)
+                drain_and_record(self.root, self.queue_dir, self.report,
+                                 worker=self.worker)
             except Exception as exc:  # noqa: BLE001 - a drain error must not kill the thread
                 print(f"CLEAN QUEUE background drain error: {exc}", file=sys.stderr)
             self._stop.wait(self.poll)
 
     def stop(self) -> None:
         self._stop.set()
-        self._thread.join(timeout=60)
+        for thread in self._threads:
+            thread.join(timeout=60)
         # Final sweep: catch events emitted between the last drain and stop.
-        drain_and_record(self.root, self.queue_dir, self.report)
+        drain_and_record(self.root, self.queue_dir, self.report, worker=self.worker)
 
 
 # ---------------------------------------------------------------------------
@@ -1139,15 +1182,26 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Background cleaner idle poll interval in seconds (default: 0.5)",
     )
     parser.add_argument(
-        "--jobs", type=int, metavar="N", default=4,
-        help="Run up to N units concurrently (default: 4, matching fetch_batch; "
-             "the resident worker is serial, so jobs parallelises the copy + "
-             "wrapper shell work it cannot cover; use 1 for serial)",
+        "--jobs", type=int, metavar="N", default=2,
+        help="Copy/fetch side concurrency: run up to N units concurrently "
+             "(default: 2). The resident worker is serial, so jobs parallelises "
+             "the copy + wrapper shell work it cannot cover; 1 for serial",
+    )
+    parser.add_argument(
+        "--clean-jobs", type=int, metavar="N", default=4,
+        help="Clean side concurrency: number of parallel clean consumers "
+             "(default: 4). Higher than --jobs on purpose so cleaning drains "
+             "faster than copying produces events; 1 for a single consumer",
     )
     parser.add_argument(
         "--no-worker", action="store_true",
         help="Do not start the resident fetch worker; each unit pays a cold "
              "darwin-fetch start (still correct, just slower)",
+    )
+    parser.add_argument(
+        "--no-clean-worker", action="store_true",
+        help="Do not start the resident clean worker; each clean job pays a "
+             "cold darwin-clean start (still correct, just slower)",
     )
     args = parser.parse_args(argv)
     if args.scan and args.apply:
@@ -1160,6 +1214,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         parser.error("--clean-every must be >= 0")
     if args.jobs < 1:
         parser.error("--jobs must be >= 1")
+    if args.clean_jobs < 1:
+        parser.error("--clean-jobs must be >= 1")
     if args.clean_poll <= 0:
         parser.error("--clean-poll must be > 0")
     return args
@@ -1192,6 +1248,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # leave it unset so no event is emitted and no drain runs.
     queue_dir: Optional[str] = None
     worker: Optional[Dict[str, str]] = None
+    clean_worker: Optional[Dict[str, str]] = None
     cleaner: Optional[BackgroundCleaner] = None
     try:
         old_root = (args.old_root or (unit_root / "data" / "old")).resolve()
@@ -1232,16 +1289,28 @@ def main(argv: Optional[List[str]] = None) -> int:
             report.planned = len(todo)
             print(f"PLAN {len(todo)} unit(s) (apply={args.apply}, limit={args.limit})")
             if args.apply:
-                # Resident worker (default on): one warm python for every
+                # Resident fetch worker (default on): one warm python for every
                 # wrapper's resolve+fetch instead of a cold start per unit.
                 if not args.no_worker:
                     worker = worker_start(unit_root, child_env(unit_root, unit_data_dir))
-                    print(f"WORKER {'ready' if worker else 'unavailable (one-shot fallback)'}")
-                # Continuous background cleaner (default on): clean settles
-                # events while copy continues, no visible per-N stall.
+                    print(f"WORKER fetch {'ready' if worker else 'unavailable (one-shot fallback)'}")
+                # Resident clean worker (default on): the clean stage worker
+                # (worker_stages:handle) removes the ~1.6s cold darwin-clean
+                # start per event. Without it the consumer cannot keep up with
+                # jobs-wide fetch production and the queue grows unbounded.
+                if queue_dir and not args.no_clean_worker:
+                    clean_worker = worker_start(
+                        unit_root, child_env(unit_root, unit_data_dir),
+                        handler="darwin_fetcher.worker_stages:handle",
+                        on_exit="", name="migrate_clean",
+                    )
+                    print(f"WORKER clean {'ready' if clean_worker else 'unavailable (one-shot fallback)'}")
+                # Continuous parallel cleaner (default on): jobs consumer threads
+                # settle events while copy continues, no per-N stall or backlog.
                 if queue_dir and not args.no_background_clean:
                     cleaner = BackgroundCleaner(unit_root, queue_dir, report,
-                                                poll=args.clean_poll)
+                                                poll=args.clean_poll, jobs=args.clean_jobs,
+                                                worker=clean_worker)
                     cleaner.start()
                     clean_every = 0  # inline drains would double-drain
                 else:
@@ -1254,7 +1323,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     cleaner.stop()
                     cleaner = None
                 elif queue_dir and report.wrapper_ok:
-                    drain_and_record(unit_root, queue_dir, report)
+                    drain_and_record(unit_root, queue_dir, report, worker=clean_worker)
                 status = 1 if report.has_fails() else 0
             else:
                 print("(dry-run: pass --apply to copy and invoke wrappers)")
@@ -1269,10 +1338,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             cleaner.stop()  # joins + final sweep of the emitted tail
             cleaner = None
         elif queue_dir and report.wrapper_ok:
-            drain_and_record(unit_root, queue_dir, report)
+            drain_and_record(unit_root, queue_dir, report, worker=clean_worker)
     finally:
         if worker is not None:
             worker_stop(unit_root, child_env(unit_root, unit_data_dir), worker)
+        if clean_worker is not None:
+            worker_stop(unit_root, child_env(unit_root, unit_data_dir), clean_worker)
         # Always print the final statistics -- normal finish, dry-run, scan,
         # Ctrl-C or an unexpected exception during apply.
         print("-" * 60)
