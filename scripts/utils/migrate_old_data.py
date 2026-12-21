@@ -83,7 +83,9 @@ import os
 import re
 import shutil
 import sys
+import threading
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -560,7 +562,8 @@ def atomic_copy(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.resolve() == src.resolve():
         return
-    tmp = dst.with_name(f"{dst.name}.tmp.{os.getpid()}")
+    # Thread id keeps the temp path unique when --jobs runs units in parallel.
+    tmp = dst.with_name(f"{dst.name}.tmp.{os.getpid()}.{threading.get_ident()}")
     try:
         shutil.copyfile(src, tmp)
         os.replace(tmp, dst)
@@ -570,12 +573,114 @@ def atomic_copy(src: Path, dst: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# child environment + resident worker lifecycle
+# ---------------------------------------------------------------------------
+
+
+def child_env(
+    root: Path,
+    unit_data_dir: Path,
+    queue_dir: Optional[str] = None,
+    worker: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    """Build the env shared by every wrapper / consumer subprocess.
+
+    Centralising this keeps the three knobs consistent across the fetch
+    wrapper, the clean consumer and the resident worker: the project venv on
+    PATH, the isolated data dir, the optional event queue, and the optional
+    resident-worker coordinates.
+    """
+    env = dict(os.environ)
+    env["DFX_DATA_DIR"] = str(unit_data_dir)
+    # Restored hist types are `enabled:false` so cron never fetches them; the
+    # CLI's load_type_params action rejects them by default. Only our own
+    # subprocesses opt in (a one-shot fallback still needs this on resolve).
+    env["DFX_ALLOW_DISABLED_TYPE"] = "1"
+    # Prefer the project's own venv so `python -m darwin_fetcher...` resolves
+    # the same interpreter/config as this script.
+    for bindir in (root / ".venv" / "bin", root / ".venv" / "Scripts"):
+        if bindir.is_dir():
+            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+            break
+    if queue_dir:
+        env["DFX_EVENT_QUEUE_DIR"] = queue_dir
+    else:
+        env.pop("DFX_EVENT_QUEUE_DIR", None)
+    if worker:
+        env.update(worker)
+    else:
+        env.pop("DFX_WORKER_DIR", None)
+        env.pop("DFX_WORKER_NAME", None)
+    return env
+
+
+def worker_start(root: Path, env: Dict[str, str]) -> Optional[Dict[str, str]]:
+    """Start one resident fetch worker; return its env coords or None.
+
+    Mirrors fetch_batch.sh's ``dfx::worker::start_stage`` with the fetch
+    handler. The wrapper detects DFX_WORKER_DIR/NAME and sends resolve+fetch
+    to this warm process instead of paying a cold ``darwin-fetch`` start per
+    unit. Failure is non-fatal: the wrappers fall back to one-shot calls.
+    """
+    import subprocess
+
+    lib = (root / "scripts" / "lib").as_posix()
+    name = f"migrate_{os.getpid()}"
+    run_dir = env.get("DFX_RUN_DIR") or str(root / "run")
+    script = (
+        f'. "{lib}/common.sh"; . "{lib}/worker.sh"; '
+        f'dfx::worker::start_stage "{name}" "{run_dir}/worker" '
+        f'darwin_fetcher.worker:handle 1000000 86400 '
+        f'darwin_fetcher.worker:shutdown 1,2,3,4,7,130 '
+        '&& printf "DIR=%s\\nNAME=%s\\n" "$DFX_WORKER_DIR" "$DFX_WORKER_NAME"'
+    )
+    try:
+        proc = subprocess.run(
+            ["bash", "-c", script], cwd=str(root), env=env,
+            capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    coords: Dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            coords[key] = value
+    if coords.get("DIR") and coords.get("NAME"):
+        return {"DFX_WORKER_DIR": coords["DIR"], "DFX_WORKER_NAME": coords["NAME"]}
+    return None
+
+
+def worker_stop(root: Path, env: Dict[str, str], worker: Dict[str, str]) -> None:
+    """Stop the resident worker started by :func:`worker_start` (best effort)."""
+    import subprocess
+
+    lib = (root / "scripts" / "lib").as_posix()
+    name = worker["DFX_WORKER_NAME"]
+    script = (
+        f'. "{lib}/common.sh"; . "{lib}/worker.sh"; '
+        f'DFX_WORKER_NAME="{name}" DFX_WORKER_DIR="{worker["DFX_WORKER_DIR"]}" '
+        f'dfx::worker::stop_stage'
+    )
+    try:
+        subprocess.run(
+            ["bash", "-c", script], cwd=str(root), env=env,
+            capture_output=True, text=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+# ---------------------------------------------------------------------------
 # wrapper invocation (the engine finishes the unit)
 # ---------------------------------------------------------------------------
 
 
 def invoke_wrapper(
-    root: Path, unit: Unit, queue_dir: Optional[str] = None
+    root: Path, unit: Unit, queue_dir: Optional[str] = None,
+    worker: Optional[Dict[str, str]] = None,
 ) -> Tuple[int, str]:
     wrapper = root / "scripts" / "fetch_wrapper.sh"
     if not wrapper.is_file():
@@ -599,28 +704,7 @@ def invoke_wrapper(
     ):
         if key in unit.cli:
             cmd += [flag, str(unit.cli[key])]
-    env = dict(os.environ)
-    env["DFX_DATA_DIR"] = str(unit_data_dir)
-    # Restored hist types are declared `enabled:false` so the batch/cron tier
-    # never fetches them; the CLI's load_type_params action rejects such types
-    # by default. Opt in for THIS wrapper subprocess only so --resolve-paths
-    # and the exists->exit-6 done backfill can run. Nothing else in the system
-    # sets this var, so disabled types stay invisible to cron / normal CLI.
-    env["DFX_ALLOW_DISABLED_TYPE"] = "1"
-    # D25 clean trigger: mirror fetch_batch.sh by giving the wrapper a queue so
-    # its done. backfill emits a fetch-done event. None (--no-clean) leaves the
-    # queue unset, so emit is a no-op and clean is left to the cron sweep.
-    if queue_dir:
-        env["DFX_EVENT_QUEUE_DIR"] = queue_dir
-    else:
-        env.pop("DFX_EVENT_QUEUE_DIR", None)
-    # Prefer the project's own venv so `python -m darwin_fetcher...` inside the
-    # wrapper resolves the same interpreter/config as this script, even when
-    # the caller's PATH only has a bare system python.
-    for bindir in (root / ".venv" / "bin", root / ".venv" / "Scripts"):
-        if bindir.is_dir():
-            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
-            break
+    env = child_env(root, unit_data_dir, queue_dir=queue_dir, worker=worker)
     import subprocess
 
     try:
@@ -664,11 +748,10 @@ def drain_clean_queue(root: Path, queue_dir: str) -> Tuple[int, int, int, str]:
         "--queue", queue_dir,
         "--root", str(root),
     ]
-    env = dict(os.environ)
-    for bindir in (root / ".venv" / "bin", root / ".venv" / "Scripts"):
-        if bindir.is_dir():
-            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
-            break
+    # The consumer forks clean_wrapper.sh per job; give it the same venv/data
+    # environment as the fetch wrappers. No worker/queue needed on the consumer
+    # itself (its own wrappers re-inherit from this env).
+    env = child_env(root, unit_data_dir)
     try:
         proc = subprocess.run(
             cmd, cwd=str(root), env=env, capture_output=True, text=True, timeout=1800
@@ -689,8 +772,8 @@ def drain_clean_queue(root: Path, queue_dir: str) -> Tuple[int, int, int, str]:
 def drain_and_record(root: Path, queue_dir: str, report: Report) -> Tuple[int, int, int]:
     """Drain once and fold the result into the report (cumulative counters).
 
-    Used both by the inline ``--clean-every`` drains and the final sweep, so
-    the summary always reports the total across all drains in the run.
+    Used both by the background cleaner and the final sweep, so the summary
+    always reports the total across all drains in the run.
     """
     consumed, acked, failed, detail = drain_clean_queue(root, queue_dir)
     report.clean_run = True
@@ -699,6 +782,45 @@ def drain_and_record(root: Path, queue_dir: str, report: Report) -> Tuple[int, i
     report.clean_failed += failed
     print(f"CLEAN QUEUE drain: {detail} consumed={consumed} acked={acked} failed={failed}")
     return consumed, acked, failed
+
+
+class BackgroundCleaner:
+    """Keep a clean consumer working continuously while units are migrated.
+
+    Instead of pausing the fetch loop every N units to drain the queue (which
+    is visible as a stall), a daemon thread repeatedly calls the same
+    ``drain_clean_queue`` used by fetch_batch.sh. Leasing is atomic (``mv`` in
+    the queue), so this thread and the fetch wrappers never contend; the
+    producer keeps emitting events while the consumer settles them. ``stop()``
+    joins the thread and does a final sweep so no event is left for cron.
+    """
+
+    def __init__(self, root: Path, queue_dir: str, report: Report,
+                 poll: float = 0.5):
+        self.root = root
+        self.queue_dir = queue_dir
+        self.report = report
+        self.poll = poll
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True,
+                                        name="migrate-clean-drainer")
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                drain_and_record(self.root, self.queue_dir, self.report)
+            except Exception as exc:  # noqa: BLE001 - a drain error must not kill the thread
+                print(f"CLEAN QUEUE background drain error: {exc}", file=sys.stderr)
+            self._stop.wait(self.poll)
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=60)
+        # Final sweep: catch events emitted between the last drain and stop.
+        drain_and_record(self.root, self.queue_dir, self.report)
 
 
 # ---------------------------------------------------------------------------
@@ -836,50 +958,99 @@ def preview(
     return todo
 
 
+def _apply_one(unit: Unit, queue_dir: Optional[str],
+               worker: Optional[Dict[str, str]]) -> Tuple[str, str, str, str, str]:
+    """Do one unit's copy + wrapper off the report's thread.
+
+    Returns ``(kind, copy_note, wrapper_detail, fail_reason, fail_hint)`` where
+    ``kind`` is one of ``done`` / ``exists`` / ``copied`` / ``copy_error`` /
+    ``wrapper_fail``. ``copy_note`` is e.g. ``rows=N``; ``wrapper_detail`` is
+    the wrapper's result line. No shared state is touched here, so this is safe
+    to run in a thread pool; the caller folds results into the report in order.
+    """
+    if is_done(unit):
+        return "done", "", "", "", ""
+    copy_note = ""
+    if has_valid_manifest(unit):
+        kind = "exists"
+    else:
+        try:
+            rows, columns = read_parquet_shape(unit.old_path)
+            atomic_copy(unit.old_path, unit.new_data)
+            atomic_write_json(unit.new_manifest, build_manifest(unit, rows, columns))
+            kind, copy_note = "copied", f"rows={rows}"
+        except Exception as exc:  # noqa: BLE001 - report a failure, keep going
+            return "copy_error", "", str(exc), "copy_error", type(exc).__name__
+    rc, wrapper_detail = invoke_wrapper(unit_root, unit, queue_dir=queue_dir, worker=worker)
+    if rc in (0, 6):
+        return kind, copy_note, wrapper_detail, "", ""
+    return "wrapper_fail", copy_note, wrapper_detail, "wrapper_fail", f"rc={rc}"
+
+
+def _fold_unit_result(unit: Unit, result: Tuple[str, str, str, str, str],
+                      report: Report) -> bool:
+    """Fold one ``_apply_one`` result into the report; return wrapper_ok."""
+    kind, copy_note, wrapper_detail, fail_reason, fail_hint = result
+    if kind == "done":
+        report.skipped_done += 1
+        print("  SKIP done record exists")
+    elif kind == "exists":
+        report.skipped_exists += 1
+        print("  SKIP raw parquet + valid manifest already present")
+    elif kind == "copied":
+        report.copied += 1
+        print(f"  COPY {copy_note} -> {unit.new_data}")
+    elif kind == "copy_error":
+        report.add_fail(fail_reason, unit.source, unit.new_type, fail_hint)
+        print(f"  ERROR {wrapper_detail}")
+        return False
+    # copied / exists both reached the wrapper
+    print(f"  WRAPPER {wrapper_detail}")
+    if kind == "wrapper_fail":
+        report.add_fail(fail_reason, unit.source, unit.new_type, fail_hint)
+        return False
+    report.wrapper_ok += 1
+    return True
+
+
+def _ordered_results(units: List[Unit], jobs: int, queue_dir: Optional[str],
+                     worker: Optional[Dict[str, str]]):
+    """Yield ``(unit, result)`` in submission order, running up to ``jobs``
+    units concurrently. A generator keeps the pool alive across yields, so
+    output stays progressive while results fold deterministically in order.
+    """
+    if jobs <= 1:
+        for unit in units:
+            yield unit, _apply_one(unit, queue_dir, worker)
+        return
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(_apply_one, u, queue_dir, worker) for u in units]
+        for unit, future in zip(units, futures):
+            yield unit, future.result()
+
+
 def apply_units(
     units: List[Unit], report: Report, queue_dir: Optional[str] = None,
-    clean_every: int = 0,
+    clean_every: int = 0, jobs: int = 1,
+    worker: Optional[Dict[str, str]] = None,
 ) -> None:
     """Copy+backfill each unit; drain the clean queue every ``clean_every`` units.
 
-    Mirrors fetch_batch.sh's per-group drain: bounding the queue keeps the
-    pending-event peak low and limits what an interrupt can strand. A final
-    sweep in main still catches the tail. ``clean_every=0`` disables inline
-    drains (final sweep only).
+    ``jobs>1`` runs the per-unit copy+wrapper in a thread pool (the work is
+    I/O/subprocess bound, so threads suffice). Only the main thread mutates the
+    report, so counters stay race-free. Results are folded in submission order
+    for readable output and deterministic drain cadence. A final sweep in main
+    still catches the tail; ``clean_every=0`` disables inline drains.
     """
     since_drain = 0
-    for i, unit in enumerate(units, 1):
-        tag = f"{unit.source}/{unit.new_type}@{unit.date_key}/{unit.filename}"
-        print(f"[{i}/{len(units)}] {tag}")
-        if is_done(unit):
-            report.skipped_done += 1
-            print("  SKIP done record exists")
-            continue
-        if has_valid_manifest(unit):
-            report.skipped_exists += 1
-            print("  SKIP raw parquet + valid manifest already present")
-        else:
-            try:
-                rows, columns = read_parquet_shape(unit.old_path)
-                atomic_copy(unit.old_path, unit.new_data)
-                atomic_write_json(unit.new_manifest, build_manifest(unit, rows, columns))
-                report.copied += 1
-                print(f"  COPY rows={rows} -> {unit.new_data}")
-            except Exception as exc:
-                report.add_fail("copy_error", unit.source, unit.new_type, type(exc).__name__)
-                print(f"  ERROR {exc}")
-                continue
-        rc, detail = invoke_wrapper(unit_root, unit, queue_dir=queue_dir)
-        print(f"  WRAPPER {detail}")
-        if rc in (0, 6):
-            report.wrapper_ok += 1
-            if queue_dir:
-                since_drain += 1
-                if clean_every and since_drain >= clean_every:
-                    drain_and_record(unit_root, queue_dir, report)
-                    since_drain = 0
-        else:
-            report.add_fail("wrapper_fail", unit.source, unit.new_type, f"rc={rc}")
+    for i, (unit, result) in enumerate(_ordered_results(units, jobs, queue_dir, worker), 1):
+        print(f"[{i}/{len(units)}] {unit.source}/{unit.new_type}@{unit.date_key}/{unit.filename}")
+        ok = _fold_unit_result(unit, result, report)
+        if ok and queue_dir:
+            since_drain += 1
+            if clean_every and since_drain >= clean_every:
+                drain_and_record(unit_root, queue_dir, report)
+                since_drain = 0
 
 
 # module-level context set in main; keeps the per-unit signatures simple.
@@ -955,8 +1126,28 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--clean-every", type=int, metavar="N", default=10,
-        help="Drain the clean queue after every N migrated units (default: 10; "
-             "0 disables inline drains, keeping only the final sweep)",
+        help="Fallback only (with --no-background-clean): drain after every N "
+             "migrated units; 0 keeps only the final sweep",
+    )
+    parser.add_argument(
+        "--no-background-clean", action="store_true",
+        help="Disable the continuous background clean consumer; fall back to "
+             "inline --clean-every drains + final sweep",
+    )
+    parser.add_argument(
+        "--clean-poll", type=float, metavar="SEC", default=0.5,
+        help="Background cleaner idle poll interval in seconds (default: 0.5)",
+    )
+    parser.add_argument(
+        "--jobs", type=int, metavar="N", default=4,
+        help="Run up to N units concurrently (default: 4, matching fetch_batch; "
+             "the resident worker is serial, so jobs parallelises the copy + "
+             "wrapper shell work it cannot cover; use 1 for serial)",
+    )
+    parser.add_argument(
+        "--no-worker", action="store_true",
+        help="Do not start the resident fetch worker; each unit pays a cold "
+             "darwin-fetch start (still correct, just slower)",
     )
     args = parser.parse_args(argv)
     if args.scan and args.apply:
@@ -967,6 +1158,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         parser.error("--limit must be >= 1")
     if args.clean_every < 0:
         parser.error("--clean-every must be >= 0")
+    if args.jobs < 1:
+        parser.error("--jobs must be >= 1")
+    if args.clean_poll <= 0:
+        parser.error("--clean-poll must be > 0")
     return args
 
 
@@ -996,6 +1191,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     # (honors DFX_RUN_DIR), resolved against root. --no-clean / dry-run / scan
     # leave it unset so no event is emitted and no drain runs.
     queue_dir: Optional[str] = None
+    worker: Optional[Dict[str, str]] = None
+    cleaner: Optional[BackgroundCleaner] = None
     try:
         old_root = (args.old_root or (unit_root / "data" / "old")).resolve()
         if not old_root.is_dir():
@@ -1035,11 +1232,28 @@ def main(argv: Optional[List[str]] = None) -> int:
             report.planned = len(todo)
             print(f"PLAN {len(todo)} unit(s) (apply={args.apply}, limit={args.limit})")
             if args.apply:
+                # Resident worker (default on): one warm python for every
+                # wrapper's resolve+fetch instead of a cold start per unit.
+                if not args.no_worker:
+                    worker = worker_start(unit_root, child_env(unit_root, unit_data_dir))
+                    print(f"WORKER {'ready' if worker else 'unavailable (one-shot fallback)'}")
+                # Continuous background cleaner (default on): clean settles
+                # events while copy continues, no visible per-N stall.
+                if queue_dir and not args.no_background_clean:
+                    cleaner = BackgroundCleaner(unit_root, queue_dir, report,
+                                                poll=args.clean_poll)
+                    cleaner.start()
+                    clean_every = 0  # inline drains would double-drain
+                else:
+                    clean_every = args.clean_every
                 apply_units(todo, report, queue_dir=queue_dir,
-                            clean_every=args.clean_every)
-                if queue_dir and report.wrapper_ok:
-                    # Final sweep, like fetch_batch.sh: catch the events left
-                    # after the last inline drain (incl. clean_every=0).
+                            clean_every=clean_every, jobs=args.jobs, worker=worker)
+                # Final convergence: background cleaner sweeps on stop; inline
+                # mode sweeps here (like fetch_batch.sh). Both are idempotent.
+                if cleaner is not None:
+                    cleaner.stop()
+                    cleaner = None
+                elif queue_dir and report.wrapper_ok:
                     drain_and_record(unit_root, queue_dir, report)
                 status = 1 if report.has_fails() else 0
             else:
@@ -1051,11 +1265,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             "\nINTERRUPTED by user (Ctrl-C); summary below reflects work done so far.",
             file=sys.stderr,
         )
-        # Inline drains ran every N units; sweep the sub-N tail so an interrupt
-        # does not strand the last few events for the cron sweep.
-        if queue_dir and report.wrapper_ok:
+        if cleaner is not None:
+            cleaner.stop()  # joins + final sweep of the emitted tail
+            cleaner = None
+        elif queue_dir and report.wrapper_ok:
             drain_and_record(unit_root, queue_dir, report)
     finally:
+        if worker is not None:
+            worker_stop(unit_root, child_env(unit_root, unit_data_dir), worker)
         # Always print the final statistics -- normal finish, dry-run, scan,
         # Ctrl-C or an unexpected exception during apply.
         print("-" * 60)

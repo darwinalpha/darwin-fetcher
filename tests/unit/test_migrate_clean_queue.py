@@ -197,7 +197,7 @@ def test_apply_units_drains_inline_every_n(monkeypatch, migrate, tmp_path):
     """With clean_every=2 over 5 wrapper-ok units, 2 inline drains fire."""
     drained = []
 
-    def fake_invoke(root, unit, queue_dir=None):
+    def fake_invoke(root, unit, queue_dir=None, worker=None):
         return 0, "WRAPPER_RESULT 0 done."
 
     def fake_drain(root, queue_dir, report):
@@ -252,3 +252,127 @@ def test_drain_and_record_accumulates(migrate, tmp_path):
         assert report.clean_failed == 2
     finally:
         monkeypatch.undo()
+
+
+# ---------------------------------------------------------------------------
+# Step 1: resident worker
+# ---------------------------------------------------------------------------
+
+
+def test_invoke_wrapper_passes_worker_coords(monkeypatch, migrate, tmp_path):
+    """Worker coords reach the wrapper env (and are absent when not started)."""
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["env"] = kwargs["env"]
+        return SimpleNamespace(returncode=0, stdout="WRAPPER_RESULT\t0\tdone.", stderr="")
+
+    import subprocess as real_subprocess
+    monkeypatch.setattr(real_subprocess, "run", fake_run)
+    # A fake wrapper file so the guard passes.
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "fetch_wrapper.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    unit = SimpleNamespace(**_unit(tmp_path))
+    worker = {"DFX_WORKER_DIR": "/run/worker", "DFX_WORKER_NAME": "migrate_1"}
+    migrate.invoke_wrapper(tmp_path, unit, queue_dir=None, worker=worker)
+    assert captured["env"]["DFX_WORKER_DIR"] == "/run/worker"
+    assert captured["env"]["DFX_WORKER_NAME"] == "migrate_1"
+    migrate.invoke_wrapper(tmp_path, unit, queue_dir=None, worker=None)
+    assert "DFX_WORKER_DIR" not in captured["env"]
+    assert "DFX_WORKER_NAME" not in captured["env"]
+
+
+def test_worker_start_parses_coords(monkeypatch, migrate, tmp_path):
+    """worker_start parses DIR/NAME from the start_stage shell snippet."""
+    def fake_run(cmd, **kwargs):
+        return SimpleNamespace(returncode=0,
+                               stdout="DIR=/run/worker\nNAME=migrate_42\n", stderr="")
+    import subprocess as real_subprocess
+    monkeypatch.setattr(real_subprocess, "run", fake_run)
+    result = migrate.worker_start(tmp_path, {"DFX_RUN_DIR": "/run"})
+    assert result == {"DFX_WORKER_DIR": "/run/worker", "DFX_WORKER_NAME": "migrate_42"}
+
+
+def test_worker_start_failure_is_none(monkeypatch, migrate, tmp_path):
+    def fake_run(cmd, **kwargs):
+        return SimpleNamespace(returncode=3, stdout="", stderr="died before ready")
+    import subprocess as real_subprocess
+    monkeypatch.setattr(real_subprocess, "run", fake_run)
+    assert migrate.worker_start(tmp_path, {}) is None
+
+
+# ---------------------------------------------------------------------------
+# Step 2: --jobs parallel
+# ---------------------------------------------------------------------------
+
+
+def test_jobs_default_and_validation(migrate):
+    # Default 4 matches fetch_batch.sh: the resident worker is serial, so jobs
+    # parallelises the copy + wrapper shell work the worker cannot cover.
+    assert migrate.parse_args([]).jobs == 4
+    assert migrate.parse_args(["--jobs", "1"]).jobs == 1
+    assert migrate.parse_args(["--jobs", "8"]).jobs == 8
+    with pytest.raises(SystemExit):
+        migrate.parse_args(["--jobs", "0"])
+
+
+def test_no_worker_flag(migrate):
+    assert migrate.parse_args([]).no_worker is False
+    assert migrate.parse_args(["--no-worker"]).no_worker is True
+
+
+def test_parallel_jobs_runs_all_and_folds_once(monkeypatch, migrate, tmp_path):
+    """jobs=4 processes every unit; report counts match serial semantics."""
+    seen = []
+
+    def fake_apply(root, unit, queue_dir=None, worker=None):
+        seen.append(unit.filename)
+        return 0, "WRAPPER_RESULT 0 done."
+
+    monkeypatch.setattr(migrate, "invoke_wrapper", fake_apply)
+    monkeypatch.setattr(migrate, "has_valid_manifest", lambda u: True)
+    monkeypatch.setattr(migrate, "unit_root", tmp_path)
+    report = migrate.Report()
+    units = [SimpleNamespace(**_unit(tmp_path)) for _ in range(8)]
+    migrate.apply_units(units, report, queue_dir=None, jobs=4)
+    assert len(seen) == 8
+    assert report.wrapper_ok == 8
+    assert report.copied == 0  # all had manifests
+
+
+# ---------------------------------------------------------------------------
+# Step 3: background cleaner
+# ---------------------------------------------------------------------------
+
+
+def test_background_cleaner_flags(migrate):
+    args = migrate.parse_args([])
+    assert args.no_background_clean is False
+    assert args.clean_poll == 0.5
+    args = migrate.parse_args(["--no-background-clean", "--clean-poll", "0.2"])
+    assert args.no_background_clean is True
+    assert args.clean_poll == 0.2
+    with pytest.raises(SystemExit):
+        migrate.parse_args(["--clean-poll", "0"])
+
+
+def test_background_cleaner_stops_and_final_sweeps(monkeypatch, migrate, tmp_path):
+    """stop() joins the loop and always does one final drain."""
+    drains = []
+
+    def fake_drain(root, queue_dir, report):
+        drains.append(1)
+        report.clean_run = True
+        report.clean_acked += 1
+        return 1, 1, 0
+
+    monkeypatch.setattr(migrate, "drain_and_record", fake_drain)
+    report = migrate.Report()
+    cleaner = migrate.BackgroundCleaner(tmp_path, "/q", report, poll=0.01)
+    cleaner.start()
+    import time
+    time.sleep(0.05)
+    cleaner.stop()
+    assert len(drains) >= 2  # at least one loop drain + final sweep
+    assert report.clean_run is True
+    assert report.clean_acked >= 2

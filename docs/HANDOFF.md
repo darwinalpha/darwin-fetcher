@@ -102,14 +102,13 @@ python scripts/utils/migrate_old_data.py --apply
 
 3. **migrate 驱动 clean queue（D25，与 fetch_batch 一致）**：`--apply` 时脚本导出
    `DFX_EVENT_QUEUE_DIR`（默认 `<root>/run/queue/fetch-done`，遵循 `DFX_RUN_DIR` 与显式
-   env），每个 wrapper 的 done. 回填因此发出 fetch-done 事件。**增量 drain**：每迁移
-   `--clean-every N` 个单元（默认 10）就调 `clean_consumer.sh` 排空一次，末尾再 sweep
-   兜底（Ctrl-C 时也 sweep 尾部），使迁移单元**及时**进入 clean、pending 事件峰值受控，
-   不再像初版那样只在全部结束后排空一次。`--clean-every 0` 关闭增量、只留末尾 sweep；
+   env），每个 wrapper 的 done. 回填因此发出 fetch-done 事件。**默认后台常驻 consumer**
+   （见第 5 项）：clean 在后台持续排空，与 copy 并行，不再有每 N 个的同步停顿。
+   `--no-background-clean` 回退到旧式每 `--clean-every N`（默认 10）内联 drain + 末尾
+   sweep（Ctrl-C 也 sweep 尾部）；`--clean-every 0` 在该模式下只留末尾 sweep。
    `--no-clean` 恢复纯抓取（不发事件、不排空）。summary 的
    `clean queue drained: consumed/acked/failed` 为多次 drain 的**累计**。
-   回归：`test_migrate_clean_queue.py`（14 例）；夹具验证 12 单元 `--clean-every 5`
-   产生 5+5+2 三次 drain、累计 12，copy→done→事件→clean 输出全链路打通。
+   回归：`test_migrate_clean_queue.py`（22 例）；夹具验证 copy→done→事件→clean 全链路打通。
 
 4. **路径相对化 + 入口 cd root（D26）**：四个 wrapper 在解析 `--root` 后统一
    `dfx::cd_root "$ROOT"`（cd 到解析后的根，容器里即 `/opt/darwin`），所有相对路径
@@ -124,6 +123,23 @@ python scripts/utils/migrate_old_data.py --apply
 
    注：测试容器 out2.tar 里仍见到悬空 `--root`，是镜像未重建（scripts 烘焙进镜像，
    git pull 只更新了 Python 包）导致 shell 脚本是旧版；重建镜像即可对齐。
+
+5. **migrate 提速三件套（2026-12-21）**：migrate 原本纯串行、每单元冷启动 python、
+   每 10 个同步 drain（停顿）。对齐 fetch_batch 的 worker/并发模型：
+   - **常驻 worker（默认开，`--no-worker` 关）**：apply 前调 `dfx::worker::start_stage`
+     （fetch handler），把 `DFX_WORKER_DIR/NAME` 注入每个 wrapper env；resolve+fetch 走
+     热进程，省掉每单元 ~0.5s 冷启动。worker 不可用时 wrapper 自动 one-shot 回退。
+   - **`--jobs N` 并行（默认 4，对齐 fetch_batch）**：worker 是串行的，jobs 并行化它
+     盖不到的 copy(I/O) + wrapper shell 工作（启动/source/jq/done/事件）。
+     ThreadPoolExecutor 并行 copy+wrapper（I/O/子进程密集，线程足够）。`_apply_one`
+     在线程里不碰 report，主线程按提交顺序 fold，计数无竞态、输出稳定；
+     `atomic_copy` 临时名加 thread id 防碰撞。`--jobs 1` 可回退串行。
+   - **后台常驻 cleaner（默认开，`--no-background-clean` 关）**：daemon 线程持续调
+     `drain_clean_queue`，clean 与 copy 并行、无每 N 停顿；`stop()` join 后再 sweep 尾部。
+     `--clean-poll SEC`（默认 0.5）控制空闲轮询。
+   共用层：`child_env()` 统一 wrapper/consumer/worker 的 venv/data/queue/worker env。
+   回归：`test_migrate_clean_queue.py`（22 例）；夹具验证 worker 实际服务 resolve
+   （24 个 res）、jobs=4 并发（4 个 wrapper 同秒启动）、三路径产物 done/clean 齐全。
 
 #### 旧 hist 类型恢复（2026-12-19，48012 个）
 
