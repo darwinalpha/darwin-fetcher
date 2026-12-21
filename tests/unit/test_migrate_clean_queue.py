@@ -254,6 +254,20 @@ def test_drain_and_record_accumulates(migrate, tmp_path):
         monkeypatch.undo()
 
 
+def test_drain_logs_only_when_events_settled(monkeypatch, migrate, tmp_path, capsys):
+    """Idle drains are silent; a drain that settled events logs one line."""
+    monkeypatch.setattr(migrate, "drain_clean_queue",
+                        lambda root, queue_dir, worker=None: (0, 0, 0, "rc=0"))
+    report = migrate.Report()
+    migrate.drain_and_record(tmp_path, "/q", report)
+    assert "CLEAN QUEUE drain" not in capsys.readouterr().out
+
+    monkeypatch.setattr(migrate, "drain_clean_queue",
+                        lambda root, queue_dir, worker=None: (3, 3, 0, "rc=0"))
+    migrate.drain_and_record(tmp_path, "/q", report)
+    assert "consumed=3 acked=3" in capsys.readouterr().out
+
+
 # ---------------------------------------------------------------------------
 # Step 1: resident worker
 # ---------------------------------------------------------------------------

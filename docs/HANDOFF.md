@@ -143,7 +143,8 @@ python scripts/utils/migrate_old_data.py --apply
      ③ `Report.merge_clean` 用 Lock 保护 clean_* 计数，多线程 fold 不丢数。
      **两个旋钮独立**：copy 默认 2、clean 默认 4 —— clean 更重且要吃掉 fetch 产能，
      故意给更多并发。`--no-background-clean` 回退旧式每 N 内联 drain；
-     `--clean-poll SEC`（默认 0.5）控制空闲轮询。
+     `--clean-poll SEC`（默认 0.5）控制空闲轮询。空闲 drain（consumed=0）不打印，
+     只有真正消费到事件才输出一行，总数在 summary 的 `clean queue drained` 累计。
    共用层：`child_env()` 统一 wrapper/consumer/worker 的 venv/data/queue/worker env；
    `worker_start/stop` 经 handler/on_exit/name 参数同时服务 fetch 与 clean worker。
    回归：`test_migrate_clean_queue.py`（27 例）；夹具验证双 worker 就绪、clean worker

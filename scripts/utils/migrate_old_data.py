@@ -814,7 +814,11 @@ def drain_and_record(
     """
     consumed, acked, failed, detail = drain_clean_queue(root, queue_dir, worker=worker)
     report.merge_clean(consumed, acked, failed)
-    print(f"CLEAN QUEUE drain: {detail} consumed={consumed} acked={acked} failed={failed}")
+    # An idle drain (4 consumer threads poll every --clean-poll seconds) has no
+    # information: the run total is already in the final summary. Only log a
+    # drain that actually settled events, so the output stays readable.
+    if consumed:
+        print(f"CLEAN QUEUE drain: {detail} consumed={consumed} acked={acked} failed={failed}")
     return consumed, acked, failed
 
 
