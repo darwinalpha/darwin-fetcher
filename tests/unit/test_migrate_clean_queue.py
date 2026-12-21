@@ -254,18 +254,27 @@ def test_drain_and_record_accumulates(migrate, tmp_path):
         monkeypatch.undo()
 
 
-def test_drain_logs_only_when_events_settled(monkeypatch, migrate, tmp_path, capsys):
-    """Idle drains are silent; a drain that settled events logs one line."""
+def test_drain_logs_only_on_failure(monkeypatch, migrate, tmp_path, capsys):
+    """Idle and successful drains are silent; only a failed drain is surfaced."""
     monkeypatch.setattr(migrate, "drain_clean_queue",
                         lambda root, queue_dir, worker=None: (0, 0, 0, "rc=0"))
     report = migrate.Report()
     migrate.drain_and_record(tmp_path, "/q", report)
-    assert "CLEAN QUEUE drain" not in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "CLEAN QUEUE drain" not in captured.out and not captured.err
 
     monkeypatch.setattr(migrate, "drain_clean_queue",
                         lambda root, queue_dir, worker=None: (3, 3, 0, "rc=0"))
     migrate.drain_and_record(tmp_path, "/q", report)
-    assert "consumed=3 acked=3" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "CLEAN QUEUE drain" not in captured.out and not captured.err
+
+    monkeypatch.setattr(migrate, "drain_clean_queue",
+                        lambda root, queue_dir, worker=None: (3, 2, 1, "rc=0"))
+    migrate.drain_and_record(tmp_path, "/q", report)
+    captured = capsys.readouterr()
+    assert "CLEAN QUEUE drain FAILED" in captured.err
+    assert "failed=1" in captured.err
 
 
 # ---------------------------------------------------------------------------
