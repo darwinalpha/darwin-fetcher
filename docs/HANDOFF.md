@@ -2,7 +2,7 @@
 
 > 生成时间：2026-11-30。适用对象：接手本任务的另一台机器上的 WorkBuddy。
 > 本文自包含：不需要阅读历史对话即可继续工作。
-> **最新更新：2026-12-06（select/derive 独立成阶段见 §12–§13；清洗契约补全见 §14）。第 0/6/9 节为早期快照，现状以 §10–§14 为准。**
+> **最新更新：2026-12-22（log rotate 工具见「日志轮转」小节；migrate 生产 3 项修复见 §17 末）。第 0/6/9 节为早期快照，现状以 §10–§14 为准。**
 
 ## 接手导读（2026-12-18，新机器迁移后首次通读）
 
@@ -174,6 +174,26 @@ python scripts/utils/migrate_old_data.py --apply
 `DFX_ALLOW_DISABLED_TYPE=1`，**仅** `migrate_old_data.py::invoke_wrapper` 在子进程里设置，
 让 exists→exit-6 回填链路走通；正常 CLI/cron 不设，disabled 仍然拒绝。回归测试
 `tests/unit/test_load_type_params.py`。**single/adj 不恢复、board_code 放弃的判定不变。**
+
+### 日志轮转工具（2026-12-22）
+
+`scripts/utils/rotate_logs.sh`：每天凌晨把前一天的日志归档到 `<log_dir>/old/<date>/`，
+由 cron 单点调用（脚本单次执行、不常驻）。设计要点（用户已确认）：
+
+- **归档方式 = mv + touch**，不用 copytruncate：`wrapper` 日志单文件可达 100 MB+，
+  rename 是瞬时操作，避免大文件拷贝与截断撕裂半行。代价是持有旧 fd 的常驻 writer
+  会继续写归档 inode 直到它重开——管线里多数 writer 是每次调用即退出的短进程，影响很小。
+- **默认日期 = 昨天**（`date -d yesterday`，BSD 回退 `-v-1d`），`--date YYYY-MM-DD` 可
+  手动补跑；日期格式严格校验，非法值 exit 2。
+- **幂等标记 = `old/<date>/` 目录存在即整批跳过**（含手动跑过的情况），空日志日也会
+  创建该目录作标记。归档前用 `dfx::lock::acquire_unit` 排除并发；无 flock 时降级为无锁（INFO 级，非告警）。
+- **只处理顶层非空 `*.log`**：0 字节日志与 `.txt`/子目录（如 `old/`、`cron/`）都不动；
+  归档后在原路径 `: > file` 重建空文件，次日写入路径不变。
+- **日志目录**：`--log-dir` 显式指定优先，否则 `$DFX_LOG_DIR` → `$DFX_RUN_DIR/logs`；
+  脚本自身用 `dfx::log::init --stderr-only --name rotate-logs`，不落 rotate.log 以免被自己归档。
+- **调度（写在脚本头部注释）**：`5 0 * * * /opt/darwin/scripts/utils/rotate_logs.sh --root /opt/darwin`。
+- 回归：`tests/integration/test_scripts.py::TestRotateLogs`（5 项：正常归档+重建、目录存在跳过、
+  dry-run 不落盘、空日建标记、非法日期拒绝）及 `TestSyntax` 增加该脚本的语法检查。
 
 ## 0. 一句话现状与接手第一动作
 

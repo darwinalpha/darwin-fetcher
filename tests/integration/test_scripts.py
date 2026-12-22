@@ -182,6 +182,7 @@ class TestSyntax:
     @pytest.mark.parametrize("script", [
         "lib/common.sh", "lib/done.sh", "lib/batch.sh", "lib/worker.sh",
         "fetch_wrapper.sh", "fetch_batch.sh", "utils/slice_hist.sh",
+        "utils/rotate_logs.sh",
     ])
     def test_bash_syntax(self, script: str):
         subprocess.run(["bash", "-n", (SCRIPTS / script).as_posix()], check=True, timeout=60)
@@ -1561,6 +1562,77 @@ class TestWorker:
         assert "AFTER_WRITE=OK" in r.stdout, r.stdout
         assert "AFTER_CLEAR=OK" in r.stdout, r.stdout
         assert "C_CLEARED=OK" in r.stdout, r.stdout
+
+
+class TestRotateLogs:
+    SCRIPT = SCRIPTS / "utils" / "rotate_logs.sh"
+    DATE = "2026-12-21"
+
+    def _logs(self, tmp_path: Path) -> Path:
+        d = tmp_path / "logs"
+        d.mkdir(exist_ok=True)
+        return d
+
+    def test_rotates_into_date_dir_and_recreates_empty(self, tmp_path, env):
+        logs = self._logs(tmp_path)
+        (logs / "fetch-wrapper.log").write_text("yesterday line\n", encoding="utf-8")
+        (logs / "clean.log").write_text("old content\n", encoding="utf-8")
+        (logs / "empty.log").write_text("", encoding="utf-8")
+        (logs / "keep.txt").write_text("not a log\n", encoding="utf-8")
+
+        r = run(self.SCRIPT, "--date", self.DATE, "--log-dir", logs.as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+
+        dest = logs / "old" / self.DATE
+        assert (dest / "fetch-wrapper.log").read_text(encoding="utf-8") == "yesterday line\n"
+        assert (dest / "clean.log").read_text(encoding="utf-8") == "old content\n"
+        # Non-empty logs are recreated empty at their original paths.
+        assert (logs / "fetch-wrapper.log").read_text(encoding="utf-8") == ""
+        assert (logs / "clean.log").read_text(encoding="utf-8") == ""
+        # Zero-byte logs and non-.log files are untouched and not archived.
+        assert not (dest / "empty.log").exists()
+        assert (logs / "keep.txt").read_text(encoding="utf-8") == "not a log\n"
+
+    def test_skips_when_date_dir_exists(self, tmp_path, env):
+        logs = self._logs(tmp_path)
+        (logs / "fetch.log").write_text("today\n", encoding="utf-8")
+        dest = logs / "old" / self.DATE
+        dest.mkdir(parents=True)
+        (dest / "manual.txt").write_text("manual rotate\n", encoding="utf-8")
+
+        r = run(self.SCRIPT, "--date", self.DATE, "--log-dir", logs.as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert (logs / "fetch.log").read_text(encoding="utf-8") == "today\n"
+        assert (dest / "manual.txt").read_text(encoding="utf-8") == "manual rotate\n"
+        assert not (dest / "fetch.log").exists()
+        assert "skip" in r.stderr.lower()
+
+    def test_dry_run_writes_nothing(self, tmp_path, env):
+        logs = self._logs(tmp_path)
+        (logs / "fetch.log").write_text("line\n", encoding="utf-8")
+
+        r = run(self.SCRIPT, "--date", self.DATE, "--log-dir", logs.as_posix(),
+                "--root", tmp_path.as_posix(), "--dry-run", env=env)
+        assert r.returncode == 0, r.stderr
+        assert (logs / "fetch.log").read_text(encoding="utf-8") == "line\n"
+        assert not (logs / "old").exists()
+        assert "dry-run" in r.stderr.lower()
+
+    def test_creates_marker_for_empty_day(self, tmp_path, env):
+        logs = self._logs(tmp_path)
+        r = run(self.SCRIPT, "--date", self.DATE, "--log-dir", logs.as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert (logs / "old" / self.DATE).is_dir()
+
+    def test_rejects_invalid_date(self, tmp_path, env):
+        logs = self._logs(tmp_path)
+        r = run(self.SCRIPT, "--date", "not-a-date", "--log-dir", logs.as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 2
+        assert "invalid --date" in r.stderr
 
 
 class TestCommonLib:
