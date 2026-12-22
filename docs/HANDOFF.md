@@ -2,7 +2,7 @@
 
 > 生成时间：2026-11-30。适用对象：接手本任务的另一台机器上的 WorkBuddy。
 > 本文自包含：不需要阅读历史对话即可继续工作。
-> **最新更新：2026-12-22（log rotate 工具见「日志轮转」小节；migrate 生产 3 项修复见 §17 末）。第 0/6/9 节为早期快照，现状以 §10–§14 为准。**
+> **最新更新：2026-12-22（fetch 对账/修复工具见「fetch 对账与修复工具」小节；log rotate 见「日志轮转」；migrate 生产 3 项修复见 §17 末）。第 0/6/9 节为早期快照，现状以 §10–§14 为准。**
 
 ## 接手导读（2026-12-18，新机器迁移后首次通读）
 
@@ -194,6 +194,37 @@ python scripts/utils/migrate_old_data.py --apply
 - **调度（写在脚本头部注释）**：`5 0 * * * /opt/darwin/scripts/utils/rotate_logs.sh --root /opt/darwin`。
 - 回归：`tests/integration/test_scripts.py::TestRotateLogs`（5 项：正常归档+重建、目录存在跳过、
   dry-run 不落盘、空日建标记、非法日期拒绝）及 `TestSyntax` 增加该脚本的语法检查。
+
+### fetch 对账与修复工具（2026-12-22）
+
+旧 `old-fetch/scripts/utils/check_fetch.sh`（1571 行 shell，`--fix_*` 直接改
+done/raw）不移植；分层结论见 §15.16。新工具链分三层，职责单一：
+
+- **`scripts/utils/check_fetch.py`（只读对账，保留/加固）**：done/raw/easy 一致性报告 +
+  `.expect` 覆盖 + attempts 直方图。原实现 `raw_no_done` 是 O(raw×done) 嵌套读盘
+  （300×300=5.3 s，Y 盘 29 万×29 万实测不可行），现改为**各树扫一次、按 data_path
+  建索引、内存 join**，O(raw+done)；`--jobs`（默认 4）并行 stat/json 读网络盘；补
+  `#!/usr/bin/env python` shebang。`--json` 输出 `{summary, repair:{backfill,retry_fail}}`
+  全量修复清单（含 data_path/manifest_path/status/rows/cmd/filename/date_key）。
+  `--since/--until` 现在同时过滤 done 与 raw 两侧（旧版只过滤 done）。退出码 1 =
+  结构不一致（仍在报告，不是错误）。
+- **`scripts/utils/repair_fetch.sh`（新增，唯一修复编排者）**：内部调 `check_fetch.py
+  --json` 一次，**无条件打印汇总**（无论是否 `--apply`），默认只读；`--apply` 才写。
+  两类修复各走既定写入路径，绝不直接改 done/raw：
+  - `backfill`（raw 在、done 丢）：校验 manifest `status∈{success,empty}` 且 `rows>0`，
+    在**本进程**调 `dfx::done::write(...,rebuilt=1)` 补 done，并 `dfx::event::emit_done`
+    喂 clean 队列；无 SDK、无 worker、无 per-unit python/jq 链。短代码（`C`/`AAC`）按
+    filename 独立处理。
+  - `retry_fail`（有 fail.*）：`fetch_wrapper.sh --run <fail记录> --root`（replay 原始
+    argv + 注入 `--overwrite`，真下载）。起**一个**常驻 fetch worker
+    （`dfx::worker::start_stage`，on_exit=worker:shutdown），全部 fail 单元复用同一
+    SDK 登录态；`--no-worker` 可强制 one-shot。
+  - `--max-backfill/--max-retry` 限流；python 解释器优先用显式 `DARWIN_FETCHER_PYTHON`
+    （容器已设），dev 下探测 `$ROOT/.venv` 与脚本项目 checkout 的 `.venv`，避免
+    common.sh 预设的裸 `python` 起 worker 失败。
+- 验证：`tests/unit/test_check_fetch.py`（8 项，含修复清单字段、短代码独立、时间窗双侧）
+  + `tests/integration/test_scripts.py::TestRepairFetch`（4 项：只读不落盘、apply 补
+  done+emit 事件、fail 走 wrapper --run、checker 失败 exit 2）；`TestSyntax` 纳入新脚本。
 
 ## 0. 一句话现状与接手第一动作
 

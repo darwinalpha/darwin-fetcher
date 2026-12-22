@@ -1,3 +1,5 @@
+#!/usr/bin/env python
+# scripts/utils/check_fetch.py
 """Read-only consistency report for the fetch layer (replaces old check_fetch.sh).
 
 Why not port the 1571-line shell script:
@@ -14,11 +16,21 @@ What is checked (per source/type, optionally filtered by mtime window):
   raw parquet with no done record         -> raw_no_done
   rows == 0                               -> suspicious_empty (counted in SUMMARY)
   retries from manifest params.attempts   -> attempts histogram
-  .expect delta                           -> expect_missing / expect_unexpected count
+  .expect symbols.expected                -> expect_expected (only for loop-complete groups)
+
+Speed: the done and raw trees are each walked once, indexed by data_path, then
+joined in memory. --jobs parallelises the per-file stat/json reads (the dominant
+cost on a network drive). This replaces the old O(raw x done) nested scan.
+
+Repair payload: --json includes a "repair" object with fully enumerated
+  backfill:  raw exists, done record missing -> write done from the manifest
+  retry_fail: fail.* record -> replay via fetch_wrapper --run + resident worker
+The text report only prints counts; --max-examples caps the example labels.
 
 Usage:
     .venv/Scripts/python.exe scripts/utils/check_fetch.py --root DIR
     .venv/Scripts/python.exe scripts/utils/check_fetch.py --source baostock --type stock_hist --json
+    ./scripts/utils/check_fetch.py --root /opt/darwin --jobs 8 --json
 """
 
 from __future__ import annotations
@@ -28,6 +40,7 @@ import json
 import sys
 import time
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -57,24 +70,27 @@ def _date_arg(value: str) -> float:
     raise argparse.ArgumentTypeError(f"bad date: {value} (use YYYY-MM-DD)")
 
 
-def check(root: Path, source: str, ftype: str, since: float, until: float) -> list[dict[str, Any]]:
+def _parallel(fn: Any, items: list[Any], jobs: int) -> list[Any]:
+    if jobs <= 1:
+        return [fn(item) for item in items]
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        return [row for row in pool.map(fn, items) if row is not None]
+
+
+def check(
+    root: Path,
+    source: str,
+    ftype: str,
+    since: float,
+    until: float,
+    jobs: int = 1,
+    include_payload: bool = False,
+) -> list[dict[str, Any]]:
     done_root = root / "data" / "done" / "fetch"
     raw_root = root / "data" / "raw"
-    buckets: dict[tuple[str, str], Counter] = defaultdict(Counter)
-    details: dict[tuple[str, str], dict[str, list[str]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
-    attempts: dict[tuple[str, str], Counter] = defaultdict(Counter)
 
-    # Raw index first: a relative path -> (source, type).
-    raw_paths: dict[str, tuple[str, str]] = {}
-    if raw_root.is_dir():
-        for path in raw_root.rglob("*.parquet"):
-            parts = path.relative_to(raw_root).parts
-            if len(parts) < 3:
-                continue
-            raw_paths[path.relative_to(root).as_posix()] = (parts[0], parts[1])
-
+    # ---- 1. walk both trees once; filter by source/type as early as possible ----
+    done_items: list[tuple[Path, str, str, tuple[str, ...]]] = []
     if done_root.is_dir():
         for path in done_root.rglob("*.json"):
             if path.name.startswith("_complete.") or ".tmp." in path.name:
@@ -87,35 +103,153 @@ def check(root: Path, source: str, ftype: str, since: float, until: float) -> li
                 continue
             if ftype and typ != ftype:
                 continue
-            key = (src, typ)
-            if not _in_window(path.stat().st_mtime, since, until):
-                continue
+            done_items.append((path, src, typ, parts))
 
-            prefix = next((p for p in PREFIXES if path.name.startswith(p)), None)
-            if prefix is None:
+    raw_items: list[tuple[str, str, str, Path, tuple[str, ...]]] = []
+    if raw_root.is_dir():
+        for path in raw_root.rglob("*.parquet"):
+            parts = path.relative_to(raw_root).parts
+            if len(parts) < 3:
                 continue
-            buckets[key][prefix] += 1
-            record = _load_json(path)
-            label = "/".join(parts[2:])
+            src, typ = parts[0], parts[1]
+            if source and src != source:
+                continue
+            if ftype and typ != ftype:
+                continue
+            raw_items.append((path.relative_to(root).as_posix(), src, typ, path, parts))
 
-            data_rel = str(record.get("data_path") or "")
-            if prefix == "done." and data_rel and not (root / data_rel).is_file():
+    # ---- 2. parallel stat + json; one manifest read per done record ----
+    def read_done(item: tuple[Path, str, str, tuple[str, ...]]) -> dict[str, Any] | None:
+        path, src, typ, parts = item
+        prefix = next((p for p in PREFIXES if path.name.startswith(p)), None)
+        if prefix is None:
+            return None
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return None
+        record = _load_json(path)
+        manifest_rel = str(record.get("manifest_path") or "")
+        meta: dict[str, Any] = {}
+        if manifest_rel:
+            candidate = Path(manifest_rel)
+            meta = _load_json(candidate if candidate.is_absolute() else root / candidate)
+        attempts = 1
+        params = meta.get("params")
+        if isinstance(params, dict):
+            try:
+                attempts = int(params.get("attempts") or 1)
+            except (TypeError, ValueError):
+                attempts = 1
+        return {
+            "path": path,
+            "source": src,
+            "type": typ,
+            "parts": parts,
+            "date_key": parts[2] if len(parts) > 2 else "",
+            "filename": path.name[len(prefix):-5],
+            "label": "/".join(parts[2:]),
+            "mtime": mtime,
+            "prefix": prefix,
+            "data_rel": str(record.get("data_path") or ""),
+            "manifest_rel": manifest_rel,
+            "status": str(meta.get("status") or ""),
+            "rows": int(meta.get("rows") or 0),
+            "attempts": attempts,
+            "cmd": record.get("cmd") or [],
+            "error": str(record.get("error") or ""),
+            "done_path": path.relative_to(root).as_posix(),
+        }
+
+    def read_raw(item: tuple[str, str, str, Path, tuple[str, ...]]) -> dict[str, Any] | None:
+        rel, src, typ, path, parts = item
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return None
+        return {
+            "rel": rel,
+            "source": src,
+            "type": typ,
+            "path": path,
+            "parts": parts,
+            "date_key": parts[2] if len(parts) > 2 else "",
+            "filename": path.stem,
+            "mtime": mtime,
+        }
+
+    done_rows = _parallel(read_done, done_items, jobs)
+    raw_rows = _parallel(read_raw, raw_items, jobs)
+
+    buckets: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    details: dict[tuple[str, str], dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    attempts: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    backfill: list[dict[str, Any]] = []
+    retry_fail: list[dict[str, Any]] = []
+
+    # ---- 3. index done records by data_path (all records; window applied later) ----
+    done_by_data: dict[str, dict[str, Any]] = {}
+    for row in done_rows:
+        key = (row["source"], row["type"])
+        if not _in_window(row["mtime"], since, until):
+            continue
+        buckets[key][row["prefix"]] += 1
+        attempts[key][row["attempts"]] += 1
+        data_rel = row["data_rel"]
+
+        if row["prefix"] == "done.":
+            if data_rel and not (root / data_rel).is_file():
                 buckets[key]["done_no_raw"] += 1
-                details[key]["done_no_raw"].append(label)
-            if prefix == "empty." and data_rel and (root / data_rel).is_file():
-                buckets[key]["empty_with_raw"] += 1
-                details[key]["empty_with_raw"].append(label)
+                details[key]["done_no_raw"].append(row["label"])
+            if data_rel and data_rel not in done_by_data:
+                done_by_data[data_rel] = row
+        elif row["prefix"] == "empty." and data_rel and (root / data_rel).is_file():
+            buckets[key]["empty_with_raw"] += 1
+            details[key]["empty_with_raw"].append(row["label"])
+        elif row["prefix"] == "fail.":
+            retry_fail.append({
+                "source": row["source"],
+                "type": row["type"],
+                "date_key": row["date_key"],
+                "filename": row["filename"],
+                "done_path": row["done_path"],
+                "error": row["error"],
+                "cmd": row["cmd"],
+            })
+        if row["rows"] == 0:
+            buckets[key]["suspicious_empty"] += 1
+            details[key]["suspicious_empty"].append(row["label"])
 
-            manifest = Path(str(record.get("manifest_path") or ""))
-            manifest_path = manifest if manifest.is_absolute() else root / manifest
-            meta = _load_json(manifest_path)
-            if meta.get("rows") == 0:
-                buckets[key]["suspicious_empty"] += 1
-                details[key]["suspicious_empty"].append(label)
-            attempts[key][int(meta.get("params", {}).get("attempts") or 1)] += 1
+    # ---- 4. raw without any done record -> repair.backfill ----
+    def meta_for_raw(rel: str) -> dict[str, Any]:
+        meta_path = root / f"{rel}.meta.json"
+        meta = _load_json(meta_path)
+        return {
+            "manifest_path": f"{rel}.meta.json",
+            "status": str(meta.get("status") or ""),
+            "rows": int(meta.get("rows") or 0),
+        }
 
-    # A source/type with only an .expect file must still appear in the report
-    # (it is exactly the "not downloaded yet" case the checker is for).
+    raw_missing = [row for row in raw_rows if row["rel"] not in done_by_data]
+    raw_meta = _parallel(lambda row: meta_for_raw(row["rel"]), raw_missing, jobs)
+    for row, meta in zip(raw_missing, raw_meta):
+        key = (row["source"], row["type"])
+        if not _in_window(row["mtime"], since, until):
+            continue
+        buckets[key]["raw_no_done"] += 1
+        details[key]["raw_no_done"].append(row["rel"])
+        backfill.append({
+            "source": row["source"],
+            "type": row["type"],
+            "date_key": row["date_key"],
+            "filename": row["filename"],
+            "data_path": row["rel"],
+            **meta,
+        })
+
+    # ---- 5. .expect: create a row even when no records exist; gate on loop completion ----
     if done_root.is_dir():
         for expect_file in done_root.glob("*/*/.expect"):
             parts = expect_file.relative_to(done_root).parts
@@ -128,24 +262,6 @@ def check(root: Path, source: str, ftype: str, since: float, until: float) -> li
                 continue
             buckets[(src, typ)]  # create the key, no records
 
-    # Raw without any done record.
-    for rel, (src, typ) in raw_paths.items():
-        if source and src != source:
-            continue
-        if ftype and typ != ftype:
-            continue
-        key = (src, typ)
-        # The done record name is {prefix}{filename}.json under
-        # data/done/fetch/<src>/<typ>/<date_key>/, so compare by data_path.
-        found = False
-        for path in (done_root / src / typ).rglob("done.*.json") if (done_root / src / typ).is_dir() else []:
-            if _load_json(path).get("data_path") == rel:
-                found = True
-                break
-        if not found:
-            buckets[key]["raw_no_done"] += 1
-            details[key]["raw_no_done"].append(rel)
-
     report: list[dict[str, Any]] = []
     for key in sorted(buckets):
         src, typ = key
@@ -155,9 +271,7 @@ def check(root: Path, source: str, ftype: str, since: float, until: float) -> li
         symbols = expect_obj.get("symbols") or {}
         expected = symbols.get("expected") if isinstance(symbols, dict) else None
         # A group that has not walked its loop to the end is not a valid
-        # denominator: counting its .expect symbols overstates coverage (the
-        # symbols simply have not been requested yet). Only report expected
-        # when at least one date_key of this group is marked complete.
+        # denominator: counting its .expect symbols overstates coverage.
         group_root = done_root / src / typ
         markers = list(group_root.glob("*/_complete.json")) if group_root.is_dir() else []
         if not markers:
@@ -183,6 +297,23 @@ def check(root: Path, source: str, ftype: str, since: float, until: float) -> li
             "incomplete_groups": incomplete,
             "examples": {name: values[:5] for name, values in details[key].items()},
         })
+
+    # Repair payload is global (the shell consumer splits by source/type).
+    # summary rows must be a copy without _payload, otherwise json.dumps sees
+    # a cycle (report -> _payload -> summary -> report).
+    payload = {
+        "summary": [{k: v for k, v in row.items() if k != "_payload"} for row in report],
+        "repair": {
+            "backfill": sorted(backfill, key=lambda r: (r["source"], r["type"], r["date_key"], r["filename"])),
+            "retry_fail": sorted(retry_fail, key=lambda r: (r["source"], r["type"], r["date_key"], r["filename"])),
+        },
+    }
+    # --json / repair_fetch need the full (uncapped) repair list. Keep it out
+    # of the per-row shape unless explicitly requested, so existing callers
+    # that consume check() as a list of per-source rows are unaffected.
+    if include_payload:
+        for row in report:
+            row["_payload"] = payload
     return report
 
 
@@ -195,11 +326,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--until", type=_date_arg, default="")
     parser.add_argument("--json", action="store_true", help="machine-readable report")
     parser.add_argument("--max-examples", type=int, default=5)
+    parser.add_argument("--jobs", type=int, default=4, help="parallel stat/json reads (default 4)")
     args = parser.parse_args(argv)
 
-    rows = check(Path(args.root).resolve(), args.source, args.ftype, args.since, args.until)
+    rows = check(
+        Path(args.root).resolve(), args.source, args.ftype,
+        args.since, args.until, args.jobs, include_payload=True,
+    )
     if args.json:
-        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        # Emit the whole envelope once (summary + repair) instead of duplicating
+        # the repair list inside every source/type row.
+        envelope = rows[0]["_payload"] if rows else {
+            "summary": [], "repair": {"backfill": [], "retry_fail": []}
+        }
+        print(json.dumps(envelope, ensure_ascii=False, indent=2))
     else:
         if not rows:
             print("no fetch units in scope")
@@ -222,6 +362,11 @@ def main(argv: list[str] | None = None) -> int:
             for name, examples in row["examples"].items():
                 if examples:
                     print(f"  {name}: {', '.join(examples[: args.max_examples])}")
+        payload = rows[0]["_payload"] if rows else None
+        if payload:
+            bf = len(payload["repair"]["backfill"])
+            rf = len(payload["repair"]["retry_fail"])
+            print(f"REPAIR backfill={bf} retry_fail={rf}")
     # Non-zero only for structural mismatches: a fail. record is a business
     # outcome and belongs to the fetch batch, not this read-only checker.
     return 1 if any(

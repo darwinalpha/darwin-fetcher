@@ -182,7 +182,7 @@ class TestSyntax:
     @pytest.mark.parametrize("script", [
         "lib/common.sh", "lib/done.sh", "lib/batch.sh", "lib/worker.sh",
         "fetch_wrapper.sh", "fetch_batch.sh", "utils/slice_hist.sh",
-        "utils/rotate_logs.sh",
+        "utils/rotate_logs.sh", "utils/repair_fetch.sh",
     ])
     def test_bash_syntax(self, script: str):
         subprocess.run(["bash", "-n", (SCRIPTS / script).as_posix()], check=True, timeout=60)
@@ -1633,6 +1633,97 @@ class TestRotateLogs:
                 "--root", tmp_path.as_posix(), env=env)
         assert r.returncode == 2
         assert "invalid --date" in r.stderr
+
+
+class TestRepairFetch:
+    SCRIPT = SCRIPTS / "utils" / "repair_fetch.sh"
+
+    def _tree(self, tmp_path: Path) -> Path:
+        (tmp_path / "data/raw/tickflow/stock_us_hist/20261001_20261031").mkdir(parents=True)
+        return tmp_path
+
+    def _orphan_raw(self, root: Path, symbol: str, rows: int = 100) -> str:
+        rel = f"data/raw/tickflow/stock_us_hist/20261001_20261031/{symbol}.parquet"
+        (root / rel).write_bytes(b"parquet")
+        (root / (rel + ".meta.json")).write_text(
+            json.dumps({"status": "success", "rows": rows, "params": {"attempts": 1}}),
+            encoding="utf-8",
+        )
+        return rel
+
+    def _fail_record(self, root: Path, day: str) -> Path:
+        d = root / "data/done/fetch/tushare/gold_daily/2025"
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / f"fail.{day}.json"
+        p.write_text(json.dumps({
+            "stage": "fetch", "unit": day, "source": "tushare", "type": "gold_daily",
+            "exit_code": 1, "status": "error", "error": "network timeout", "rows": 0,
+            "manifest_path": f"data/raw/tushare/gold_daily/2025/{day}.parquet.meta.json",
+            "data_path": f"data/raw/tushare/gold_daily/2025/{day}.parquet",
+            "cmd": ["fetch_wrapper.sh", "--source", "tushare", "--type", "gold_daily",
+                    "--date", day],
+        }), encoding="utf-8")
+        return p
+
+    def test_report_only_writes_nothing(self, tmp_path, env):
+        root = self._tree(tmp_path)
+        self._orphan_raw(root, "AAC")
+        r = run(self.SCRIPT, "--root", root.as_posix(), "--no-worker", env=env)
+        assert r.returncode == 0, r.stderr
+        assert "backfill=1" in r.stderr
+        assert "report-only" in r.stderr
+        assert not list((root / "data/done").rglob("*.json"))
+
+    def test_apply_backfills_done_and_emits_event(self, tmp_path, env):
+        root = self._tree(tmp_path)
+        self._orphan_raw(root, "AAC")
+        self._orphan_raw(root, "C")  # short sibling: must not be collapsed
+        e = dict(env)
+        e["DFX_EVENT_QUEUE_DIR"] = (root / "run/events/fetch").as_posix()
+        r = run(self.SCRIPT, "--root", root.as_posix(), "--apply", "--no-worker", env=e)
+        assert r.returncode == 0, r.stderr
+        base = root / "data/done/fetch/tickflow/stock_us_hist/20261001_20261031"
+        assert (base / "done.AAC.json").is_file()
+        assert (base / "done.C.json").is_file()
+        rec = json.loads((base / "done.AAC.json").read_text(encoding="utf-8"))
+        assert rec["rebuilt"] is True and rec["cmd"] == []
+        assert rec["rows"] == 100 and rec["source"] == "tickflow"
+        assert list((root / "run/events/fetch/pending").glob("*.json")) or \
+               list((root / "run/events/fetch").rglob("*.json"))
+
+    def test_apply_replays_fail_via_wrapper(self, tmp_path, env):
+        root = self._tree(tmp_path)
+        fail = self._fail_record(root, "2025-09-30")
+        stub_dir = tmp_path / "stub"
+        stub_dir.mkdir()
+        stub = stub_dir / "fetch_wrapper.sh"
+        log = tmp_path / "calls.log"
+        stub.write_text(
+            "#!/usr/bin/env bash\n"
+            f"printf '%s\\n' \"$*\" >> \"{log.as_posix()}\"\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        e = dict(env)
+        e["DFX_WRAPPER_OVERRIDE"] = stub.as_posix()
+        r = run(self.SCRIPT, "--root", root.as_posix(), "--apply", "--no-worker", env=e)
+        assert r.returncode == 0, r.stderr
+        assert "retry_fail=1" in r.stderr
+        calls = log.read_text(encoding="utf-8")
+        assert "--run" in calls and fail.name in calls and "--root" in calls
+
+    def test_checker_failure_is_reported(self, tmp_path, env):
+        root = self._tree(tmp_path)
+        stub_dir = tmp_path / "stub"
+        stub_dir.mkdir()
+        bad = stub_dir / "check_fetch.py"
+        bad.write_text("import sys; sys.exit(9)\n", encoding="utf-8")
+        e = dict(env)
+        e["DFX_CHECKER_OVERRIDE"] = bad.as_posix()
+        r = run(self.SCRIPT, "--root", root.as_posix(), env=e)
+        assert r.returncode == 2
+        assert "checker failed" in r.stderr
 
 
 class TestCommonLib:
