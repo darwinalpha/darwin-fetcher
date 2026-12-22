@@ -38,3 +38,11 @@
 #0 3 * * 0 cd /opt/darwin && bash scripts/fetch_batch.sh --source ftshare --types etf_hist,etf_adj_hist --start-date "$(date -d 'last sunday' +\%F)" --end-date "$(date +\%F)" --symbols auto >> run/cron/fetch_etf_hist.log 2>&1
 # 个股历史增量（每日凌晨补齐 T-1；区间为滚动 30 天防漏抓）
 #30 2 * * 1-5 cd /opt/darwin && bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist --start-date "$(date -d '30 days ago' +\%F)" --end-date "$(date -d 'yesterday' +\%F)" --symbols auto >> run/cron/fetch_stock_hist.log 2>&1
+
+# ---------- 依赖维护（两层策略） ----------
+# exchange_calendars：build 时由 uv.lock 锁定基线版本（可复现）；
+# 长期运行的容器不重建，靠下面这条 cron 每周拉取新版（节假日/日历修正）。
+# 重建镜像会退回 uv.lock 版本，故升级 lock 并重建才是持久方案，cron 只是运行期补丁。
+# 每周日 04:30 北京时间（= 周六 16:30 ET，休市窗口）；
+# PIP_INDEX_URL 未必被 cron 继承，故用 ${PIP_INDEX_URL:-腾讯源} 兜底
+30 4 * * 0 cd /opt/darwin && .venv/bin/python -m pip install --no-cache-dir --upgrade --index-url "${PIP_INDEX_URL:-https://mirrors.tencent.com/pypi/simple/}" exchange_calendars >> run/cron/upgrade_exchange_calendars.log 2>&1

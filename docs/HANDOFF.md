@@ -2,7 +2,7 @@
 
 > 生成时间：2026-11-30。适用对象：接手本任务的另一台机器上的 WorkBuddy。
 > 本文自包含：不需要阅读历史对话即可继续工作。
-> **最新更新：2026-12-22（fetch 对账/修复工具见「fetch 对账与修复工具」小节；log rotate 见「日志轮转」；migrate 生产 3 项修复见 §17 末）。第 0/6/9 节为早期快照，现状以 §10–§14 为准。**
+> **最新更新：2026-12-22（美股 23/5 与 exchange_calendars 更新见对应小节；fetch 对账/修复工具见「fetch 对账与修复工具」小节；log rotate 见「日志轮转」；migrate 生产 3 项修复见 §17 末）。第 0/6/9 节为早期快照，现状以 §10–§14 为准。**
 
 ## 接手导读（2026-12-18，新机器迁移后首次通读）
 
@@ -225,6 +225,39 @@ done/raw）不移植；分层结论见 §15.16。新工具链分三层，职责�
 - 验证：`tests/unit/test_check_fetch.py`（8 项，含修复清单字段、短代码独立、时间窗双侧）
   + `tests/integration/test_scripts.py::TestRepairFetch`（4 项：只读不落盘、apply 补
   done+emit 事件、fail 走 wrapper --run、checker 失败 exit 2）；`TestSyntax` 纳入新脚本。
+
+### 美股 23/5 交易与 exchange_calendars 更新（2026-12-22）
+
+**背景**：2026-12-06 起 Nasdaq/NYSE Arca 等五家交易所启动 23/5（每日 23 小时），
+ET 21:00–次日 4:00 为夜盘段，20:00–21:00 为维护窗口。行业共识（Nasdaq ETA2026-46、
+Cboe、Massive/Polygon、FactSet 一致）：
+
+- **交易日 = 前一日 21:00 ET → 当日 20:00 ET，以结束日命名**；21:00–24:00 成交归次日，
+  00:00–20:00 归当日。SIP 21:00 切换，FINRA TRF 20:00 切换（边界不同但归属结论一致）。
+- **官方 OHLC/收盘价仍锚定 9:30–16:00 常规时段**；夜盘带 Form T 条件码，不进 last-sale、
+  high/low、收盘价；**日成交量含全部 23 小时**；VWAP 口径各家不一（Massive 仅限常规时段）。
+- **日期字段打标各家不统一**：Massive 自 12-07 起 date 语义改为 21:00 前夜→当日 20:00，
+  日线 `t` 对齐 trade date；yfinance 不覆盖夜盘（`prepost` 只到 20:00）；LSEG/Bloomberg 未公开。
+- **对本项目**：主源 massive 已按新语义调整，传 `{date}` 自动解释为 trade date；yfinance/
+  ohlcvault 仅能当官方日线源。不要按 ET 自然日自行切分（会把 21:00–24:00 错标一天）。
+
+**关键结论**：升级 `exchange_calendars` 拿不到 23/5 时段——该库 FAQ 明确只把常规时段视为
+open，且 4.13.4（2026-11-29）早于 23/5 生效日。`session_close` 仍是 21:00 UTC（16:00 ET）。
+**ET 20:15 的数据就绪判定须自行实现，不依赖库升级**（尚未实现，见下方待办）。
+
+**依赖更新策略（两层，已落地）**：
+
+1. **build 基线**：`uv.lock` 中 `exchange-calendars` 由 4.13.3 升到 4.13.4（`darwin-calendar`
+   约束 `>=4.13,<5` 兼容；4.13.4 新增 `python-dateutil` 依赖）。Dockerfile 用
+   `uv export --frozen` 从 lock 导出精确版本，故**重建镜像后才生效**——frozen 与"最新"天然
+   冲突，更新 lock 是持久方案。
+2. **cron 运行期补丁**：`cron/fetch.cron.example` 加每周日 04:30（北京，= 周六 16:30 ET 休市
+   窗口）一行 `.venv/bin/python -m pip install --upgrade exchange_calendars`，用
+   `${PIP_INDEX_URL:-腾讯源}` 兜底（cron 不继承容器 ENV）。长期运行不重建的容器靠它升级；
+   重建会退回 lock 版本，故它不能替代方案 1。
+
+**待办**：若需精确对齐 23/5，自行实现就绪判定（ET 20:15 后取数）与夜盘成交归属，
+不依赖 `exchange_calendars` 的 session 时间。
 
 ## 0. 一句话现状与接手第一动作
 
