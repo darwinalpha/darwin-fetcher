@@ -338,7 +338,10 @@ dfx::done::is_processed_fast() {  # <base> <filename> -> 0 when terminal
 dfx::done::clear() {
   local base="$1" filename="${2:-}" p
   if [ -n "$filename" ]; then
-    for p in "$base"/*"$filename.json"; do
+    # Enumerate prefixes explicitly: `*"$filename.json"` would match sibling
+    # units whose names share a suffix (e.g. ticker `C` deleting `done.AAC.json`).
+    for p in "$base/done.$filename.json" "$base/empty.$filename.json" \
+             "$base/fail.$filename.json" "$base/skip.$filename.json"; do
       [ -e "$p" ] && rm -f "$p"
     done
     return 0
@@ -562,11 +565,12 @@ dfx::done::write() {
   local target="$base/${prefix}${filename}.json"
   mkdir -p "$base" || return 1
 
-  # Mutual exclusion: clear every variant of THIS unit before writing. A
-  # hist/loop type's date_key directory holds sibling units' records too --
-  # only records ending in {filename}.json belong to this unit.
+  # Mutual exclusion: clear every variant of THIS unit before writing.
+  # Enumerate the four prefixes explicitly rather than `*"$filename".json`,
+  # which would delete sibling units sharing a suffix (e.g. `C` vs `AAC`).
   local stale=""
-  for stale in "$base"/*"$filename".json; do
+  for stale in "$base/done.$filename.json" "$base/empty.$filename.json" \
+               "$base/fail.$filename.json" "$base/skip.$filename.json"; do
     [ -e "$stale" ] && rm -f "$stale"
   done
 

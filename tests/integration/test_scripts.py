@@ -1522,6 +1522,46 @@ class TestWorker:
         # Failure semantics owned by the server, not by handler prefixes.
         assert "--fail-codes 1,2,3,4,7,130" in cmd, cmd
 
+    def test_start_stage_omits_breaker_when_stateless(self, tmp_path, env):
+        """Stateless stage workers (clean/select/derive, empty on_exit) must not
+        enable --max-consecutive-failures, so a run of bad files never kills the
+        resident worker for the rest of the batch."""
+        captured = tmp_path / "worker_cmd.txt"
+        snippet = (
+            'dsh::worker::start() { printf "%s" "$5" > ' + captured.as_posix() + '; }; '
+            'dfx::dsh::use() { return 0; }; '
+            'dfx::worker::start_stage clean.1 ' + tmp_path.as_posix() + ' '
+            'darwin_fetcher.worker_stages:handle 500 1800 "" 1,2,3,4,7,130; '
+            'echo "RC $?"'
+        )
+        r = run_bash_inline(snippet, env, libs=("common.sh", "worker.sh"))
+        assert r.returncode == 0, r.stderr
+        assert "RC 0" in r.stdout, r.stdout + r.stderr
+        cmd = captured.read_text(encoding="utf-8")
+        assert "--handler darwin_fetcher.worker_stages:handle" in cmd, cmd
+        assert "--max-consecutive-failures" not in cmd, cmd
+
+    def test_done_write_and_clear_preserve_suffix_siblings(self, tmp_path, env):
+        """Short tickers (e.g. `C`) must not delete sibling records (`done.AAC.json`)
+        whose filenames end with the same suffix."""
+        base = tmp_path / "done"
+        base.mkdir()
+        snippet = (
+            f'dfx::done::write "{base.as_posix()}" AAC "done." fetch tickflow stock_us_hist '
+            f'm.json "" 0 2026-12-22T00:00:00Z 2026-12-22T00:00:01Z >/dev/null; '
+            f'dfx::done::write "{base.as_posix()}" C "done." fetch tickflow stock_us_hist '
+            f'm.json "" 0 2026-12-22T00:00:02Z 2026-12-22T00:00:03Z >/dev/null; '
+            f'test -f "{base.as_posix()}/done.AAC.json" && echo "AFTER_WRITE=OK"; '
+            f'dfx::done::clear "{base.as_posix()}" C; '
+            f'test -f "{base.as_posix()}/done.AAC.json" && echo "AFTER_CLEAR=OK"; '
+            f'test ! -f "{base.as_posix()}/done.C.json" && echo "C_CLEARED=OK"'
+        )
+        r = run_bash_inline(snippet, env, libs=("common.sh", "done.sh"))
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "AFTER_WRITE=OK" in r.stdout, r.stdout
+        assert "AFTER_CLEAR=OK" in r.stdout, r.stdout
+        assert "C_CLEARED=OK" in r.stdout, r.stdout
+
 
 class TestCommonLib:
     def test_env_file_loaded_and_existing_wins(self, tmp_path):

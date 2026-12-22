@@ -318,6 +318,12 @@ def test_resolve_context_from_fetch_done_record():
     assert cleaner.resolve_context("ftshare", "etf_hist", {"unit": "510300"}) == {
         "symbol": "510300"
     }
+    assert cleaner.resolve_context("ftshare", "stock_hist", {"unit": "000001.SZ"}) == {
+        "symbol": "000001.SZ"
+    }
+    assert cleaner.resolve_context("ftshare", "stock_index_hist", {"unit": "000001.SH"}) == {
+        "symbol": "000001.SH"
+    }
     assert cleaner.resolve_context("ohlcvault", "stock_hk_hist", {"unit": "00700.HK"}) == {
         "symbol": "00700.HK"
     }

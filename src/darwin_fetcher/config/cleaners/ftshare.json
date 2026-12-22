@@ -22,10 +22,12 @@
     "types": {
       "stock_hist": {
         "outputs": ["stk_ohlcv", "stk_turnover"],
+        "context": { "symbol": "unit" },
         "help": "Legacy ftshare/stock_hist replay (enabled=false in fetch); old clean mapping restored. Uses source-level clean.field defaults, matching old-fetch"
       },
       "stock_index_hist": {
         "outputs": ["stk_index_ohlcv"],
+        "context": { "symbol": "unit" },
         "help": "Legacy ftshare/stock_index_hist replay (enabled=false in fetch); old clean mapping restored"
       },
       "stock_snapshot": {

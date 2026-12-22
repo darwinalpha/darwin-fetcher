@@ -76,19 +76,30 @@ dfx::worker::native_path() {  # <path>
 }
 
 # Start a stage resident worker and export DFX_WORKER_DIR / DFX_WORKER_NAME.
-# Usage: dfx::worker::start_stage <name> <dir> <handler> [max_units] [max_age] [on_exit] [fail_codes]
+# Usage: dfx::worker::start_stage <name> <dir> <handler> [max_units] [max_age] [on_exit] [fail_codes] [max_consecutive_failures]
 # Returns 0 on start (or when already disabled), 1 on failure (caller falls back).
 #
 # Failure codes are owned by the server (--fail-codes), not by each handler's
 # response prefix. 0/5/6 (OK/SKIP/EXISTS) and the legacy 8 are normal business
 # outcomes; 1/2/3/4/7/130 are real failures and count toward the breaker.
+# Stateful workers (on_exit non-empty, i.e. fetch with SDK login state) default
+# to --max-consecutive-failures 5 so a wedged session recycles; stateless stage
+# workers (clean/select/derive, on_exit empty) default to 0 (no breaker) so a
+# run of bad input files cannot kill the resident worker for the whole batch.
 dfx::worker::start_stage() {
   local name="$1" dir="$2" handler="$3"
   local max_units="${4:-500}" max_age="${5:-1800}" on_exit="${6:-}"
   local fail_codes="${7:-1,2,3,4,7,130}"
+  local max_consec="${8:-}"
+  if [ -z "$max_consec" ] && [ -n "$on_exit" ]; then
+    max_consec=5
+  fi
   dfx::dsh::use worker >/dev/null 2>&1 || return 1
   local py="${DARWIN_FETCHER_PYTHON:-$DFX_PYTHON}"
-  local cmd="$py -m darwin_shell.worker_server --handler $handler --max-consecutive-failures 5"
+  local cmd="$py -m darwin_shell.worker_server --handler $handler"
+  if [ -n "$max_consec" ] && [ "$max_consec" != "0" ]; then
+    cmd="$cmd --max-consecutive-failures $max_consec"
+  fi
   [ -n "$fail_codes" ] && cmd="$cmd --fail-codes $fail_codes"
   [ -n "$on_exit" ] && cmd="$cmd --on-exit $on_exit"
   if dsh::worker::start "$name" --dir "$dir" --cmd "$cmd" \
@@ -118,18 +129,31 @@ dfx::worker::stage_request() {  # <payload> <timeout> <rc_var> <out_var>
   local payload="$1" timeout="${2:-900}" rc_var="$3" out_var="$4"
   [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ] || return 1
   dfx::dsh::use worker >/dev/null 2>&1 || return 1
-  dsh::worker::alive "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" || return 1
-  local raw=""
+  if ! dsh::worker::alive "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR"; then
+    dfx::log::warn "WORKER ${DFX_WORKER_NAME}: not alive in ${DFX_WORKER_DIR}"
+    return 1
+  fi
+  local raw="" req_rc=0
   dsh::worker::request "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" \
-    --payload "$payload" --timeout "$timeout" --into raw || return 1
-  [ -n "$raw" ] || return 1
+    --payload "$payload" --timeout "$timeout" --into raw || req_rc=$?
+  if [ "$req_rc" -ne 0 ]; then
+    dfx::log::warn "WORKER ${DFX_WORKER_NAME}: request rc=$req_rc"
+    return 1
+  fi
+  if [ -z "$raw" ]; then
+    dfx::log::warn "WORKER ${DFX_WORKER_NAME}: empty response"
+    return 1
+  fi
   local code="${raw%%$'\t'*}"
   local rest=""
   if [ "$raw" != "$code" ]; then
     rest="${raw#*$'\t'}"
   fi
   case "$code" in
-    ''|*[!0-9]*) return 1 ;;
+    ''|*[!0-9]*)
+      dfx::log::warn "WORKER ${DFX_WORKER_NAME}: invalid response code=$code"
+      return 1
+      ;;
   esac
   printf -v "$rc_var" '%s' "$code"
   printf -v "$out_var" '%s' "$rest"

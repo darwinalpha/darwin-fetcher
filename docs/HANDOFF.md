@@ -3253,6 +3253,21 @@ stages 用 0/5/6 白名单。前者意味着连续 6（EXISTS）就会误触熔�
 `dfx::worker::start_stage` 默认传 `--fail-codes 1,2,3,4,7,130`（0/5/6/8 是正常
 业务结果），handler 与 wrapper 不再手写/剥离前缀。
 
+**migrate 生产错误修复（2026-12-22）**：
+1. `cleaners/ftshare.json` 的 `stock_hist`/`stock_index_hist` 补 `"context":
+   {"symbol":"unit"}`——旧 parquet 无 `symbol` 列，恢复旧类型时漏配导致 4502 条
+   `Required column missing: symbol`（middleware 按 unit 补列未生效）。
+2. `start_stage` 原对所有 stage 硬编码 `--max-consecutive-failures 5`，无状态的
+   clean/select/derive worker 被连续 5 个坏 unit 杀掉，之后整批永久退化冷启动
+   （生产观测 9.3 万次 fallback）。现按 `on_exit` 是否为空区分：有状态 fetch
+   （SDK 登录态）默认仍 5，无状态 stage 默认不传（不熔断）；新增第 8 位置参数
+   `max_consecutive_failures` 可显式覆盖。`stage_request` 失败补 WARN
+   （not alive / request rc / empty / bad code），不再只有笼统 fallback。
+3. `done.sh` 的 `dfx::done::clear/write` 用 `*"$filename".json` 清理同 unit 旧记录，
+   美股短代码（如 `C`）会误删同后缀股票的 done（`done.AAC.json` 等），导致 2883
+   个 `fetch done record not found` 与反复 backfill。改为显式枚举
+   `done./empty./fail./skip.` 四前缀（与 clean_done.sh 一致）。
+
 **附带修复**：`--fetch-batch` 遗留的 2 个集成测试删除——该功能在 bb8036e
 （常驻 worker 替代方案）中已被有意移除，测试是历史遗留，非本次回归。
 
