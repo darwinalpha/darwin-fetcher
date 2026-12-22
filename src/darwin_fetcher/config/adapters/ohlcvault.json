@@ -13,7 +13,8 @@
     "types": {
       "stock_hk_daily": {
         "merge": "${this.fetch.defaults.daily}",
-        "help": "All HK instruments' daily K line for one date (primary HK source)",
+        "help": "All HK instruments' daily K line for one date (primary HK source); disabled in batch/cron by default -- fetch via explicit --source ohlcvault --types stock_hk_daily",
+        "enabled": false,
         "method": "cross_section",
         "exchange": "HKEX",
         "kwargs": {
@@ -34,7 +35,8 @@
       },
       "stock_us_daily": {
         "merge": "${this.fetch.defaults.daily}",
-        "help": "All US stocks' daily cross-section for one date (backup source; massive is primary)",
+        "help": "All US stocks' daily cross-section for one date (backup source; massive is primary); disabled in batch/cron by default -- fetch via explicit --source ohlcvault --types stock_us_daily",
+        "enabled": false,
         "method": "cross_section",
         "exchange": "NYSE",
         "kwargs": {

@@ -2,7 +2,7 @@
   "help": "美股 SEC XBRL 基本面清洗契约（finzdata.fundamentals）",
   "stk_us_fundamentals": {
     "enabled": true,
-    "help": "美股基本面长表（一个 concept 一行，按 as_of 快照快照日）；快照以 run day (datex_c) 作为 trade_date，报告期字段保留源语义。不做宽表透视。",
+    "help": "美股基本面长表（一个 concept 一行，按 as_of 快照快照日）；快照以 --date 指定的归档日期（date_c）作为 trade_date，报告期字段保留源语义。不做宽表透视。",
     "output": [
       "symbol",
       "trade_date",

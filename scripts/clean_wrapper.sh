@@ -147,14 +147,25 @@ dfx::log::init --root "$ROOT" --name clean-wrapper || true
 
 # Resolve the fetch done path: absolute as-is (POSIX "/" or Windows drive
 # "C:/"); otherwise try cwd first (direct invocation), then --root-relative
-# (batch/consumer convention).
+# (batch/consumer convention). Also try the POSIX form of --root because a
+# Windows-native ROOT (C:/...) and a Git Bash cwd (/c/...) spell the same
+# directory differently.
 case "$FETCH_DONE" in
   /*|[A-Za-z]:[\\/]*) FETCH_DONE_ABS="$FETCH_DONE" ;;
   *)
     if [ -f "$FETCH_DONE" ]; then
       FETCH_DONE_ABS="$(cd "$(dirname "$FETCH_DONE")" && pwd)/$(basename "$FETCH_DONE")"
-    else
+    elif [ -f "$ROOT/$FETCH_DONE" ]; then
       FETCH_DONE_ABS="$ROOT/$FETCH_DONE"
+    elif [ -n "${DFX_PROJECT_DIR:-}" ] && [ -f "$DFX_PROJECT_DIR/$FETCH_DONE" ]; then
+      FETCH_DONE_ABS="$DFX_PROJECT_DIR/$FETCH_DONE"
+    else
+      _posix_root="$(dfx::path::posix "$ROOT")"
+      if [ -f "$_posix_root/$FETCH_DONE" ]; then
+        FETCH_DONE_ABS="$_posix_root/$FETCH_DONE"
+      else
+        FETCH_DONE_ABS="$ROOT/$FETCH_DONE"
+      fi
     fi
     ;;
 esac

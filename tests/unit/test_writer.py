@@ -156,7 +156,7 @@ def test_manifest_us_exchange_and_fallback_zone(tmp_path):
     us = writer.manifest(
         status="success", exit_code=0, rows=1, columns=["a"],
         started_at=datetime(2026, 12, 19, 22, 0, 0, tzinfo=timezone.utc),
-        source="yfinance", fetch_type="stock_us_daily",
+        source="massive", fetch_type="stock_us_daily",
     )
     assert us["timezone"] == "America/New_York"
     assert us["started_at"].endswith("-05:00")

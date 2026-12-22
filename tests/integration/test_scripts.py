@@ -624,7 +624,6 @@ class TestWrapper:
         assert r.returncode == 0, r.stderr
         assert (root / ".stub_datex").read_text(encoding="utf-8").strip() == "2026-01-02"
 
-
 class TestEvents:
     """D25: events are emitted only after a done. checkpoint is written."""
 
@@ -1031,11 +1030,25 @@ class TestBatch:
             "|loop_global_index_code"
         )
 
-    def test_batch_ignores_disabled_types(self, tmp_path, stub_bin, env):
+    def test_batch_resurrects_disabled_type_when_source_and_types_both_explicit(self, tmp_path, stub_bin, env):
+        """old-fetch semantics: --source + --types together opt a disabled type in."""
         root = tmp_path / "root"; root.mkdir()
         r = run(
             self.BATCH,
             "--source", "tickflow", "--types", "stock_hist_1m",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
+            "--symbols", "00700.HK", "--print-tasks", "--root", root.as_posix(),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "SKIP-TYPE stock_hist_1m: disabled" not in r.stderr
+        assert any("tickflow|hist|stock_hist_1m|" in line for line in r.stdout.splitlines()), r.stdout
+
+    def test_batch_skips_disabled_type_without_explicit_source(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.BATCH,
+            "--types", "stock_hist_1m",
             "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--symbols", "00700.HK", "--root", root.as_posix(),
             env=env,
@@ -1043,6 +1056,18 @@ class TestBatch:
         assert r.returncode == 0, r.stderr
         assert "SKIP-TYPE stock_hist_1m: disabled" in r.stderr
         assert "nothing to do" in r.stderr
+
+    def test_batch_skips_disabled_type_without_explicit_types(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            self.BATCH,
+            "--source", "tickflow", "--cat", "hist",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
+            "--symbols", "00700.HK", "--root", root.as_posix(),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "SKIP-TYPE stock_hist_1m: disabled" in r.stderr
 
     def test_batch_matches_across_sources(self, tmp_path, stub_bin, env):
         # No --source: every source enabling stock_daily runs, one serial
@@ -1179,6 +1204,9 @@ class TestExpansion:
         env["DFX_DATEX"] = "2026-10-05"
         r = run(
             SCRIPTS / "fetch_batch.sh",
+            # stock_us_daily is disabled in batch/cron; naming both --source
+            # and --types explicitly is required to resurrect it.
+            "--source", "baostock,massive",
             "--types", "stock_daily,stock_us_daily",
             "--start-date", "2026-09-28",
             "--root", root.as_posix(), "--print-tasks",
@@ -1198,13 +1226,17 @@ class TestExpansion:
         env["DFX_DATEX"] = "2026-10-05"
         r = run(
             SCRIPTS / "fetch_batch.sh",
+            "--source", "baostock,massive",  # mass. daily is disabled -> needs explicit source
             "--types", "stock_daily,stock_us_daily",
             "--start-date", "2026-09-28", "--end-date", "2026-09-30",
             "--root", root.as_posix(), "--print-tasks",
             env=env,
         )
         assert r.returncode == 0, r.stderr
-        for line in r.stdout.splitlines():
+        rows = [line for line in r.stdout.splitlines()]
+        assert any("|stock_daily|" in line for line in rows)
+        assert any("|stock_us_daily|" in line for line in rows)
+        for line in rows:
             date_args = line.split("|")[3]
             assert date_args.startswith("--date 2026-09-30"), line
             assert "2026-10" not in date_args
@@ -1331,20 +1363,21 @@ class TestExpandConfigValidation:
     a SKIP-TYPE warning, instead of expanding into units that can only fail
     at the wrapper tier (exit 2). Pure expansion: no units, no disk writes."""
 
-    def test_non_loop_type_needing_symbol_is_skipped(self, tmp_path, stub_bin, env):
-        # yfinance stock_us_daily: cli_args=[date, symbol] but no loop; the
-        # symbol is a comma-separated ticker list, not a loop expansion shape.
+    def test_non_loop_type_needing_enum_is_skipped(self, tmp_path, stub_bin, env):
+        # ftshare/stock_em_board_members_meta: cli_args=[date, board_code] with
+        # no loop; batch expansion cannot supply --board-code, so it logs
+        # SKIP-TYPE instead of expanding into failing wrapper calls.
         root = tmp_path / "root"; root.mkdir()
         r = run(
             SCRIPTS / "fetch_batch.sh",
-            "--source", "yfinance", "--types", "stock_us_daily",
+            "--source", "ftshare", "--types", "stock_em_board_members_meta",
             "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(), "--print-tasks",
             env=env,
         )
         assert r.returncode == 0
         assert r.stdout == ""
-        assert "SKIP-TYPE yfinance/stock_us_daily: --symbol" in r.stderr
+        assert "SKIP-TYPE ftshare/stock_em_board_members_meta: --board-code" in r.stderr
         assert not (root / "data").exists()
 
     def test_single_type_is_group_row(self, tmp_path, stub_bin, env):

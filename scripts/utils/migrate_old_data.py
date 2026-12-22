@@ -610,10 +610,9 @@ def child_env(
     """
     env = dict(os.environ)
     env["DFX_DATA_DIR"] = str(unit_data_dir)
-    # Restored hist types are `enabled:false` so cron never fetches them; the
-    # CLI's load_type_params action rejects them by default. Only our own
-    # subprocesses opt in (a one-shot fallback still needs this on resolve).
-    env["DFX_ALLOW_DISABLED_TYPE"] = "1"
+    # Restored hist types are `enabled:false` so cron never fetches them. The
+    # CLI no longer re-checks `enabled` (batch is the single gate), so migrate
+    # can invoke these types directly without any opt-in flag or env var.
     # Prefer the project's own venv so `python -m darwin_fetcher...` resolves
     # the same interpreter/config as this script.
     for bindir in (root / ".venv" / "bin", root / ".venv" / "Scripts"):

@@ -2,7 +2,7 @@
   "help": "美股年度财务报表清洗契约（yfinance.financials）",
   "stk_us_financials": {
     "enabled": true,
-    "help": "美股年报三表（income/balance/cashflow）长表：一个 (报告期, 科目) 一行。yfinance financials 返回列为报告期、行为科目；source 中间件转长表后按本契约字段落地。快照以 run day (datex_c) 作为 trade_date。",
+    "help": "美股年报三表（income/balance/cashflow）长表：一个 (报告期, 科目) 一行。yfinance financials 返回列为报告期、行为科目；source 中间件转长表后按本契约字段落地。快照以 --date 指定的归档日期（date_c）作为 trade_date。",
     "output": [
       "symbol",
       "trade_date",

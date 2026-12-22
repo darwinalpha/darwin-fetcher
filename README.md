@@ -140,7 +140,7 @@ an isolated sandbox. Nothing is written to `data/logs` any more.
 | **fuyao** | stock_finance_income_hist / stock_finance_balance_hist / stock_finance_cashflow_hist, stock_adj_event_hist, stock_hot_daily | 5 types; THS statements (20 fiscal years), ex-rights events, hot list |
 | **finzdata** | stock_us_adj_daily / profile / fundamentals / valuation | US adjusted prices & profiles; adjustment prefers MCP (D14) |
 | **massive** | stock_us_daily / hist | primary US raw daily (grouped, all-market in one call) |
-| **yfinance** | stock_us_daily / hist / info / actions / financials | US supplement; 1m disabled |
+| **yfinance** | stock_us_hist / info / actions / financials | US supplement (per-symbol); 1m disabled |
 | **tickflow** | (all 4 disabled) | 1m/5m backtest data, enable later |
 
 Source priority (D15): CN `tushare > baostock > ohlcvault > tickflow > ftshare`; HK

@@ -167,15 +167,15 @@ def test_single_path_has_no_year_level(tmp_path, offline_manager):
     assert data.is_file()
 
 
-def test_snapshot_path_keys_by_run_day_without_cli_date(tmp_path, monkeypatch, capsys):
-    """A snapshot type declares only --symbol; its path is keyed by the run
-    day ({datex_c}) in the exchange's timezone, not by a trading day."""
-    monkeypatch.setenv("DFX_DATEX", "2026-12-04")
+def test_snapshot_path_keys_by_explicit_date(tmp_path, monkeypatch, capsys):
+    """US snapshots take --date (single contract) so a monthly cron can pin
+    the archive directory; DFX_DATEX no longer decides their path."""
+    monkeypatch.setenv("DFX_DATEX", "2026-12-22")  # run day differs from --date
     args = _args(
         tmp_path,
         source="finzdata",
         type="stock_us_profile",
-        date=None,
+        date="2026-12-01",
         symbol="AAPL",
         **{"resolve-paths": True},
     )
@@ -183,9 +183,9 @@ def test_snapshot_path_keys_by_run_day_without_cli_date(tmp_path, monkeypatch, c
     tsv = capsys.readouterr().out.rstrip("\n")
     # data_rel  manifest_rel  date_key(=parent dir)  filename(=stem)  datex  date
     assert tsv == (
-        "data/raw/finzdata/stock_us_profile/20261204/AAPL.parquet\t"
-        "data/raw/finzdata/stock_us_profile/20261204/AAPL.parquet.meta.json\t"
-        "20261204\tAAPL\t2026-12-04\t"
+        "data/raw/finzdata/stock_us_profile/20261201/AAPL.parquet\t"
+        "data/raw/finzdata/stock_us_profile/20261201/AAPL.parquet.meta.json\t"
+        "20261201\tAAPL\t2026-12-22\t2026-12-01"
     )
 
 

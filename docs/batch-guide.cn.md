@@ -103,9 +103,6 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
 
 当前已知只能手工运行的类型（配置契约测试 `MANUAL_ONLY_TYPES` 登记）：
 
-- `yfinance/stock_us_daily`：`--symbol` 是逗号分隔 ticker 宽表，非逐 symbol 循环；
-- `baostock/stock_index_single`、`tushare/stock_index_single`、
-  `ftshare/stock_index_global_single`：单点快照需 `--date`，而 loop 单元只带区间；
 - `zzshare/stock_plate_rank_daily`、`stock_finance_pit_daily`、
   `stock_ths_boards_meta`、`stock_ths_board_members_meta`、
   `ftshare/stock_em_board_members_meta`：需要枚举参数（`--plate-type` /

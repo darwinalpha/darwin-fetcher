@@ -5,13 +5,11 @@ Mirrors old-fetch's ``cleaners/middlewares/`` layout: each source owns the
 fillers for columns that are missing from raw frames but encoded in the fetch
 unit's metadata.  Fillers run at ``order=16`` (after field_transform(15),
 before type_conversion(20)) and are no-ops when the target column already
-exists, so a single chain serves every clean type of a unit.  The one exception
-is yfinance's label normalizer at ``order=8``: renaming has to happen before
-field_mapping (order=10).
+exists, so a single chain serves every clean type of a unit.
 
 Only genuinely vendor-shaped rules live here: a timestamp column that must be
 converted with the vendor's own unit/timezone (``ts_millis``, Polygon ``t``,
-yfinance ``Date``) or MultiIndex labels.  Filling a column straight from the
+yfinance ``Date``).  Filling a column straight from the
 unit (``symbol`` or ``trade_date``) is source-agnostic and is served by
 ``unit_fill_symbol`` / ``unit_fill_trade_date``.  These two unit-constant
 fillers register *before* the derivation fillers so the declared unit value
@@ -41,7 +39,7 @@ from . import ftshare, massive, yfinance
 from ._common import unit_fill_symbol, unit_fill_trade_date
 from .ftshare import ftshare_fill_trade_date
 from .massive import massive_fill_trade_date
-from .yfinance import yfinance_fill_trade_date, yfinance_flatten_columns
+from .yfinance import yfinance_fill_trade_date
 
 # Fixed registration order -- see module docstring. The engine executes
 # middlewares in this order; append new sources at the end. The two unit-constant
@@ -52,7 +50,6 @@ SOURCE_MIDDLEWARES = (
     unit_fill_trade_date,
     ftshare_fill_trade_date,
     massive_fill_trade_date,
-    yfinance_flatten_columns,
     yfinance_fill_trade_date,
 )
 
@@ -67,11 +64,10 @@ EXTRA_READ_COLUMNS: Tuple[str, ...] = tuple(
     )
 )
 
-# Sources whose raw parquet cannot be column-pruned: yfinance writes MultiIndex
-# labels as "('Field','TICKER')" strings, so the columns a contract finally needs
-# only exist after ``yfinance_flatten_columns`` renames them -- a prune based on
-# contract/rule names would drop every label column.
-READ_ALL_SOURCES: Tuple[str, ...] = ("yfinance",)
+# Sources whose raw parquet cannot be column-pruned: none today. Kept as the
+# single place to declare a source whose columns are only final after a
+# middleware rewrite.
+READ_ALL_SOURCES: Tuple[str, ...] = ()
 
 
 def read_options_for(source: str) -> ReadOptions:
@@ -117,7 +113,6 @@ __all__ = [
     "unit_fill_symbol",
     "unit_fill_trade_date",
     "massive_fill_trade_date",
-    "yfinance_flatten_columns",
     "yfinance_fill_trade_date",
     "middleware_overrides",
     "read_options_for",

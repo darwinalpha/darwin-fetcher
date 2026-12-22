@@ -138,7 +138,7 @@ clean wrapper → clean → 消费者 → SUMMARY。日志只写 stderr 与文�
 | **fuyao** | stock_finance_income_hist / stock_finance_balance_hist / stock_finance_cashflow_hist、stock_adj_event_hist、stock_hot_daily | 5 种；同花顺财报（20 财年）+ 复权事件 + 热榜 |
 | **finzdata** | stock_us_adj_daily / profile / fundamentals / valuation | 美股复权与画像；复权优先走 MCP（D14） |
 | **massive** | stock_us_daily / hist | 美股原始日线主源（grouped 一次取全市场） |
-| **yfinance** | stock_us_daily / hist / info / actions / financials | 美股补充；1m 禁用 |
+| **yfinance** | stock_us_hist / info / actions / financials | 美股补充（逐 symbol）；1m 禁用 |
 | **tickflow** | （全部禁用，4 种） | 1m/5m 回测数据，启用时再开 |
 
 主备优先级（D15）：A 股 `tushare > baostock > ohlcvault > tickflow > ftshare`；港股

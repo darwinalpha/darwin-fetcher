@@ -2,7 +2,7 @@
   "help": "美股公司档案清洗契约（yfinance.info / finzdata.profile 共用）",
   "stk_us_profile": {
     "enabled": true,
-    "help": "美股公司档案快照。规范字段名，源字段名由各 cleaner 映射（yfinance.longName → name、finzdata.name → name）。快照以 run day (datex_c) 作为 trade_date。字段依据 yfinance Ticker.info 实测 189 列取的稳定子集。",
+    "help": "美股公司档案快照。规范字段名，源字段名由各 cleaner 映射（yfinance.longName → name、finzdata.name → name）。快照以 --date 指定的归档日期（date_c）作为 trade_date。字段依据 yfinance Ticker.info 实测 189 列取的稳定子集。",
     "output": [
       "symbol",
       "trade_date",

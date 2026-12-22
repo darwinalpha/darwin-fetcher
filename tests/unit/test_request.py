@@ -318,8 +318,8 @@ def test_normalize_params_source_type_overrides_cli_values():
     params = normalize_params(
         {"date": "20261127", "source": "spoofed", "type": "spoofed"},
         type_config=tc,
-        source="yfinance",
+        source="massive",
         fetch_type="stock_us_daily",
     )
-    assert params["source"] == "yfinance"
+    assert params["source"] == "massive"
     assert params["type"] == "stock_us_daily"

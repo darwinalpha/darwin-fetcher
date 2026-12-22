@@ -8,7 +8,6 @@ value dict; read values via ``current_args[name].value``.
 
 from __future__ import annotations
 
-import os
 from typing import Any, Dict
 
 from darwin_cli import ActionError, ActionResult, Param, ParamInfo, parse_params_from_config
@@ -41,16 +40,11 @@ def load_type_params(
         raise ActionError(
             f"Unsupported type '{fetch_type}' for source '{source}'; available: {available}"
         )
-    if not config.get("enabled", True):
-        # Opt-in escape hatch for offline backfill (e.g. migrate_old_data.py).
-        # A disabled type is invisible to the batch/cron tier by design; the
-        # migration wrapper sets this var only in its own subprocess so the
-        # CLI accepts the type for path resolution + exists->exit-6 backfill.
-        # Normal CLI calls and cron never set it, so disabled stays disabled.
-        if os.environ.get("DFX_ALLOW_DISABLED_TYPE") == "1":
-            pass
-        else:
-            raise ActionError(f"Type '{fetch_type}' for source '{source}' is disabled")
+    # `enabled` is a batch/cron-tier visibility flag, NOT a CLI validation rule.
+    # The batch layer is the single gate: it skips disabled types unless the
+    # caller names both --source and --types explicitly. By the time a unit
+    # reaches the CLI it has already passed that gate (or was invoked directly
+    # for backfill), so a disabled type is accepted here without a second check.
 
     # Declare dynamic params from the type config that are not already static.
     static_names = set(cli_args().keys())

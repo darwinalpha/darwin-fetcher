@@ -28,26 +28,26 @@
       },
       "stock_us_profile": {
         "merge": "${this.fetch.defaults.meta}",
-        "help": "One US stock's company profile (sector/industry/country/IPO); a snapshot of now, so the path is keyed by {datex_c} (run day, NYSE timezone) rather than a trading day",
+        "help": "One US stock's company profile (sector/industry/country/IPO); a monthly snapshot keyed by the explicit --date (path {date_c}), e.g. the first of each month",
         "method": "profile",
         "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
-        "path_dir": "{source}/{type}/{datex_c}",
+        "path_dir": "{source}/{type}/{date_c}",
         "filename": "{symbol}",
-        "cli_args": ["symbol"],
+        "cli_args": ["date", "symbol"],
         "kwargs": {
           "symbol": "{symbol}"
         }
       },
       "stock_us_fundamentals": {
         "merge": "${this.fetch.defaults.meta}",
-        "help": "One US stock's SEC XBRL fundamentals as reported (concept optional); a snapshot of now, so the path is keyed by {datex_c} (run day, NYSE timezone) rather than a trading day",
+        "help": "One US stock's SEC XBRL fundamentals as reported (concept optional); a monthly snapshot keyed by the explicit --date (path {date_c}), e.g. the first of each month",
         "method": "fundamentals",
         "exchange": "NYSE",
         "loop": "loop_symbols_from_stock_code",
-        "path_dir": "{source}/{type}/{datex_c}",
+        "path_dir": "{source}/{type}/{date_c}",
         "filename": "{symbol}",
-        "cli_args": ["symbol"],
+        "cli_args": ["date", "symbol"],
         "kwargs": {
           "ticker": "{symbol}"
         }

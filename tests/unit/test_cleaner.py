@@ -418,7 +418,6 @@ def test_us_source_mappings():
             "stock_us_fundamentals": ["stk_us_fundamentals"],
         },
         "yfinance": {
-            "stock_us_daily": ["stk_ohlcv_us"],
             "stock_us_hist": ["stk_ohlcv_us"],
             "stock_us_info": ["stk_us_profile"],
             "stock_us_financials": ["stk_us_financials"],
@@ -449,33 +448,6 @@ def test_us_source_middleware():
         df, ctx, {"source": "yfinance"}
     )["trade_date"].tolist() == ["20261120"]
 
-    # yfinance daily: MultiIndex labels serialized as "('Field','TICKER')"
-    df = pd.DataFrame(
-        {("('Date', '')"): ["2026-11-20"], ("('Close', 'AAPL')"): [1.0]}
-    )
-    out = middlewares.yfinance_flatten_columns(df, ctx, {"source": "yfinance"})
-    assert list(out.columns) == ["Date", "Close", "symbol"]
-    assert out["symbol"].tolist() == ["AAPL"]
-
-    # several tickers cannot stay wide (both would own "Close"), so the frame is
-    # unpivoted to one row per (ticker, date) -- the shape stk_ohlcv_us expects
-    df = pd.DataFrame(
-        {
-            ("('Date', '')"): ["2026-11-20"],
-            ("('Close', 'AAPL')"): [1.0],
-            ("('Close', 'MSFT')"): [2.0],
-            ("('Volume', 'AAPL')"): [10],
-            ("('Volume', 'MSFT')"): [20],
-        }
-    )
-    out = middlewares.yfinance_flatten_columns(df, ctx, {"source": "yfinance"})
-    assert len(out) == 2
-    assert set(out.columns) == {"Date", "Close", "Volume", "symbol"}
-    assert out.sort_values("symbol")[["symbol", "Close", "Volume"]].values.tolist() == [
-        ["AAPL", 1.0, 10],
-        ["MSFT", 2.0, 20],
-    ]
-
 
 def test_clean_map_for():
     assert config.clean_map_for("baostock", "stock_daily") == [
@@ -491,7 +463,7 @@ def test_clean_map_for():
         "stk_st",
     ]
     assert config.clean_map_for("tushare", "stock_daily") == ["stk_ohlcv"]
-    assert config.clean_map_for("yfinance", "stock_us_daily") == ["stk_ohlcv_us"]
+    assert config.clean_map_for("massive", "stock_us_daily") == ["stk_ohlcv_us"]
     assert config.clean_map_for("yfinance", "stock_us_info") == ["stk_us_profile"]
     # A deliberately unmapped type still returns no clean outputs.
     assert config.clean_map_for("yfinance", "stock_us_not_configured") == []

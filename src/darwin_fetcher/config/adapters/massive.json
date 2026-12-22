@@ -14,7 +14,8 @@
     "types": {
       "stock_us_daily": {
         "merge": "${this.fetch.defaults.daily}",
-        "help": "All US stocks' raw daily OHLCV for one date (grouped, one call)",
+        "help": "All US stocks' raw daily OHLCV for one date (grouped, one call); disabled in batch/cron by default -- fetch via explicit --source massive --types stock_us_daily",
+        "enabled": false,
         "method": "grouped",
         "exchange": "NYSE",
         "kwargs": {

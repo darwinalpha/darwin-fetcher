@@ -103,10 +103,12 @@ entering the batch and failing unit by unit with exit 2 at the wrapper tier.
 Types currently manual-only (registered in the config contract test
 `MANUAL_ONLY_TYPES`):
 
-- `yfinance/stock_us_daily`: `--symbol` is a comma-separated ticker list
-  (wide table), not a per-symbol loop shape;
-- `baostock/stock_index_single`: a point-in-time snapshot needing `--date`,
-  while loop units only carry the range.
+- enum-parameter types (`zzshare` board/plate/finance-table feeds and
+  `ftshare/stock_em_board_members_meta`): batch expansion cannot pick the
+  required enum value;
+- types whose `cli_args` include an enum or item argument that is not part
+  of the supply sets above are reported as `config_skips` instead of being
+  expanded.
 
 New configs whose `cli_args` exceed the supply sets above are caught by a
 unit test (tests/unit/test_config.py): either adjust the config or register

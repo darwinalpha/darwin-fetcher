@@ -123,16 +123,16 @@ def test_finzdata_types():
     assert cfg["kwargs"]["adjust"] == "all"
     assert config.setting("adapter.finzdata.fetch.rate_limit.interval") == 0
     assert "stock_us_daily" not in config.list_types("finzdata")
-    # Metadata types declare only --symbol, so no --date exists for them: they
-    # are snapshots of "now" and key their path by {datex_c} (run day).
+    # US snapshots are keyed by the explicit --date (path {date_c}) so a
+    # monthly cron can accumulate them under the first-of-month directory.
     profile = config.type_config("finzdata", "stock_us_profile")
-    assert profile["cli_args"] == ["symbol"]
-    assert profile["path_dir"] == "{source}/{type}/{datex_c}"
+    assert profile["cli_args"] == ["date", "symbol"]
+    assert profile["path_dir"] == "{source}/{type}/{date_c}"
     assert profile["filename"] == "{symbol}"
     assert profile["exchange"] == "NYSE"
     fundamentals = config.type_config("finzdata", "stock_us_fundamentals")
-    assert fundamentals["cli_args"] == ["symbol"]
-    assert fundamentals["path_dir"] == "{source}/{type}/{datex_c}"
+    assert fundamentals["cli_args"] == ["date", "symbol"]
+    assert fundamentals["path_dir"] == "{source}/{type}/{date_c}"
     assert fundamentals["exchange"] == "NYSE"
     assert fundamentals["kwargs"]["ticker"] == "{symbol}"
     # The remaining US types keep the trading-day layout but run on the NYSE
@@ -146,31 +146,32 @@ def test_yfinance_types():
         "gold_us_hist",
         "stock_us_1m",
         "stock_us_actions",
-        "stock_us_daily",
         "stock_us_financials",
         "stock_us_hist",
         "stock_us_info",
     ]
-    daily = config.type_config("yfinance", "stock_us_daily")
-    assert daily["method"] == "download"
-    assert daily["kwargs"]["tickers"] == "{symbol}"
+    assert "stock_us_daily" not in config.list_types("yfinance")
+    hist = config.type_config("yfinance", "stock_us_hist")
+    assert hist["method"] == "history"
+    assert hist["kwargs"]["symbol"] == "{symbol}"
     # auto_adjust=false keeps both raw Close and Adj Close, so no separate adj type is needed.
-    assert daily["kwargs"]["auto_adjust"] is False
+    assert hist["kwargs"]["auto_adjust"] is False
     assert "stock_us_adj_hist" not in config.list_types("yfinance")
     assert config.setting("adapter.yfinance.fetch.rate_limit.interval") == 2
     # 1-minute bars are configured but disabled.
     assert config.type_config("yfinance", "stock_us_1m")["enabled"] is False
     assert config.type_config("yfinance", "stock_us_1m")["kwargs"]["interval"] == "1m"
-    # Metadata types declare only --symbol, so they are keyed by the run day
-    # ({datex_c}) rather than a trading day.
+    # US snapshots inherit the single contract: cli_args=[date, symbol] and
+    # path keyed by the explicit --date (date_c), not the run day.
     info = config.type_config("yfinance", "stock_us_info")
     assert info["method"] == "info"
-    assert info["cli_args"] == ["symbol"]
-    assert info["path_dir"] == "{source}/{type}/{datex_c}"
+    assert info["cli_args"] == ["date", "symbol"]
+    assert info["path_dir"] == "{source}/{type}/{date_c}"
     assert info["filename"] == "{symbol}"
     assert info["exchange"] == "NYSE"
     financials = config.type_config("yfinance", "stock_us_financials")
-    assert financials["path_dir"] == "{source}/{type}/{datex_c}"
+    assert financials["cli_args"] == ["date", "symbol"]
+    assert financials["path_dir"] == "{source}/{type}/{date_c}"
     assert financials["exchange"] == "NYSE"
 
 
@@ -199,7 +200,7 @@ def test_exchange_declares_the_market_of_each_type():
         ("ohlcvault", "stock_us_daily"),
         ("massive", "stock_us_daily"),
         ("massive", "stock_us_hist"),
-        ("yfinance", "stock_us_daily"),
+        ("yfinance", "stock_us_info"),
         ("yfinance", "stock_us_hist"),
         ("finzdata", "stock_us_adj_hist"),
     ]:
@@ -217,9 +218,9 @@ def test_exchange_declares_the_market_of_each_type():
     assert config.type_config("zzshare", "stock_uplimit_daily")["exchange"] == "SSE"
 
 
-def test_snapshot_types_key_their_path_by_run_day():
-    # A type without --date is a snapshot of "now": it keys the path by
-    # {datex_c} so it never collides with a trading-day directory.
+def test_snapshot_types_key_their_path_by_explicit_date():
+    # US monthly snapshots (info/financials/profile/fundamentals) use the
+    # single/meta contract so cron can pin --date to the first of each month.
     for source, fetch_type in [
         ("finzdata", "stock_us_profile"),
         ("finzdata", "stock_us_fundamentals"),
@@ -227,8 +228,9 @@ def test_snapshot_types_key_their_path_by_run_day():
         ("yfinance", "stock_us_financials"),
     ]:
         cfg = config.type_config(source, fetch_type)
-        assert "date" not in (cfg.get("cli_args") or []), fetch_type
-        assert cfg["path_dir"] == "{source}/{type}/{datex_c}", fetch_type
+        assert "date" in (cfg.get("cli_args") or []), fetch_type
+        assert "symbol" in (cfg.get("cli_args") or []), fetch_type
+        assert cfg["path_dir"] == "{source}/{type}/{date_c}", fetch_type
         assert cfg["filename"] == "{symbol}", fetch_type
 
 
@@ -381,16 +383,9 @@ def test_dump_config_export_honours_env():
 # expansion has no shape that supplies their full cli_args. Every entry here
 # must be a conscious decision, documented in docs/batch-guide.cn.md.
 MANUAL_ONLY_TYPES = frozenset({
-    # cli_args=[date, symbol] without loop: --symbol is a comma-separated
-    # ticker list (wide table), not a per-symbol loop expansion shape.
-    ("yfinance", "stock_us_daily"),
-    # cli_args=[date, symbol] with loop: loop units carry --symbol and the
-    # start/end range but no --date (single-snapshot-per-symbol type).
-    ("baostock", "stock_index_single"),
-    ("tushare", "stock_index_single"),  # D27: single-date index snapshot, same shape
-    # D28: same shape again -- one global index over one trading day. Batch
-    # loop units carry --symbol/--start/--end but never --date.
-    ("ftshare", "stock_index_global_single"),
+    # (loop types whose cli_args=[date, symbol] are batch-expandable: the
+    # outer loop supplies --date and each item supplies --symbol. They are
+    # intentionally NOT here -- see BATCH_SUPPLIED_ARGS[True].)
     # zzshare enum-parameter types: one run per enum value (plate_type /
     # finance_table / board_kind / board_code); batch expansion cannot pick
     # the value, so these are invoked manually with the explicit flag.
@@ -408,7 +403,9 @@ BATCH_SUPPLIED_ARGS = {
     # Non-loop range units are expanded once from --start-date/--end-date (the
     # shell's unsatisfied_arg check already supplies both).
     False: {"date", "start_date", "end_date"},   # cross-section / range units
-    True: {"symbol", "start_date", "end_date"},  # loop units
+    # loop units also carry --date: the batch outer loop expands it per date
+    # and hands it to each per-symbol wrapper (mirrors unsatisfied_arg_into).
+    True: {"date", "symbol", "start_date", "end_date"},
 }
 
 
