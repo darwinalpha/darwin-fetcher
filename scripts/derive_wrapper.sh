@@ -15,6 +15,7 @@
 #                     [--root DIR] [--overwrite] [--dry-run]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #
 # Exit codes (python protocol passthrough):
 #   0 ok | 5 skipped (no usable base table) | 6 already fresh |

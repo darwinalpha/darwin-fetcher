@@ -20,6 +20,7 @@
 #                   [--limit N] [--root DIR]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #   derive_batch.sh --print-tasks   # print the derive task list and exit
 #   derive_batch.sh --check         # print the diff set (human) and exit
 # Modes:

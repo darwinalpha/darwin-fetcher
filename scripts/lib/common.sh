@@ -393,6 +393,11 @@ dfx::lock::acquire_unit() {  # <root> <stage> <name>
 dfx::cli::begin() {
   dfx::dsh::use cli >/dev/null || return 1
   dsh::cli::spec "$1"
+  # Shared log-level switch for every entry script. Declared here, not in
+  # darwin-shell's generic cli.sh (which owns no business/convenience flags),
+  # so all 13 scripts get --debug without repeating a registration line.
+  DEBUG_FLAG=""
+  dsh::cli::flag "$1" debug --into DEBUG_FLAG --help 'Enable DEBUG log level'
 }
 
 # Declare a value / flag option on the current spec.
@@ -444,6 +449,12 @@ dfx::cli::finish() {
     target="${flag_var%_FLAG}"
     printf -v "$target" '%s' 1
   done
+  # --debug raises the level for both the shell sink (dfx::log::init) and the
+  # Python sink (logconfig), which both read DFX_LOG_LEVEL.
+  if [ "${DEBUG_FLAG:-}" = "true" ]; then
+    DFX_LOG_LEVEL=DEBUG
+    export DFX_LOG_LEVEL
+  fi
   return 0
 }
 
@@ -496,6 +507,8 @@ dfx::log::init() {
 
   dfx::log::load_dsh >/dev/null 2>&1 || return 1
   dsh::log::configure --name "$name" --level "$level" >/dev/null 2>&1 || return 1
+  # Visible proof that --debug (or DFX_LOG_LEVEL=DEBUG) took effect; silent at INFO.
+  dfx::log::debug "logging initialized (component=$name level=$level)"
   return 0
 }
 

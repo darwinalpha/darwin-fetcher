@@ -32,6 +32,7 @@
 #   scripts/utils/clean_event_consumer.sh --queue DIR [--root DIR] [--max N]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #   scripts/utils/clean_event_consumer.sh --rebuild [--root DIR]
 #
 # Exit codes: 0 drained/rebuilt (failures are per-job, parked in failed/), 2 usage.

@@ -63,6 +63,7 @@
 #   --root DIR         data root (default .)
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #   --clean            clean each unit via the fetch-done consumer as soon as
 #                      it is fetched (default ON; see below)
 #   --no-clean         fetch only; leave cleaning to clean_batch.sh / a later

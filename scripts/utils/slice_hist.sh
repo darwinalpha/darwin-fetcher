@@ -109,6 +109,7 @@
 # Modes:
 #   --mode hist|single|all       which date_key kind to process (default hist)
 #   --force                      ignore the staleness test, re-slice everything
+#   --debug                      enable DEBUG log level
 #   --dry-run                    list the directories that would be sliced
 #   --limit N                    process at most N directories
 #

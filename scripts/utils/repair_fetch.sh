@@ -24,6 +24,7 @@
 #   scripts/utils/repair_fetch.sh [--root DIR] [--apply] [--jobs N]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #                                 [--source SRC] [--type TYPE]
 #                                 [--max-backfill N] [--max-retry N]
 #                                 [--no-worker] [--dry-run]

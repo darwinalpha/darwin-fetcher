@@ -20,6 +20,7 @@
 #                    [--root DIR] [--overwrite] [--dry-run] [--csv]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #   clean_wrapper.sh --run data/done/clean/{src}/{type}/{dk}/done.{fn}.json \
 #                    [--root DIR] [--dry-run] [--csv]
 #

@@ -17,6 +17,7 @@
 #                    [--root DIR] [--overwrite] [--dry-run] [--csv]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #   fetch_wrapper.sh --source tushare --type stock_hist --symbol 600000.SH \
 #                    --start-date 2026-01-01 --end-date 2026-01-31 [--root DIR]
 #   fetch_wrapper.sh --run data/done/fetch/{src}/{type}/{dk}/done.{fn}.json

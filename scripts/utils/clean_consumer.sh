@@ -23,6 +23,7 @@
 #   scripts/utils/clean_consumer.sh --queue DIR [--root DIR] [--csv] [--dry-run] [--max N]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #
 # Options:
 #   --queue DIR   fetch-done event queue (required; same dir the fetch

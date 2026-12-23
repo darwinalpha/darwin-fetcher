@@ -9,6 +9,7 @@
 #   crontab: 5 0 * * * /opt/darwin/scripts/utils/rotate_logs.sh --root /opt/darwin
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #
 # Rotation uses `mv` + recreate, NOT copytruncate: for a live writer the old
 # inode stays intact in the archive and it keeps appending there until it

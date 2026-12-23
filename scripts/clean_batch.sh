@@ -25,6 +25,7 @@
 #                  [--jobs N] [--root DIR] [--csv]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #   clean_batch.sh --print-tasks   # print the selected task list and exit
 # Modes:
 #   (default)       clean stale units only (fresh checkpoints are skipped)

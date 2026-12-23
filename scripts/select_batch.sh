@@ -25,6 +25,7 @@
 #                   [--limit N] [--jobs N] [--root DIR]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
+#   --debug           enable DEBUG log level
 #   select_batch.sh --print-tasks   # print the task list and exit
 #   select_batch.sh --check         # print the diff set (human) and exit
 # Modes:
