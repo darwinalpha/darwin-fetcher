@@ -1358,6 +1358,28 @@ class TestExpansionHelpers:
         assert r.stdout == ""
 
 
+class TestParallelSourceIsolation:
+    """Source groups run concurrently (--jobs), so per-handler scratch files
+    must be unique even though $$ is the parent PID in every subshell."""
+
+    def test_parallel_groups_do_not_share_items_temp_file(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"
+        root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh",
+            "--source", "baostock,tushare", "--types", "stock_hist",
+            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
+            "--symbols", "000001.SH",
+            "--root", root.as_posix(),
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "No such file or directory" not in r.stderr
+        assert "unbound variable" not in r.stderr
+        assert "SUMMARY source=baostock total=1 done=1" in r.stderr
+        assert "SUMMARY source=tushare total=1 done=1" in r.stderr
+
+
 class TestExpandConfigValidation:
     """Types whose cli_args batch cannot supply are skipped at expansion with
     a SKIP-TYPE warning, instead of expanding into units that can only fail

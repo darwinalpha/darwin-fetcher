@@ -365,7 +365,11 @@ done < "$TASKS_FILE"
 # shellcheck disable=SC2206  # word splitting is intentional here
 SOURCES=($(cut -d'|' -f1 "$TASKS_FILE" | sort -u))
 GROUP_COUNT=${#SOURCES[@]}
-dfx::log "BATCH sources=[${SOURCES[*]}] $START..${END:-<per-calendar>}: $UNITS units in $GROUP_COUNT group(s), jobs=$JOBS, config_skips=$CONFIG_SKIPS"
+# --jobs caps parallel source groups, not units within one source (always 1).
+# Report the effective parallelism so a single-source run does not imply 4 workers.
+ACTIVE_JOBS=$JOBS
+[ "$ACTIVE_JOBS" -gt "$GROUP_COUNT" ] && ACTIVE_JOBS=$GROUP_COUNT
+dfx::log "BATCH sources=[${SOURCES[*]}] $START..${END:-<per-calendar>}: $UNITS units in $GROUP_COUNT group(s), jobs=$ACTIVE_JOBS (max=$JOBS), config_skips=$CONFIG_SKIPS"
 [ "$UNITS" -eq 0 ] && { dfx::log "nothing to do"; exit 0; }
 
 # Pacing lives here, after each unit, so it works with AND without the worker.
@@ -567,7 +571,9 @@ fetch_unit_handler() {  # <task_id> <task_line>
       *)         eff_limit_outer="$LIMIT" ;;
     esac
   fi
-  local -a items date_specs
+  # items must be declared (and empty-initialised) before any early return:
+  # set -u would otherwise make a failed expansion cascade into "unbound variable".
+  local -a items=() date_specs
   local unit_date_args unit_date_label
   if [ "$cat" = "hist" ]; then
     # hist: the RANGE is the date dimension. path_dir is
@@ -583,7 +589,14 @@ fetch_unit_handler() {  # <task_id> <task_line>
   # list: the downstream wrapper would then run one symbol-less unit and die
   # with a misleading "Unresolved template placeholder: {symbol}" instead of
   # reporting the real cache/upstream error.
-  local items_tmp="$RESULTS_DIR/.items.$$"
+  # $$ stays the parent shell's PID inside dsh::process::parallel subshells,
+  # so parallel source groups would clobber each other's .items.<pid> file.
+  # mktemp gives every handler invocation its own file.
+  local items_tmp
+  items_tmp="$(mktemp "$RESULTS_DIR/.items.XXXXXX")" || {
+    dfx::log::error "SYMBOLS ${src}/${ftype}: cannot create temporary item list in $RESULTS_DIR"
+    return 1
+  }
   if ! dfx::batch::items "$ftype" "$item_args" "$loop" "$SYMBOLS_SPEC" > "$items_tmp"; then
     dfx::log::error "SYMBOLS ${src}/${ftype}: auto symbol resolution failed (darwin_symbols cache); pass --symbols or repair the symbol cache"
     rm -f "$items_tmp"
