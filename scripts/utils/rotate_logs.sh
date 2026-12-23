@@ -7,6 +7,8 @@
 # recreated empty, so the next day starts with fresh logs at the same paths.
 #
 #   crontab: 5 0 * * * /opt/darwin/scripts/utils/rotate_logs.sh --root /opt/darwin
+#   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
+#                 state into DIR (mutually exclusive with --root)
 #
 # Rotation uses `mv` + recreate, NOT copytruncate: for a live writer the old
 # inode stays intact in the archive and it keeps appending there until it
@@ -41,7 +43,7 @@ LIB_DIR="$SCRIPT_DIR/../lib"
 # shellcheck source=../lib/common.sh
 . "$LIB_DIR/common.sh"
 
-DATE=""; LOG_DIR=""; ROOT=""; DRY_RUN=0
+DATE=""; LOG_DIR=""; ROOT=""; DRY_RUN=0; TEST_DIR=""
 
 usage() {
   # Only the leading comment block is the user-facing help.
@@ -52,10 +54,24 @@ dfx::cli::begin rotate_logs
 dfx::cli::value rotate_logs date --into DATE --help 'Archive date YYYY-MM-DD (default: yesterday)'
 dfx::cli::value rotate_logs log-dir --into LOG_DIR --help 'Log directory'
 dfx::cli::value rotate_logs root --into ROOT --help 'Project root'
+dfx::cli::value rotate_logs test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 dfx::cli::flag  rotate_logs dry-run --into DRY_RUN_FLAG --help 'Print plan, write nothing'
 dfx::cli::finish rotate_logs usage DRY_RUN_FLAG -- "$@" || exit $?
 
-ROOT="$(cd "${ROOT:-$DFX_PROJECT_DIR}" && pwd)"
+# --test DIR (full isolation) and --root are mutually exclusive.
+if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
+  dfx::log::error "--test and --root are mutually exclusive"
+  usage
+  exit 2
+fi
+if [ -n "$TEST_DIR" ]; then
+  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
+  ROOT="$TEST_DIR"
+  dfx::test::export_env "$TEST_DIR"
+else
+  ROOT="$(cd "${ROOT:-$DFX_PROJECT_DIR}" && pwd)"
+fi
+
 dfx::cd_root "$ROOT" || exit 2
 
 # The rotator is infrastructure, not a pipeline unit: emit to stderr only so

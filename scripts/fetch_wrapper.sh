@@ -15,6 +15,8 @@
 # Usage:
 #   fetch_wrapper.sh --source baostock --type stock_daily --date 2026-11-27 \
 #                    [--root DIR] [--overwrite] [--dry-run] [--csv]
+#   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
+#                 state into DIR (mutually exclusive with --root)
 #   fetch_wrapper.sh --source tushare --type stock_hist --symbol 600000.SH \
 #                    --start-date 2026-01-01 --end-date 2026-01-31 [--root DIR]
 #   fetch_wrapper.sh --run data/done/fetch/{src}/{type}/{dk}/done.{fn}.json
@@ -57,7 +59,7 @@ EOF
 }
 
 SOURCE=""; FTYPE=""; DATE=""; SYMBOL=""; START=""; END=""; BOARD=""
-ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; PLAN=""; PLAN_ITEM=""
+ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; PLAN=""; PLAN_ITEM=""; TEST_DIR=""
 
 # --run <done-file>: replay the exact wrapper argv stored in the checkpoint.
 # Handled before dfx::cli so the replayed --source/--type/--date/... are parsed
@@ -112,6 +114,7 @@ dfx::cli::value fetch_wrapper board-code --into BOARD --help 'Board code'
 dfx::cli::value fetch_wrapper start-date --into START --help 'Range start'
 dfx::cli::value fetch_wrapper end-date --into END --help 'Range end'
 dfx::cli::value fetch_wrapper root --into ROOT --help 'Project root'
+dfx::cli::value fetch_wrapper test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 # B1: the batch resolved this (type, date)'s paths once and wrote a plan file;
 # --plan-item selects this unit's row so the python tier is not started here.
 dfx::cli::value fetch_wrapper plan --into PLAN --help 'Batch path plan (TSV)'
@@ -130,7 +133,20 @@ if [ -n "$DATE" ] && { [ -n "$START" ] || [ -n "$END" ]; }; then
   dfx::die "--date and --start-date/--end-date are mutually exclusive" && exit 2
 fi
 
-ROOT="$(cd "${ROOT:-.}" && pwd)"
+# --test DIR (full isolation) and --root are mutually exclusive.
+if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
+  dfx::log::error "--test and --root are mutually exclusive"
+  usage
+  exit 2
+fi
+if [ -n "$TEST_DIR" ]; then
+  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
+  ROOT="$TEST_DIR"
+  dfx::test::export_env "$TEST_DIR"
+else
+  ROOT="$(cd "${ROOT:-.}" && pwd)"
+fi
+
 ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
 # D26: operate from the project root so all relative paths share one base.

@@ -23,6 +23,8 @@
 #   select_batch.sh [--clean-type stk_ohlcv] [--date 20261127,...]
 #                   [--start-date D] [--end-date D]
 #                   [--limit N] [--jobs N] [--root DIR]
+#   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
+#                 state into DIR (mutually exclusive with --root)
 #   select_batch.sh --print-tasks   # print the task list and exit
 #   select_batch.sh --check         # print the diff set (human) and exit
 # Modes:
@@ -52,7 +54,7 @@ trap 'dfx::stats::on_signal TERM' TERM
 
 CLEAN_TYPES=""; DATES_SPEC=""; START_DATE=""; END_DATE=""; LIMIT=""
 JOBS="${DARWIN_FETCHER_JOBS:-4}"
-ROOT=""; ALL=0; DRY_RUN=0; PRINT_TASKS=0; CHECK=0
+ROOT=""; ALL=0; DRY_RUN=0; PRINT_TASKS=0; CHECK=0; TEST_DIR=""
 WORKER=1; NO_WORKER=0; NO_WORKER_FLAG=0
 WORKER_MAX_UNITS="${WORKER_MAX_UNITS:-500}"
 WORKER_MAX_AGE="${WORKER_MAX_AGE:-1800}"
@@ -76,6 +78,7 @@ dfx::cli::value select_batch limit --into LIMIT --help 'Unit cap'
 dfx::cli::value select_batch max-cache-fails --into MAX_CACHE_FAILS --help 'Consecutive slice-cache failures before a ct is skipped (default 5)'
 dfx::cli::value select_batch jobs --into JOBS --help 'Parallel source groups'
 dfx::cli::value select_batch root --into ROOT --help 'Project root'
+dfx::cli::value select_batch test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 dfx::cli::flag  select_batch no-worker --into NO_WORKER_FLAG --help 'Disable the resident python worker'
 dfx::cli::value select_batch worker-handler --into WORKER_HANDLER --help 'Worker handler module:function'
 dfx::cli::value select_batch worker-max-units --into WORKER_MAX_UNITS --help 'Recycle worker after N requests'
@@ -89,7 +92,20 @@ dfx::cli::flag  select_batch no-equivalence-check --into NO_EQUIV_FLAG --help 'S
 dfx::cli::finish select_batch usage NOTIFY_FLAG NO_WORKER_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
 [ "$NO_WORKER" = 1 ] && WORKER=0
 
-ROOT="$(cd "${ROOT:-.}" && pwd)"
+# --test DIR (full isolation) and --root are mutually exclusive.
+if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
+  dfx::log::error "--test and --root are mutually exclusive"
+  usage
+  exit 2
+fi
+if [ -n "$TEST_DIR" ]; then
+  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
+  ROOT="$TEST_DIR"
+  dfx::test::export_env "$TEST_DIR"
+else
+  ROOT="$(cd "${ROOT:-.}" && pwd)"
+fi
+
 # Git Bash hands /d/... paths to Windows Python, which resolves them as
 # D:\d\... -- remap to the native D:/... form (same rule as done.sh).
 ROOT="$(dfx::path::native "$ROOT")"

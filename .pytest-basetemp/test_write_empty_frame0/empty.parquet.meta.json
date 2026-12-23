@@ -1,0 +1,18 @@
+{
+  "schema_version": "1",
+  "run_id": "8c89e56bde924f688b96d3e2850eaf00",
+  "status": "empty",
+  "exit_code": 0,
+  "rows": 0,
+  "columns": [],
+  "params": {},
+  "data_hash": "sha256:f5a4484b831c6f6c5c9e1efc90e5a8126b1c78513b501275b2d145368777f557",
+  "data_size_bytes": 600,
+  "timezone": "Asia/Shanghai",
+  "started_at": "2026-12-23T12:04:28.298240+08:00",
+  "finished_at": "2026-12-23T12:04:28.310239+08:00",
+  "started_at_utc": "2026-12-23T04:04:28.298240Z",
+  "finished_at_utc": "2026-12-23T04:04:28.310239Z",
+  "duration_seconds": 0.011999,
+  "error": ""
+}

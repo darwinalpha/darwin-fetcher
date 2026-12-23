@@ -18,6 +18,8 @@
 # Usage:
 #   clean_wrapper.sh --fetch-done data/done/fetch/{src}/{type}/{dk}/done.{fn}.json \
 #                    [--root DIR] [--overwrite] [--dry-run] [--csv]
+#   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
+#                 state into DIR (mutually exclusive with --root)
 #   clean_wrapper.sh --run data/done/clean/{src}/{type}/{dk}/done.{fn}.json \
 #                    [--root DIR] [--dry-run] [--csv]
 #
@@ -73,7 +75,7 @@ usage: clean_wrapper.sh --fetch-done data/done/fetch/{src}/{type}/{dk}/done.{fn}
 EOF
 }
 
-FETCH_DONE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0
+FETCH_DONE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; TEST_DIR=""
 
 # --run <done-file>: replay this wrapper's own recorded argv. The record stores
 # `--fetch-done <fetch-record>`; we re-exec with it plus --overwrite so the unit
@@ -129,13 +131,27 @@ fi
 dfx::cli::begin clean_wrapper
 dfx::cli::value clean_wrapper fetch-done --into FETCH_DONE --help 'Fetch done record'
 dfx::cli::value clean_wrapper root --into ROOT --help 'Project root'
+dfx::cli::value clean_wrapper test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 dfx::cli::flag  clean_wrapper overwrite --into OVERWRITE_FLAG --help 'Force re-clean'
 dfx::cli::flag  clean_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  clean_wrapper csv --into CSV_FLAG --help 'Write CSV alongside parquet'
 dfx::cli::finish clean_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG -- "$@" || exit $?
 
 [ -n "$FETCH_DONE" ] || { usage; exit 2; }
-ROOT="$(cd "${ROOT:-.}" && pwd)"
+# --test DIR (full isolation) and --root are mutually exclusive.
+if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
+  dfx::log::error "--test and --root are mutually exclusive"
+  usage
+  exit 2
+fi
+if [ -n "$TEST_DIR" ]; then
+  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
+  ROOT="$TEST_DIR"
+  dfx::test::export_env "$TEST_DIR"
+else
+  ROOT="$(cd "${ROOT:-.}" && pwd)"
+fi
+
 ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
 # D26: operate from the project root so all relative paths share one base.

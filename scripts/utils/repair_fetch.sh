@@ -22,6 +22,8 @@
 #
 # Usage:
 #   scripts/utils/repair_fetch.sh [--root DIR] [--apply] [--jobs N]
+#   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
+#                 state into DIR (mutually exclusive with --root)
 #                                 [--source SRC] [--type TYPE]
 #                                 [--max-backfill N] [--max-retry N]
 #                                 [--no-worker] [--dry-run]
@@ -52,7 +54,7 @@ LIB_DIR="$SCRIPT_DIR/../lib"
 # shellcheck source=../lib/worker.sh
 . "$LIB_DIR/worker.sh"
 
-ROOT=""; APPLY_FLAG=""; JOBS="4"; SOURCE=""; FTYPE=""
+ROOT=""; APPLY_FLAG=""; JOBS="4"; SOURCE=""; FTYPE=""; TEST_DIR=""
 MAX_BACKFILL=""; MAX_RETRY=""; NO_WORKER_FLAG=""; DRY_RUN_FLAG=""
 APPLY=0; NO_WORKER=0
 
@@ -62,6 +64,7 @@ usage() {
 
 dfx::cli::begin repair_fetch
 dfx::cli::value repair_fetch root --into ROOT --help 'Project root'
+dfx::cli::value repair_fetch test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 dfx::cli::value repair_fetch jobs --into JOBS --help 'Checker parallel reads (default 4)'
 dfx::cli::value repair_fetch source --into SOURCE --help 'Restrict to source'
 dfx::cli::value repair_fetch type --into FTYPE --help 'Restrict to type'
@@ -72,7 +75,20 @@ dfx::cli::flag  repair_fetch no-worker --into NO_WORKER_FLAG --help 'No resident
 dfx::cli::flag  repair_fetch dry-run --into DRY_RUN_FLAG --help 'Explicit report-only mode'
 dfx::cli::finish repair_fetch usage APPLY_FLAG NO_WORKER_FLAG DRY_RUN_FLAG -- "$@" || exit $?
 
-ROOT="$(cd "${ROOT:-$DFX_PROJECT_DIR}" && pwd)"
+# --test DIR (full isolation) and --root are mutually exclusive.
+if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
+  dfx::log::error "--test and --root are mutually exclusive"
+  usage
+  exit 2
+fi
+if [ -n "$TEST_DIR" ]; then
+  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
+  ROOT="$TEST_DIR"
+  dfx::test::export_env "$TEST_DIR"
+else
+  ROOT="$(cd "${ROOT:-$DFX_PROJECT_DIR}" && pwd)"
+fi
+
 dfx::cd_root "$ROOT" || exit 2
 [ "$APPLY_FLAG" = true ] && APPLY=1
 [ "$NO_WORKER_FLAG" = true ] && NO_WORKER=1

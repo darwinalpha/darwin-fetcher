@@ -61,6 +61,8 @@
 #                      which handler the worker serves (default
 #                      darwin_fetcher.worker:handle; other stages pass theirs)
 #   --root DIR         data root (default .)
+#   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
+#                 state into DIR (mutually exclusive with --root)
 #   --clean            clean each unit via the fetch-done consumer as soon as
 #                      it is fetched (default ON; see below)
 #   --no-clean         fetch only; leave cleaning to clean_batch.sh / a later
@@ -115,7 +117,7 @@ MONTH_SPEC=""; LAST_MONTH=0
 LIMIT=""; LIMIT_OUTER=""; LIMIT_INNER=""
 CALENDAR=""; EXPLICIT_CALENDAR=0
 JOBS="${DARWIN_FETCHER_JOBS:-4}"
-ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; PRINT_TASKS=0
+ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; PRINT_TASKS=0; TEST_DIR=""
 # Clean-as-you-fetch is ON by default (D25 consumer); --no-clean disables it.
 CLEAN=1
 
@@ -182,6 +184,7 @@ dfx::cli::value fetch_batch sleep --into SLEEP_SEC --help 'Pause between units (
 dfx::cli::value fetch_batch max-failures --into MAX_FAILURES --help 'Failures per date before skipping the rest'
 dfx::cli::value fetch_batch proxy --into PROXY --help 'Proxy URL for fetch processes'
 dfx::cli::value fetch_batch root --into ROOT --help 'Data root'
+dfx::cli::value fetch_batch test --into TEST_DIR --help 'Isolated sandbox root (implies --root; full data+run isolation)'
 dfx::cli::flag  fetch_batch clean --into CLEAN_ON --help 'Clean as you fetch (default)'
 dfx::cli::flag  fetch_batch no-clean --into CLEAN_OFF --help 'Fetch only'
 dfx::cli::flag  fetch_batch no-prefilter --into PREFILTER_OFF_FLAG --help 'Do not skip finished symbols'
@@ -286,7 +289,21 @@ if [ -n "$LIMIT" ]; then
     *)            [ -z "$LIMIT_OUTER" ] && LIMIT_OUTER="$LIMIT" ;;
   esac
 fi
-ROOT="$(cd "${ROOT:-.}" && pwd)"
+# --test DIR (full isolation) and --root are mutually exclusive; --test owns
+# both the data root and every run-side path (logs/tmp/queue/locks/worker).
+# Resolve it BEFORE load_paths so the exported sandbox paths are preserved.
+if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
+  dfx::log::error "--test and --root are mutually exclusive"
+  usage
+  exit 2
+fi
+if [ -n "$TEST_DIR" ]; then
+  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
+  ROOT="$TEST_DIR"
+  dfx::test::export_env "$TEST_DIR"
+else
+  ROOT="$(cd "${ROOT:-.}" && pwd)"
+fi
 # Git Bash hands /d/... paths to Windows Python, which reads them as D:\d\....
 ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true

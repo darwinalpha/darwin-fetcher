@@ -1,0 +1,4 @@
+ok
+skip5
+skip6
+fail

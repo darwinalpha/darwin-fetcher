@@ -16,6 +16,8 @@
 # Usage:
 #   select_wrapper.sh --clean-type stk_ohlcv --date 20261127
 #                     [--root DIR] [--overwrite] [--dry-run]
+#   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
+#                 state into DIR (mutually exclusive with --root)
 #
 # Exit codes (python protocol passthrough):
 #   0 ok | 5 skipped (no data for this date) | 6 already fresh |
@@ -61,7 +63,7 @@ usage: select_wrapper.sh --clean-type stk_ohlcv --date 20261127
 EOF
 }
 
-CT=""; DATE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0; NO_EQUIV=0
+CT=""; DATE=""; ROOT=""; OVERWRITE=0; DRY_RUN=0; NO_EQUIV=0; TEST_DIR=""
 
 # --run: replay the argv stored in this wrapper's done record.
 RUN_RECORD=""
@@ -91,13 +93,27 @@ dfx::cli::begin select_wrapper
 dfx::cli::value select_wrapper clean-type --into CT --help 'Clean contract'
 dfx::cli::value select_wrapper date --into DATE --help 'Run date'
 dfx::cli::value select_wrapper root --into ROOT --help 'Project root'
+dfx::cli::value select_wrapper test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 dfx::cli::flag  select_wrapper overwrite --into OVERWRITE_FLAG --help 'Force reselect'
 dfx::cli::flag  select_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::flag  select_wrapper no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)'
 dfx::cli::finish select_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
 
 [ -n "$CT" ] && [ -n "$DATE" ] || { usage; exit 2; }
-ROOT="$(cd "${ROOT:-.}" && pwd)"
+# --test DIR (full isolation) and --root are mutually exclusive.
+if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
+  dfx::log::error "--test and --root are mutually exclusive"
+  usage
+  exit 2
+fi
+if [ -n "$TEST_DIR" ]; then
+  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
+  ROOT="$TEST_DIR"
+  dfx::test::export_env "$TEST_DIR"
+else
+  ROOT="$(cd "${ROOT:-.}" && pwd)"
+fi
+
 ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
 # D26: operate from the project root so all relative paths share one base.

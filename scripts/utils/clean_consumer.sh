@@ -21,6 +21,8 @@
 #
 # Usage:
 #   scripts/utils/clean_consumer.sh --queue DIR [--root DIR] [--csv] [--dry-run] [--max N]
+#   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
+#                 state into DIR (mutually exclusive with --root)
 #
 # Options:
 #   --queue DIR   fetch-done event queue (required; same dir the fetch
@@ -42,7 +44,7 @@ LIB_DIR="$SCRIPT_DIR/../lib"
 # shellcheck source=../lib/worker.sh
 . "$LIB_DIR/worker.sh"
 
-QUEUE=""; ROOT=""; CSV=0; DRY_RUN=0; MAX=""
+QUEUE=""; ROOT=""; CSV=0; DRY_RUN=0; MAX=""; TEST_DIR=""
 
 usage() {
   # Only the leading comment block is the user-facing help; inline comments
@@ -53,13 +55,32 @@ usage() {
 dfx::cli::begin clean_consumer
 dfx::cli::value clean_consumer queue --into QUEUE --help 'Event queue directory'
 dfx::cli::value clean_consumer root --into ROOT --help 'Project root'
+dfx::cli::value clean_consumer test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 dfx::cli::value clean_consumer max --into MAX --help 'Max events to consume'
 dfx::cli::flag  clean_consumer csv --into CSV_FLAG --help 'Write CSV alongside parquet'
 dfx::cli::flag  clean_consumer dry-run --into DRY_RUN_FLAG --help 'No writes'
 dfx::cli::finish clean_consumer usage CSV_FLAG DRY_RUN_FLAG -- "$@" || exit $?
 
 [ -n "$QUEUE" ] || { usage; exit 2; }
-ROOT="$(cd "${ROOT:-.}" && pwd)"
+# --test DIR (full isolation) and --root are mutually exclusive.
+if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
+  dfx::log::error "--test and --root are mutually exclusive"
+  usage
+  exit 2
+fi
+if [ -n "$TEST_DIR" ]; then
+  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
+  ROOT="$TEST_DIR"
+  dfx::test::export_env "$TEST_DIR"
+else
+  ROOT="$(cd "${ROOT:-.}" && pwd)"
+fi
+# In --test mode, default the queue to the sandbox fetch-done spool so a
+# single --test DIR also isolates the event queue (callers may override).
+if [ -n "$TEST_DIR" ] && [ -n "$DFX_EVENT_QUEUE_DIR" ]; then
+  QUEUE="${QUEUE:-$DFX_EVENT_QUEUE_DIR}"
+fi
+
 WRAPPER="$SCRIPT_DIR/../clean_wrapper.sh"
 
 # Business logging: leveled + persisted (DFX_LOG_FILE is inherited when the

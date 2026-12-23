@@ -184,6 +184,72 @@ dfx::path::join() {
   esac
 }
 
+# Validate and resolve a --test DIR sandbox root (full isolation: data + run).
+#
+# Prints the absolute native path on success; prints an error to stderr and
+# returns non-zero on failure. Rules:
+#   - DIR must be given and must not overlap this project checkout (writing
+#     the sandbox inside the project would defeat isolation);
+#   - the sandbox is created on first use (data/ and run/ below it).
+#
+# Callers then set ROOT to the returned path and call dfx::test::export_env
+# BEFORE dfx::config::load_paths so every path (data + run: logs, tmp, queue,
+# locks, worker) lands under DIR.
+dfx::test::root() {  # <dir>
+  local dir="${1:-}"
+  if [ -z "$dir" ]; then
+    dfx::log::error "--test needs a directory, e.g. --test /tmp/test"
+    return 2
+  fi
+  mkdir -p "$dir" 2>/dev/null || {
+    dfx::log::error "--test: cannot create directory: $dir"
+    return 2
+  }
+  dir="$(cd "$dir" && pwd)" || return 2
+  dir="$(dfx::path::native "$dir")"
+  # Refuse a sandbox inside the project checkout (production root or repo).
+  local proj proj_posix dir_posix
+  proj="$(dfx::path::native "${DFX_PROJECT_DIR:-}")"
+  proj_posix="$(dfx::path::posix "$proj")"
+  dir_posix="$(dfx::path::posix "$dir")"
+  case "$dir_posix" in
+    "$proj_posix"|"$proj_posix"/*)
+      dfx::log::error "--test: refusing to use a directory inside the project root ($dir); pick a path outside ${DFX_PROJECT_DIR}"
+      return 2
+      ;;
+  esac
+  printf '%s\n' "$dir"
+}
+
+# Export the derived path env vars for a --test sandbox rooted at <dir>.
+# Sets DFX_DATA_DIR + DFX_RUN_DIR and every path derived from them so the
+# subsequent dfx::config::load_paths keeps them (it preserves pre-exported
+# values). Must run AFTER common.sh is sourced and BEFORE load_paths.
+dfx::test::export_env() {  # <dir>
+  local dir="${1//\\//}"
+  export DFX_TEST_SANDBOX_DIR="$dir"
+  export DFX_DATA_DIR="$dir/data"
+  export DFX_DONE_ROOT="$dir/data/done"
+  export DFX_RUN_DIR="$dir/run"
+  export DFX_RUN_TMP="$dir/run/tmp"
+  export DFX_LOG_DIR="$dir/run/logs"
+  export DFX_EVENT_QUEUE_DIR="$dir/run/queue/fetch-done"
+  export DFX_LOCK_DIR="$dir/run/locks"
+  export DFX_WORKER_DIR="$dir/run/worker"
+  export DFX_FETCH_BASE_DIR="$dir/data/raw"
+  export DFX_DONE_DIR="$dir/data/done/fetch"
+  export DFX_CLEAN_BASE_DIR="$dir/data/clean"
+  export DFX_CLEAN_DONE_DIR="$dir/data/done/clean"
+  export DFX_SELECT_BASE_DIR="$dir/data/select"
+  export DFX_SELECT_DONE_DIR="$dir/data/done/select"
+  export DFX_CACHE_BASE_DIR="$dir/data/cache"
+  export DFX_DERIVE_DONE_DIR="$dir/data/done/derive"
+  export CLEAN_BASE_DIR="$dir/data/clean"
+  export CACHE_BASE_DIR="$dir/data/cache"
+  # A prior run's log-file pin must not leak into the sandbox sink.
+  unset DFX_LOG_FILE DARWIN_SH_LOG_FILE DARWIN_SH_LOG_DIR 2>/dev/null || true
+}
+
 # Enter the project root so every relative path in the pipeline resolves from
 # the same base (D26). Idempotent: repeated calls are a no-op. Only entry
 # scripts call this -- libraries must never change the caller's cwd.

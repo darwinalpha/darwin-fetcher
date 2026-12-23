@@ -1,0 +1,21 @@
+{
+  "schema_version": "1",
+  "run_id": "f6ef164f685a4ca6989afe1a76b6af4c",
+  "status": "failed",
+  "exit_code": 3,
+  "rows": 0,
+  "columns": [],
+  "params": {
+    "source": "tushare",
+    "type": "stock_daily"
+  },
+  "data_hash": "",
+  "data_size_bytes": 0,
+  "timezone": "Asia/Shanghai",
+  "started_at": "2026-12-23T12:04:29.482667+08:00",
+  "finished_at": "2026-12-23T12:04:29.482667+08:00",
+  "started_at_utc": "2026-12-23T04:04:29.482667Z",
+  "finished_at_utc": "2026-12-23T04:04:29.482667Z",
+  "duration_seconds": 0.0,
+  "error": "network down"
+}
