@@ -238,3 +238,6 @@ run/
 
 # legacy log location (kept ignored for old checkouts and fixtures)
 logs/
+
+# pytest fixed basetemp (local scratch)
+.pytest-basetemp/
