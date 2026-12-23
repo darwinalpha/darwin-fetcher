@@ -3486,3 +3486,30 @@ Windows 默认 `%TEMP%` 会在清理阶段触发宿主 safe-delete 阈值；集�
 > 当前状态以本节为准。**注意 §16.6 的基线表为精修中途记录**，本轮验证（2026-12-10）：
 > `pytest -m "not live"` 全量 **543 passed / 0 failed**；live 冒烟单独跑 **1 passed**
 > （含 live 的一次合并运行曾因外部网络卡顿中止，非代码问题）；合计 544 项全通过。
+
+---
+
+## 18. 移除 B1 路径计划复用（2026-12-23）
+
+**动机**：§14.15 引入 B1 时，wrapper 每单元都要冷启动一次 `darwin-fetch --resolve-paths`
+（实测 546 ms），所以 batch 把整组已解析的 TSV 写成临时 plan 文件、逐单元传
+`--plan / --plan-item` 让 wrapper 用 `awk` 查行复用。此后 §14.20 引入常驻 worker 且
+默认开启：`fetch_wrapper.sh` 的 resolve 改为向热 Python 进程发请求，
+`dsh::worker::request` 是纯 bash 文件通信（Linux 10 ms / Git Bash ~0.15 s），
+不再启动 Python。B1 省下的开销已被 worker 覆盖，自身反而多一次 `awk` 子进程、
+临时 plan 文件生命周期，并让 `done.json` 的 `cmd` 留下批次结束后即失效的临时绝对路径。
+
+**变更**：
+- `scripts/fetch_wrapper.sh`：移除 `PLAN` / `PLAN_ITEM` 变量、CLI 选项与 `PLAN_ROW` 查行分支；
+  resolve 统一走「常驻 worker 请求 → worker 不可用时 one-shot `--resolve-paths`」。
+- `scripts/fetch_batch.sh`：移除 `UNIT_PLAN` 推导与 `--plan` / `--plan-item` 传参；
+  `symbol_val` 仅用于补全 `task_id`。
+- `scripts/lib/batch.sh`：移除 `dfx::batch::plan_path` 与 `pending_items` 的 plan TSV 写入；
+  B5 预过滤的一次性批量 `--resolve-paths --items-stdin` 保持不变。
+- 测试：删除 `test_plan_row_skips_the_resolve_process`，
+  `test_loop_units_reuse_the_batch_plan` 改写为
+  `test_prefilter_batches_resolve_and_wrappers_resolve_each_unit`
+  （断言预过滤 1 次批量解析 + 无 worker 时每单元各自解析）。
+
+> §14.15 的 B1 条目与 `docs/perf-audit-2026-12.cn.md` 为当时测量与方案记录，保留原文；
+> 当前路径解析以本节为准。

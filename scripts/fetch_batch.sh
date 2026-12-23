@@ -97,7 +97,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/batch.sh
 . "$SCRIPT_DIR/lib/batch.sh"
 # shellcheck source=lib/done.sh
-. "$SCRIPT_DIR/lib/done.sh"   # checkpoint paths + commit_unit (B5/B1 batch tiers)
+. "$SCRIPT_DIR/lib/done.sh"   # checkpoint paths + commit_unit (B5 batch tier)
 # shellcheck source=lib/events.sh
 . "$SCRIPT_DIR/lib/events.sh" # commit_unit emits the fetch-done event (D25)
 # shellcheck source=lib/worker.sh
@@ -400,18 +400,12 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
   [ "$OVERWRITE" -eq 1 ] && extra_args+=(--overwrite)
   [ "$CSV" -eq 1 ] && extra_args+=(--csv)
   [ "$DRY_RUN" -eq 1 ] && extra_args+=(--dry-run)
-  # B1: hand the wrapper its already-resolved row (item units only -- a
-  # cross-section unit has no plan row and resolves itself).
-  local symbol_val="" plan_file="" prev_a=""
+  local symbol_val="" prev_a=""
   for a in "$@"; do
     [ "$prev_a" = "--symbol" ] && symbol_val="$a"
     prev_a="$a"
   done
   [ -n "$symbol_val" ] && task_id="${task_id}@${symbol_val}"
-  if [ -n "$symbol_val" ] && [ -n "${UNIT_PLAN:-}" ] && [ -s "$UNIT_PLAN" ]; then
-    plan_file="$UNIT_PLAN"
-    extra_args+=(--plan "$plan_file" --plan-item "$symbol_val")
-  fi
   # Word splitting is intended for $date_args ("--date D" or the two range
   # flags); it is built from ISO dates, never from user text.
   # shellcheck disable=SC2086
@@ -627,10 +621,6 @@ fetch_unit_handler() {  # <task_id> <task_line>
           dfx::batch::pending_items "$ROOT" "$OVERWRITE" "$src" "$ftype" \
             "$unit_date_args" "$unit_date_label" "${items[@]}"
         )
-      fi
-      UNIT_PLAN=""
-      if [ -n "${RESULTS_DIR:-}" ] && [ -f "$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$unit_date_label")" ]; then
-        UNIT_PLAN="$(dfx::batch::plan_path "$RESULTS_DIR" "$src" "$ftype" "$unit_date_label")"
       fi
       for item in "${run_items[@]:-}"; do
         [ -n "$item" ] || continue

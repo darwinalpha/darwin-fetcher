@@ -60,7 +60,7 @@ EOF
 }
 
 SOURCE=""; FTYPE=""; DATE=""; SYMBOL=""; START=""; END=""; BOARD=""
-ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; PLAN=""; PLAN_ITEM=""; TEST_DIR=""
+ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; TEST_DIR=""
 
 # --run <done-file>: replay the exact wrapper argv stored in the checkpoint.
 # Handled before dfx::cli so the replayed --source/--type/--date/... are parsed
@@ -115,10 +115,6 @@ dfx::cli::value fetch_wrapper symbol --into SYMBOL --help 'Instrument symbol'
 dfx::cli::value fetch_wrapper board-code --into BOARD --help 'Board code'
 dfx::cli::value fetch_wrapper start-date --into START --help 'Range start'
 dfx::cli::value fetch_wrapper end-date --into END --help 'Range end'
-# B1: the batch resolved this (type, date)'s paths once and wrote a plan file;
-# --plan-item selects this unit's row so the python tier is not started here.
-dfx::cli::value fetch_wrapper plan --into PLAN --help 'Batch path plan (TSV)'
-dfx::cli::value fetch_wrapper plan-item --into PLAN_ITEM --help 'Row key inside --plan'
 dfx::cli::finish fetch_wrapper usage -- "$@" || exit $?
 
 if [ -z "$SOURCE" ] || [ -z "$FTYPE" ]; then
@@ -184,36 +180,24 @@ worker_payload() {  # <op>
     "$OVERWRITE" "$CSV" "$DRY_RUN"
 }
 
-# B1: reuse the batch's resolve. --resolve-paths costs ~0.5s (interpreter +
-# config) per unit; the batch already ran it once for the whole item list, so a
-# loop run reads its own row instead of starting python again. Any mismatch
-# (no plan, missing row) falls back to resolving here.
-PLAN_ROW=""
-if [ -n "$PLAN" ] && [ -f "$PLAN" ] && [ -n "$PLAN_ITEM" ]; then
-  PLAN_ROW="$(awk -F'\t' -v k="$PLAN_ITEM" '$1 == k { print; exit }' "$PLAN" 2>/dev/null)"
-fi
-if [ -n "$PLAN_ROW" ]; then
-  IFS=$'\t' read -r _plan_item DATA_REL MANIFEST_REL DATE_KEY FILENAME DATEX RESOLVED_DATE <<< "$PLAN_ROW"
-else
-  resolved=""
-  if [ "$WORKER_READY" -eq 1 ]; then
-    if ! dsh::worker::request "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" \
-        --payload "$(worker_payload resolve)" --timeout "${DFX_WORKER_TIMEOUT:-120}" \
-        --into resolved; then
-      # A worker that cannot answer must not fail the unit: degrade loudly and
-      # let the one-shot path below do the work.
-      dfx::log::warn "WORKER ${UNIT_TAG}: resolve request failed, falling back"
-      WORKER_READY=0
-    fi
+resolved=""
+if [ "$WORKER_READY" -eq 1 ]; then
+  if ! dsh::worker::request "$DFX_WORKER_NAME" --dir "$DFX_WORKER_DIR" \
+      --payload "$(worker_payload resolve)" --timeout "${DFX_WORKER_TIMEOUT:-120}" \
+      --into resolved; then
+    # A worker that cannot answer must not fail the unit: degrade loudly and
+    # let the one-shot path below do the work.
+    dfx::log::warn "WORKER ${UNIT_TAG}: resolve request failed, falling back"
+    WORKER_READY=0
   fi
-  if [ "$WORKER_READY" -eq 0 ]; then
-    if ! resolved=$($DARWIN_FETCHER_BIN "${resolve_args[@]}" 2>/dev/null); then
-      echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"
-      exit 2
-    fi
-  fi
-  IFS=$'\t' read -r DATA_REL MANIFEST_REL DATE_KEY FILENAME DATEX RESOLVED_DATE <<< "$resolved"
 fi
+if [ "$WORKER_READY" -eq 0 ]; then
+  if ! resolved=$($DARWIN_FETCHER_BIN "${resolve_args[@]}" 2>/dev/null); then
+    echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"
+    exit 2
+  fi
+fi
+IFS=$'\t' read -r DATA_REL MANIFEST_REL DATE_KEY FILENAME DATEX RESOLVED_DATE <<< "$resolved"
 [ -n "$DATE_KEY" ] || { echo -e "WRAPPER_RESULT\t2\tnone\t${UNIT_TAG}"; exit 2; }
 
 # Pin the run day for the fetching process. Types whose path is keyed by
