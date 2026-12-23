@@ -112,3 +112,45 @@ def test_sigint_does_not_flood_temp_dir_errors(tmp_path: Path, stub: Path) -> No
     finally:
         import shutil
         shutil.rmtree(sandbox, ignore_errors=True)
+
+
+def test_auto_symbol_failure_fails_fast_with_clear_error(stub: Path) -> None:
+    """A broken darwin_symbols cache must not dispatch a symbol-less unit.
+
+    When ``get_symbols`` raises (e.g. SymbolsSchemaError on duplicate keys),
+    the batch used to silently expand to zero items and then report a
+    misleading ``Unresolved template placeholder: {symbol}`` from the worker.
+    It must instead abort that row with a clear symbol-cache error.
+    """
+    sandbox = Path(tempfile.mkdtemp(prefix="dfx-symfail-"))
+    try:
+        py_stub = sandbox / "py_symfail.sh"
+        py_stub.write_text(
+            "#!/usr/bin/env bash\n"
+            'src="$(cat)"\n'
+            'if [[ "$src" == *"get_symbols"* ]]; then\n'
+            '  echo "SymbolsCacheError: refresh failed and no usable cache exists" >&2\n'
+            "  exit 1\n"
+            "fi\n"
+            'f="$(mktemp)"\n'
+            'printf "%s\\n" "$src" > "$f"\n'
+            'exec "$REAL_PY" "$@" < "$f"\n',
+            encoding="utf-8", newline="\n",
+        )
+        py_stub.chmod(0o755)
+        e = _env(stub)
+        e["REAL_PY"] = Path(sys.executable).as_posix()
+        e["DARWIN_FETCHER_PYTHON"] = py_stub.as_posix()
+        r = subprocess.run(
+            ["bash", BATCH.as_posix(), "--test", sandbox.as_posix(),
+             "--source", "baostock", "--types", "stock_hist_5m",
+             "--last-month", "--limit", "1",
+             "--no-worker", "--no-clean", "--sleep", "0"],
+            env=e, cwd=REPO, capture_output=True, text=True, timeout=120,
+        )
+        assert r.returncode != 0, r.stderr
+        assert "auto symbol resolution failed" in r.stderr, r.stderr[-1500:]
+        assert "Unresolved template placeholder" not in r.stderr, r.stderr[-1500:]
+    finally:
+        import shutil
+        shutil.rmtree(sandbox, ignore_errors=True)

@@ -579,7 +579,24 @@ fetch_unit_handler() {  # <task_id> <task_line>
   else
     mapfile -t date_specs < <(fetch_expand_dates "$date_args" "$ftype" "$exchange")
   fi
-  mapfile -t items < <(dfx::batch::items "$ftype" "$item_args" "$loop" "$SYMBOLS_SPEC")
+  # A failing auto symbol provider must NOT silently expand to an empty item
+  # list: the downstream wrapper would then run one symbol-less unit and die
+  # with a misleading "Unresolved template placeholder: {symbol}" instead of
+  # reporting the real cache/upstream error.
+  local items_tmp="$RESULTS_DIR/.items.$$"
+  if ! dfx::batch::items "$ftype" "$item_args" "$loop" "$SYMBOLS_SPEC" > "$items_tmp"; then
+    dfx::log::error "SYMBOLS ${src}/${ftype}: auto symbol resolution failed (darwin_symbols cache); pass --symbols or repair the symbol cache"
+    rm -f "$items_tmp"
+    # Report through the normal aggregation channel so the batch exits non-zero
+    # and operators see the real cause instead of a silent total=0 success.
+    if [ -d "$RESULTS_DIR" ]; then
+      printf 'WRAPPER_RESULT\t1\tfail.\t%s/%s@symbol-resolve\n' "$src" "$ftype" \
+        >> "$RESULTS_DIR/$src.agg"
+    fi
+    return 1
+  fi
+  mapfile -t items < "$items_tmp"
+  rm -f "$items_tmp"
 
   local spec
   for spec in "${date_specs[@]:-}"; do
