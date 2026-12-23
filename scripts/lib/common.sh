@@ -29,8 +29,20 @@ DFX_RUN_DIR="${DFX_RUN_DIR:-$DFX_PROJECT_DIR/run}"
 DFX_RUN_TMP="${DFX_RUN_DIR}/tmp"
 export DFX_RUN_DIR DFX_RUN_TMP
 
-# Python interpreter used by the pipeline. Override with DARWIN_FETCHER_PYTHON.
-DFX_PYTHON="${DARWIN_FETCHER_PYTHON:-python}"
+# Python interpreter used by the pipeline. Explicit DARWIN_FETCHER_PYTHON wins;
+# otherwise prefer the project's own venv (derived from DFX_PROJECT_DIR, which
+# is itself derived from this script's path) so a checkout works out of the box
+# with no PATH/venv activation. Containers without a .venv fall back to the
+# interpreter on PATH (where darwin-fetcher is installed globally).
+if [ -n "${DARWIN_FETCHER_PYTHON:-}" ]; then
+  DFX_PYTHON="$DARWIN_FETCHER_PYTHON"
+elif [ -x "$DFX_PROJECT_DIR/.venv/bin/python" ]; then
+  DFX_PYTHON="$DFX_PROJECT_DIR/.venv/bin/python"
+elif [ -x "$DFX_PROJECT_DIR/.venv/Scripts/python.exe" ]; then
+  DFX_PYTHON="$DFX_PROJECT_DIR/.venv/Scripts/python.exe"
+else
+  DFX_PYTHON="python"
+fi
 
 # Business-logging defaults. darwin-fetcher is application code, so it keeps a
 # leveled log that is also persisted to disk (see dfx::log::init below).

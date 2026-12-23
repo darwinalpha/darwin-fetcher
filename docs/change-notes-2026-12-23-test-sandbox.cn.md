@@ -75,3 +75,4 @@ scripts/utils/repair_fetch.sh --test /tmp/test ...
 - `--test` 会消耗真实 API 额度（除非 stub），建议配合 `--limit` / `--date` 小范围试跑。
 - DIR 建议放在 `/tmp` 等项目外路径；不要把 sandbox 建在项目目录内。
 - 不要把 `--root` 与 `--test` 同时传给同一个脚本；内部 wrapper 由 batch 自动传 `--root`，无需手动加。
+- **测试命令零外部环境变量**：`DFX_PROJECT_DIR` 由脚本路径推算，Python 解释器优先自动探测项目 `.venv`（`bin/python` 或 `Scripts/python.exe`），生产容器无 `.venv` 时退回 PATH。因此 `--test DIR` 独自完成全部隔离，不需要在外部设置 `PATH`、`DFX_RUN_DIR` 或 `DARWIN_FETCHER_PYTHON`。显式设置 `DARWIN_FETCHER_PYTHON` 仍优先（容器里指向系统 Python 的场景）。
