@@ -105,8 +105,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/stats.sh"
 # Interrupt/terminate must still reach the operator (a killed cron run that
 # says nothing is indistinguishable from a silent failure).
-trap 'dfx::worker::stop_stage; dfx::stats::on_signal INT' INT
-trap 'dfx::worker::stop_stage; dfx::stats::on_signal TERM' TERM
+# Stop background source groups BEFORE the EXIT trap removes RESULTS_DIR:
+# otherwise an in-flight fetch_unit_handler keeps writing into a deleted temp
+# dir and floods stderr with "No such file or directory".
+dfx::batch::stop_bg() {
+  local pid="" had=0
+  for pid in $(jobs -pr); do
+    had=1
+    kill "$pid" 2>/dev/null || true
+  done
+  [ "$had" -eq 1 ] && wait 2>/dev/null || true
+}
+trap 'dfx::batch::stop_bg; dfx::worker::stop_stage; dfx::stats::on_signal INT' INT
+trap 'dfx::batch::stop_bg; dfx::worker::stop_stage; dfx::stats::on_signal TERM' TERM
 # shellcheck source=lib/notify.sh
 . "$SCRIPT_DIR/lib/notify.sh"
 
@@ -281,14 +292,11 @@ else
   [ -n "$START" ] || { usage; exit 2; }
 fi
 
-# --limit maps to the primary dimension per cat (§11.24), unless the explicit
-# outer/inner limit is given (old-fetch cli_resolve_limits: explicit wins).
-if [ -n "$LIMIT" ]; then
-  case "$CAT_SPEC" in
-    *hist*|*meta*) [ -z "$LIMIT_INNER" ] && LIMIT_INNER="$LIMIT" ;;
-    *)            [ -z "$LIMIT_OUTER" ] && LIMIT_OUTER="$LIMIT" ;;
-  esac
-fi
+# --limit maps to the primary dimension per task row's cat (§11.24), resolved
+# in fetch_unit_handler where the row's actual cat is known. Mapping here from
+# CAT_SPEC alone was wrong for `--types stock_hist_5m --limit 1` (no --cat:
+# CAT_SPEC is empty, so it became LIMIT_OUTER=1, which cannot cap a hist row's
+# symbol/inner loop). Explicit --limit-outer / --limit-inner still win there.
 # --test DIR (full isolation) and --root are mutually exclusive; --test owns
 # both the data root and every run-side path (logs/tmp/queue/locks/worker).
 # Resolve it BEFORE load_paths so the exported sandbox paths are preserved.
@@ -334,7 +342,7 @@ export CLEAN
 # ---- 1. pure expansion (stdout: source|cat|type|date_args|item_args|exchange|loop) ----
 TASKS_FILE="$(mktemp)"
 RESULTS_DIR="$(mktemp -d)"
-trap 'rm -f "$TASKS_FILE"; rm -rf "$RESULTS_DIR"' EXIT
+trap 'dfx::batch::stop_bg; dfx::worker::stop_stage; rm -f "$TASKS_FILE"; rm -rf "$RESULTS_DIR"' EXIT
 
 dfx::batch::expand \
   "$SOURCE_SPEC" "$NO_SOURCE" "$TYPES_SPEC" "$NO_TYPES" \
@@ -405,6 +413,10 @@ export TYPE_INTERVAL_FILE
 # at expansion time: limit_outer caps dates-with-work, limit_inner caps items
 # per date. Exit code classification is left to worker_run.
 fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
+  # On SIGINT/TERM the EXIT trap may remove RESULTS_DIR while an in-flight
+  # worker_run sub-job is still dispatching; bail out quietly instead of
+  # emitting a cascade of "No such file or directory" errors.
+  [ -d "$RESULTS_DIR" ] || return 130
   local src="$1" ftype="$2" label="$3" date_args="$4"; shift 4
   # The date dimension is either one day (--date D) or one range
   # (--start-date S --end-date E, hist). It is passed in rather than parsed
@@ -437,6 +449,14 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
   bash "$WRAPPER" --source "$src" --type "$ftype" --root "$ROOT" \
     "${extra_args[@]}" $date_args "$@" > "$out" 2>&1
   local rc=$?
+
+  # Surface per-unit progress to stderr (never stdout, so --print-tasks and
+  # task expansion stay pure). The wrapper already writes leveled [INFO] lines
+  # into $out; forward everything except the machine-readable WRAPPER_RESULT
+  # row, which is consumed below for aggregation.
+  if [ -f "$out" ]; then
+    grep -av '^WRAPPER_RESULT' "$out" >&2 || true
+  fi
 
   # Append the wrapper's WRAPPER_RESULT line; a unit that crashed without
   # emitting one (signal / hard error) still surfaces as a synthetic record
@@ -529,6 +549,7 @@ fetch_expand_dates() {  # <date_args> <ftype> <exchange>
 #
 # Echoes "<units> <failures>" for the caller's counters.
 fetch_unit_handler() {  # <task_id> <task_line>
+  [ -d "$RESULTS_DIR" ] || return 130
   local task_id="$1" line="$2"
   # Row: source|cat|type|date_args|item_args|exchange|loop. The loop name
   # rides the row, so item expansion never re-reads the adapter config.
@@ -536,6 +557,16 @@ fetch_unit_handler() {  # <task_id> <task_line>
   IFS='|' read -r src cat ftype date_args item_args exchange loop _source_enabled <<< "$line"
 
   local outer_cnt=0 date_hit inner_cnt fail_cnt item rc
+  # --limit maps to the primary dimension of this row's cat: hist/meta -> items
+  # per date (inner), others -> dates with work (outer). Explicit --limit-inner
+  # / --limit-outer always win (old-fetch cli_resolve_limits).
+  local eff_limit_inner="${LIMIT_INNER:-}" eff_limit_outer="${LIMIT_OUTER:-}"
+  if [ -n "${LIMIT:-}" ] && [ -z "$eff_limit_inner" ] && [ -z "$eff_limit_outer" ]; then
+    case "$cat" in
+      hist|meta) eff_limit_inner="$LIMIT" ;;
+      *)         eff_limit_outer="$LIMIT" ;;
+    esac
+  fi
   local -a items date_specs
   local unit_date_args unit_date_label
   if [ "$cat" = "hist" ]; then
@@ -619,7 +650,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
             [ "$rc" -ne 0 ] && fail_cnt=$((fail_cnt + 1))
             ;;
         esac
-        if [ -n "$LIMIT_INNER" ] && [ "$inner_cnt" -ge "$LIMIT_INNER" ]; then
+        if [ -n "$eff_limit_inner" ] && [ "$inner_cnt" -ge "$eff_limit_inner" ]; then
           break
         fi
         # --max-failures: stop burning this date's remaining symbols once the
@@ -666,7 +697,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
         --max "$((inner_cnt + 1))" \
         >"$RESULTS_DIR/$src.clean.${unit_date_label//[^0-9A-Za-z]/_}.log" 2>&1 || true
     fi
-    if [ -n "$LIMIT_OUTER" ] && [ "$outer_cnt" -ge "$LIMIT_OUTER" ]; then
+    if [ -n "$eff_limit_outer" ] && [ "$outer_cnt" -ge "$eff_limit_outer" ]; then
       break
     fi
   done
