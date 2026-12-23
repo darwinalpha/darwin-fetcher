@@ -456,7 +456,7 @@ class TestWrapper:
         locker.write_text("#!/usr/bin/env bash\nexit 7\n", encoding="utf-8", newline="\n")
         locker.chmod(0o755)
         env["DFX_LOCK_ACQUIRE"] = locker.as_posix()
-        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        r = run(self.WRAPPER, "--debug", *self.wrapper_args(root, "2026-11-27"), env=env)
         assert r.returncode == 8, r.stderr + r.stdout
         assert "WRAPPER_RESULT\t8\tprocessed\tbaostock/stock_daily@2026-11-27" in r.stdout
         assert "LOCKED baostock/stock_daily@2026-11-27" in r.stderr
@@ -582,7 +582,7 @@ class TestWrapper:
             json.dumps({"status": "success", "rows": 99}), encoding="utf-8"
         )
         env["STUB_EXIT"] = "6"
-        r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
+        r = run(self.WRAPPER, "--debug", *self.wrapper_args(root, "2026-11-27"), env=env)
         assert r.returncode == 0, r.stderr
         assert "BACKFILL" in r.stderr
         done = root / "data/done/fetch/baostock/stock_daily/20261127/done.20261127.json"
@@ -759,7 +759,7 @@ class TestBatch:
         base.mkdir(parents=True)
         (base / "done.AAA.json").write_text("{}", encoding="utf-8")
         r = run(
-            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            self.BATCH, "--debug", "--source", "baostock", "--types", "stock_index_single",
             "--date", "2026-12-04", "--symbols", "AAA,BBB",
             "--root", root.as_posix(), "--no-clean", env=env,
         )
@@ -780,7 +780,7 @@ class TestBatch:
         base.mkdir(parents=True)
         (base / "done.AAA.json").write_text("{}", encoding="utf-8")
         r = run(
-            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            self.BATCH, "--debug", "--source", "baostock", "--types", "stock_index_single",
             "--date", "2026-12-04", "--symbols", "AAA,BBB",
             "--root", root.as_posix(), "--no-clean", "--no-prefilter", env=env,
         )
@@ -796,7 +796,7 @@ class TestBatch:
         """One pacing layer: SDK does not sleep, batch inherits interval=6s."""
         root = tmp_path / "root"; root.mkdir()
         r = run(
-            self.BATCH, "--source", "baostock", "--types", "stock_hist",
+            self.BATCH, "--debug", "--source", "baostock", "--types", "stock_hist",
             "--date", "2026-11-27", "--symbols", "AAA",
             "--root", root.as_posix(), env=env, sleep_sec=None,
         )
@@ -835,7 +835,7 @@ class TestBatch:
         root = tmp_path / "root"; root.mkdir()
         # 2026-11-28 is a Saturday.
         args = [
-            self.BATCH, "--source", "baostock", "--types", "stock_index_single",
+            self.BATCH, "--debug", "--source", "baostock", "--types", "stock_index_single",
             "--date", "2026-11-28", "--symbols", "AAA",
             "--root", root.as_posix(), "--no-clean",
         ]
@@ -955,7 +955,7 @@ class TestBatch:
         """
         root = tmp_path / "root"; root.mkdir()
         r = run(
-            self.BATCH,
+            self.BATCH, "--debug",
             "--source", "baostock", "--types", "stock_hist",
             "--start-date", "2026-12-01", "--end-date", "2026-12-04",
             "--symbols", "600000.SH,000001.SZ",
@@ -1034,7 +1034,7 @@ class TestBatch:
         """old-fetch semantics: --source + --types together opt a disabled type in."""
         root = tmp_path / "root"; root.mkdir()
         r = run(
-            self.BATCH,
+            self.BATCH, "--debug",
             "--source", "tickflow", "--types", "stock_hist_1m",
             "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--symbols", "00700.HK", "--print-tasks", "--root", root.as_posix(),
@@ -1047,7 +1047,7 @@ class TestBatch:
     def test_batch_skips_disabled_type_without_explicit_source(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
         r = run(
-            self.BATCH,
+            self.BATCH, "--debug",
             "--types", "stock_hist_1m",
             "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--symbols", "00700.HK", "--root", root.as_posix(),
@@ -1060,7 +1060,7 @@ class TestBatch:
     def test_batch_skips_disabled_type_without_explicit_types(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
         r = run(
-            self.BATCH,
+            self.BATCH, "--debug",
             "--source", "tickflow", "--cat", "hist",
             "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--symbols", "00700.HK", "--root", root.as_posix(),
@@ -1391,7 +1391,7 @@ class TestExpandConfigValidation:
         # SKIP-TYPE instead of expanding into failing wrapper calls.
         root = tmp_path / "root"; root.mkdir()
         r = run(
-            SCRIPTS / "fetch_batch.sh",
+            SCRIPTS / "fetch_batch.sh", "--debug",
             "--source", "ftshare", "--types", "stock_em_board_members_meta",
             "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--root", root.as_posix(), "--print-tasks",
@@ -1408,7 +1408,7 @@ class TestExpandConfigValidation:
         # item slot; the executor expands items at run time. No SKIP.
         root = tmp_path / "root"; root.mkdir()
         r = run(
-            SCRIPTS / "fetch_batch.sh",
+            SCRIPTS / "fetch_batch.sh", "--debug",
             "--source", "baostock", "--types", "stock_index_single",
             "--symbols", "000001.SH",
             "--start-date", "2026-11-27", "--end-date", "2026-11-27",
@@ -1656,7 +1656,7 @@ class TestRotateLogs:
         dest.mkdir(parents=True)
         (dest / "manual.txt").write_text("manual rotate\n", encoding="utf-8")
 
-        r = run(self.SCRIPT, "--date", self.DATE, "--log-dir", logs.as_posix(),
+        r = run(self.SCRIPT, "--debug", "--date", self.DATE, "--log-dir", logs.as_posix(),
                 "--root", tmp_path.as_posix(), env=env)
         assert r.returncode == 0, r.stderr
         assert (logs / "fetch.log").read_text(encoding="utf-8") == "today\n"
@@ -2170,7 +2170,7 @@ class TestLogging:
     def test_wrapper_persists_unit_log(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
         r = run(
-            SCRIPTS / "fetch_wrapper.sh",
+            SCRIPTS / "fetch_wrapper.sh", "--debug",
             "--source", "baostock", "--type", "stock_daily", "--date", "2026-11-27",
             "--root", root.as_posix(), env=env,
         )

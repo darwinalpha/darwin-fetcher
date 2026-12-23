@@ -251,7 +251,7 @@ LOCK_RC=0
 dfx::lock::acquire_unit "$ROOT" fetch "$LOCK_NAME" || LOCK_RC=$?
 if [ "$LOCK_RC" -ne 0 ]; then
   if [ "$LOCK_RC" -eq 8 ]; then
-    dfx::log "LOCKED ${UNIT_TAG}: another process owns this unit"
+    dfx::log::debug "LOCKED ${UNIT_TAG}: another process owns this unit"
     echo -e "WRAPPER_RESULT\t8\tprocessed\t${UNIT_TAG}"
     exit 8
   fi
@@ -264,7 +264,7 @@ fi
 if [ "$OVERWRITE" -eq 1 ]; then
   dfx::done::clear "$DONE_BASE" "$FILENAME"
 elif dfx::done::is_processed "$DONE_BASE" "$FILENAME" "$MANIFEST_ABS"; then
-  dfx::log "SKIP ${UNIT_TAG}: checkpoint exists"
+  dfx::log::debug "SKIP ${UNIT_TAG}: checkpoint exists"
   echo -e "WRAPPER_RESULT\t6\tprocessed\t${UNIT_TAG}"
   exit 6
 fi
@@ -281,7 +281,7 @@ fetch_args=(--source "$SOURCE" --type "$FTYPE" --root "$ROOT")
 [ "$CSV" -eq 1 ]       && fetch_args+=(--csv)
 
 STARTED_AT="$(dfx::now_iso)"
-dfx::log "RUN ${UNIT_TAG}"
+dfx::log::debug "RUN ${UNIT_TAG}"
 set +e
 if [ "$WORKER_READY" -eq 1 ]; then
   worker_rc=""

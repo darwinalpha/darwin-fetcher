@@ -163,7 +163,7 @@ class TestCleanWrapper:
         args = ["--fetch-done", done.relative_to(tmp_path).as_posix(),
                 "--root", tmp_path.as_posix()]
         assert run(self.WRAPPER, *args, env=env).returncode == 0
-        r = run(self.WRAPPER, *args, env=env)
+        r = run(self.WRAPPER, "--debug", *args, env=env)
         assert r.returncode == 6
         assert "WRAPPER_RESULT\t6\tprocessed\t" in r.stdout
         assert "clean checkpoint fresh" in r.stderr

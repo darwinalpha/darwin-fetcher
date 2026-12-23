@@ -481,7 +481,7 @@ dfx::batch::write_complete_marker() {
   done
 
   if [ -z "$reached" ]; then
-    dfx::log "TAIL-PENDING ${src}/${ftype}@${label}: neither of the last two items of the ${planned}-item list has a record -- slice stays blocked (a --limit shard never marks)"
+    dfx::log::debug "TAIL-PENDING ${src}/${ftype}@${label}: neither of the last two items of the ${planned}-item list has a record -- slice stays blocked (a --limit shard never marks)"
     return 0
   fi
 
@@ -509,7 +509,7 @@ dfx::batch::write_complete_marker() {
       tail_item: $tail_item, finished_at: $finished_at}' > "$tmp" 2>/dev/null \
     && mv -f "$tmp" "$target" \
     || { rm -f "$tmp"; return 0; }
-  dfx::log "COMPLETE ${src}/${ftype}@${label}: tail reached (${reached}), ok=${ok:-0} fail=${fail:-0} of ${planned} planned -- slice may start"
+  dfx::log::debug "COMPLETE ${src}/${ftype}@${label}: tail reached (${reached}), ok=${ok:-0} fail=${fail:-0} of ${planned} planned -- slice may start"
 }
 
 # Expand one row's inner dimension (loop items) for a (source, type) row.
@@ -584,7 +584,7 @@ dfx::batch::pending_items() {
     printf '%s\n' "${names[@]}"
     return 0
   fi
-  dfx::log "PREFILTER $src/$ftype@$label total=${#names[@]} done=$hits pending=$kept"
+  dfx::log::debug "PREFILTER $src/$ftype@$label total=${#names[@]} done=$hits pending=$kept"
   # Per-source counter file: the group handler runs in a subshell, so the
   # summary reads these back from disk instead of shell variables.
   if [ -n "${RESULTS_DIR:-}" ]; then
@@ -655,7 +655,7 @@ dfx::batch::expand() {
       local explicit_source=0
       [ -n "$source_spec" ] && dfx::batch::comma_has "$source_spec" "$src" && explicit_source=1
       if [ "$explicit_source" -ne 1 ]; then
-        dfx::log "SKIP-SOURCE $src: disabled (use --source $src to activate)"
+        dfx::log::debug "SKIP-SOURCE $src: disabled (use --source $src to activate)"
         continue
       fi
     fi
@@ -671,10 +671,10 @@ dfx::batch::expand() {
       [ -n "$source_spec" ] && dfx::batch::comma_has "$source_spec" "$src" && explicit_source=1
       [ -n "$types_spec" ] && dfx::batch::comma_has "$types_spec" "$ftype" && explicit_type=1
       if [ "$explicit_source" -ne 1 ] || [ "$explicit_type" -ne 1 ]; then
-        dfx::log "SKIP-TYPE $ftype: disabled"
+        dfx::log::debug "SKIP-TYPE $ftype: disabled"
         continue
       fi
-      dfx::log "TYPE $src/$ftype: disabled but explicitly selected via --source + --types"
+      dfx::log::debug "TYPE $src/$ftype: disabled but explicitly selected via --source + --types"
     fi
     local bad
     looped=0

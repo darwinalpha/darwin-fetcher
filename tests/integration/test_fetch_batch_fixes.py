@@ -4,8 +4,8 @@
 Covers three production findings:
   1. `--types stock_hist_5m --limit 1` (no --cat) must map to LIMIT_INNER and
      fetch exactly one symbol, not treat it as LIMIT_OUTER=1.
-  2. Each executed wrapper's [INFO] progress lines reach stderr so operators
-     see per-unit feedback instead of a silent run.
+  2. Each executed wrapper's [INFO] completion line reaches stderr (per-unit
+     results stay visible while start/process lines are DEBUG-only).
   3. An interrupted run's EXIT trap must not produce a cascade of
      "No such file or directory" from in-flight sub-jobs.
 """
@@ -69,23 +69,35 @@ def test_limit_maps_to_inner_for_hist_types_without_cat(tmp_path: Path, stub: Pa
 
 
 def test_per_unit_info_reaches_stderr(tmp_path: Path, stub: Path) -> None:
-    """Wrapper [INFO] progress lines are forwarded to stderr, not swallowed."""
+    """Wrapper [INFO] results reach stderr; process lines require --debug."""
+    def run_once(sandbox: Path, extra: list[str]) -> subprocess.CompletedProcess:
+        args = ["bash", BATCH.as_posix(), "--test", sandbox.as_posix(),
+                "--source", "baostock", "--types", "stock_daily",
+                "--date", "2026-12-22", "--no-worker", "--no-clean", "--sleep", "0", *extra]
+        return subprocess.run(args, env=_env(stub), cwd=REPO,
+                              capture_output=True, text=True, timeout=120)
+
     sandbox = Path(tempfile.mkdtemp(prefix="dfx-unit-info-"))
+    dbg_sandbox = Path(tempfile.mkdtemp(prefix="dfx-unit-debug-"))
     try:
-        r = subprocess.run(
-            ["bash", BATCH.as_posix(), "--test", sandbox.as_posix(),
-             "--source", "baostock", "--types", "stock_daily",
-             "--date", "2026-12-22", "--no-worker", "--no-clean", "--sleep", "0"],
-            env=_env(stub), cwd=REPO, capture_output=True, text=True, timeout=120,
-        )
+        r = run_once(sandbox, [])
         assert r.returncode == 0, r.stderr
-        # The wrapper emits "RUN <UNIT_TAG>" via dfx::log ([INFO]); the batch
-        # must forward it to stderr so operators see per-unit progress.
-        assert "RUN baostock/stock_daily" in r.stderr or "[INFO]" in r.stderr
+        # The wrapper emits "DONE <UNIT_TAG>" via dfx::log ([INFO]); the batch
+        # must forward it to stderr. Start/process lines ("RUN", "SLEEP") are
+        # [DEBUG] so default INFO stays concise.
+        assert "DONE baostock/stock_daily" in r.stderr, r.stderr
+        assert "RUN baostock/stock_daily" not in r.stderr
+        assert "SLEEP baostock/stock_daily" not in r.stderr
         assert "WRAPPER_RESULT" not in r.stderr
+
+        dbg = run_once(dbg_sandbox, ["--debug"])
+        assert dbg.returncode == 0, dbg.stderr
+        assert "RUN baostock/stock_daily" in dbg.stderr, dbg.stderr
+        assert "[DEBUG] fetch-batch: logging initialized" in dbg.stderr
     finally:
         import shutil
         shutil.rmtree(sandbox, ignore_errors=True)
+        shutil.rmtree(dbg_sandbox, ignore_errors=True)
 
 
 def test_sigint_does_not_flood_temp_dir_errors(tmp_path: Path, stub: Path) -> None:

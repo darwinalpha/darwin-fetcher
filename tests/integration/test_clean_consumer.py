@@ -207,7 +207,7 @@ class TestConsumer:
         )
         counter.chmod(0o755)
         fetch_env["DARWIN_CLEAN_BIN"] = counter.as_posix()
-        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+        r = run(self.CONSUMER, "--debug", "--queue", queue.as_posix(),
                 "--root", tmp_path.as_posix(), "--max", "3", env=fetch_env)
         assert r.returncode == 0, r.stderr
         assert "consumed=3 acked=3 failed=0" in r.stderr
@@ -242,7 +242,7 @@ class TestConsumer:
         old = time.time() - 3600
         os.utime(leased, (old, old))
 
-        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+        r = run(self.CONSUMER, "--debug", "--queue", queue.as_posix(),
                 "--root", tmp_path.as_posix(), env=fetch_env)
         assert r.returncode == 0, r.stderr
         assert "reaped=1" in r.stderr
@@ -269,7 +269,7 @@ class TestConsumer:
         subprocess.run(["bash", "-c", snippet], env=fetch_env, cwd=str(REPO),
                        check=True, capture_output=True, text=True, timeout=120)
         fetch_env["DFX_QUEUE_LEASE_MINUTES"] = "1"
-        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+        r = run(self.CONSUMER, "--debug", "--queue", queue.as_posix(),
                 "--root", tmp_path.as_posix(), env=fetch_env)
         assert r.returncode == 0, r.stderr
         assert "reaped=" not in r.stderr
@@ -283,7 +283,7 @@ class TestConsumer:
             "event_kind": "clean", "task_id": "baostock/stock_daily@2026-11-27",
             "done_path": "nope.json",
         })
-        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+        r = run(self.CONSUMER, "--debug", "--queue", queue.as_posix(),
                 "--root", tmp_path.as_posix(), env=fetch_env)
         assert r.returncode == 0
         assert "foreign event_kind=clean" in r.stderr

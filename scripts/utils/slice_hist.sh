@@ -259,7 +259,7 @@ CACHE_BASE_DIR="${CACHE_BASE_DIR%/}"
 
 if [ "$MAX_PARALLEL" = "auto" ]; then
   MAX_PARALLEL=$(calc_auto_parallel)
-  dfx::log::info "--max-parallel auto -> $MAX_PARALLEL (nproc=$(cpu_count))"
+  dfx::log::debug "--max-parallel auto -> $MAX_PARALLEL (nproc=$(cpu_count))"
 fi
 if ! [[ "$MAX_PARALLEL" =~ ^[0-9]+$ ]] || [ "$MAX_PARALLEL" -lt 1 ]; then
   dfx::log::error "--max-parallel must be a positive integer or auto, got $MAX_PARALLEL"
@@ -747,22 +747,22 @@ main() {
       else
         NO_CLEAN_TYPE="$auto_types"
       fi
-      dfx::log::info "auto-excluded minute-level clean types: $auto_types"
+      dfx::log::debug "auto-excluded minute-level clean types: $auto_types"
     fi
   fi
 
   NO_CLEAN_TYPE=$(normalize_list "$NO_CLEAN_TYPE")
 
-  dfx::log::info "========== slice_hist start =========="
-  dfx::log::info "scan: $CLEAN_BASE_DIR -> cache: $CACHE_BASE_DIR"
-  dfx::log::info "  mode: --mode $MODE (memory_limit=$MEMORY_LIMIT threads=$THREADS)"
-  [ -n "$CLEAN_TYPE" ] && dfx::log::info "  filter: --clean-type $CLEAN_TYPE"
-  [ -n "$NO_CLEAN_TYPE" ] && dfx::log::info "  exclude: --no-clean-type $NO_CLEAN_TYPE"
-  [ -n "$SOURCE" ] && dfx::log::info "  filter: --source $SOURCE"
-  [ -n "$NO_SOURCE" ] && dfx::log::info "  exclude: --no-source $NO_SOURCE"
-  [ -n "$DATE_KEY" ] && dfx::log::info "  filter: --date-key $DATE_KEY"
-  [ "$FORCE" -eq 1 ] && dfx::log::info "  mode: --force (ignore the staleness test)"
-  [ "$DRY_RUN" -eq 1 ] && dfx::log::info "  mode: --dry-run"
+  dfx::log::debug "========== slice_hist start =========="
+  dfx::log::debug "scan: $CLEAN_BASE_DIR -> cache: $CACHE_BASE_DIR"
+  dfx::log::debug "  mode: --mode $MODE (memory_limit=$MEMORY_LIMIT threads=$THREADS)"
+  [ -n "$CLEAN_TYPE" ] && dfx::log::debug "  filter: --clean-type $CLEAN_TYPE"
+  [ -n "$NO_CLEAN_TYPE" ] && dfx::log::debug "  exclude: --no-clean-type $NO_CLEAN_TYPE"
+  [ -n "$SOURCE" ] && dfx::log::debug "  filter: --source $SOURCE"
+  [ -n "$NO_SOURCE" ] && dfx::log::debug "  exclude: --no-source $NO_SOURCE"
+  [ -n "$DATE_KEY" ] && dfx::log::debug "  filter: --date-key $DATE_KEY"
+  [ "$FORCE" -eq 1 ] && dfx::log::debug "  mode: --force (ignore the staleness test)"
+  [ "$DRY_RUN" -eq 1 ] && dfx::log::debug "  mode: --dry-run"
 
   # ---- enumerate + staleness test ----
   # The staleness test runs in a subshell; skips are written to disk and brought
@@ -783,7 +783,7 @@ main() {
   if [ "${incomplete_n:-0}" -gt 0 ]; then
     dfx::log::warn "skipped ${incomplete_n} directory(ies): fetch group incomplete (no _complete.json) -- ${incomplete_n} group(s) still running or with failures"
     head -n 5 "$GATE_SKIP_FILE" | while IFS= read -r item; do
-      dfx::log::warn "  incomplete: ${item}"
+      dfx::log::debug "  incomplete: ${item}"
     done
   fi
 
@@ -794,7 +794,7 @@ main() {
   fi
 
   if [ -n "$LIMIT" ] && [ "$LIMIT" -gt 0 ] && [ "${#tasks[@]}" -gt "$LIMIT" ]; then
-    dfx::log::info "truncating by --limit: ${#tasks[@]} -> $LIMIT"
+    dfx::log::debug "truncating by --limit: ${#tasks[@]} -> $LIMIT"
     tasks=("${tasks[@]:0:$LIMIT}")
   fi
 
@@ -805,11 +805,11 @@ main() {
     local _n="${#tasks[@]}"
     local line
     if [ "$_n" -gt 20 ]; then
-      dfx::log::info "more than 20; printing the first 20 (add filters for the full list)"
+      dfx::log::debug "more than 20; printing the first 20 (add filters for the full list)"
       for line in "${tasks[@]:0:20}"; do
         printf '%s\n' "${line%%$'\t'*}"
       done
-      dfx::log::info "... (of $_n, $((_n - 20)) omitted)"
+      dfx::log::debug "... (of $_n, $((_n - 20)) omitted)"
     else
       for line in "${tasks[@]}"; do
         printf '%s\n' "${line%%$'\t'*}"
@@ -820,7 +820,7 @@ main() {
   fi
 
   # ---- bounded concurrency ----
-  dfx::log::info "parallelism: $MAX_PARALLEL"
+  dfx::log::debug "parallelism: $MAX_PARALLEL"
 
   local tasks_file="${SLICE_SCRATCH_DIR}/slice_hist.tasks.$$"
   printf '%s\n' "${tasks[@]}" >"$tasks_file"
@@ -836,7 +836,7 @@ main() {
   dfx::worker::run "$tasks_file" slice_worker_handler "$MAX_PARALLEL" STATS || worker_rc=$?
   rm -f "$tasks_file"
 
-  dfx::log::info "========== slice_hist done =========="
+  dfx::log::debug "========== slice_hist done =========="
   return "$worker_rc"
 }
 

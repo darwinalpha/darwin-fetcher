@@ -146,7 +146,7 @@ if [ "$WORKER" -eq 1 ] && [ -z "${DARWIN_SELECT_BIN:-}" ]; then
   WORKER_DIR="${WORKER_DIR:-${DFX_WORKER_DIR:-${DFX_RUN_DIR:-$ROOT/run}/worker}}"
   if dfx::worker::start_stage "derive.$$" "$WORKER_DIR" "$WORKER_HANDLER" \
       "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE"; then
-    dfx::log "WORKER start derive.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
+    dfx::log::debug "WORKER start derive.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
   else
     dfx::log::warn "WORKER start failed for derive: falling back to one process per unit"
   fi
@@ -168,7 +168,7 @@ while IFS= read -r line; do
   [ "$ALL" -eq 1 ]     && local_extra_args+=(--overwrite)
   [ "$DRY_RUN" -eq 1 ] && local_extra_args+=(--dry-run)
   [ "$NO_EQUIV" = 1 ] && local_extra_args+=(--no-equivalence-check)
-  dfx::log "RUN [$IDX/$UNITS] derive ${ct}@${d} (deps_mtime=$m)"
+  dfx::log::debug "RUN [$IDX/$UNITS] derive ${ct}@${d} (deps_mtime=$m)"
   set +e
   DEPS_LATEST_MTIME="$m" \
     bash "$WRAPPER" --clean-type "$ct" --date "$d" --root "$ROOT" \

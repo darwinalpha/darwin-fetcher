@@ -215,7 +215,7 @@ elif dfx::clean::is_fresh "$CLEAN_BASE" "$FILENAME" "$FETCH_DONE_ABS"; then
            "$CLEAN_BASE/skip.$FILENAME.json"; do
     [ -e "$p" ] && touch "$p" 2>/dev/null || true
   done
-  dfx::log "SKIP ${UNIT_TAG}: clean checkpoint fresh"
+  dfx::log::debug "SKIP ${UNIT_TAG}: clean checkpoint fresh"
   echo -e "WRAPPER_RESULT\t6\tprocessed\t${UNIT_TAG}"
   exit 6
 fi
@@ -228,7 +228,7 @@ clean_args=(--fetch-done "$FETCH_DONE_REL" --root "$ROOT" --overwrite)
 [ "$DRY_RUN" -eq 1 ] && clean_args+=(--check)
 
 STARTED_AT="$(dfx::now_iso)"
-dfx::log "RUN clean ${UNIT_TAG}"
+dfx::log::debug "RUN clean ${UNIT_TAG}"
 set +e
 if [ "$_DFX_CLEAN_CUSTOM_BIN" -eq 0 ] && [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ]; then
   native_root="$(dfx::worker::native_path "$ROOT")"

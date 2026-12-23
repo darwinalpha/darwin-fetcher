@@ -134,7 +134,7 @@ dfx::event::emit_done() {
   slug="$(printf '%s' "$task_id" | tr -c 'A-Za-z0-9._-' '_')"
   job_id="${slug}.$(dfx::py -c 'from uuid import uuid4; print(uuid4().hex)')"
   if printf '%s\n' "$payload" | dsh::queue::push "$queue_dir" "$job_id" >/dev/null 2>&1; then
-    dfx::log "EVENT $task_id: emitted $event_kind to queue"
+    dfx::log::debug "EVENT $task_id: emitted $event_kind to queue"
   else
     dfx::log::warn "event: queue push failed for $task_id"
   fi

@@ -231,7 +231,7 @@ if [ -n "$PROXY" ]; then
   # standard proxy variables (requests/urllib/yfinance/websocket clients).
   export HTTP_PROXY="$PROXY" HTTPS_PROXY="$PROXY" ALL_PROXY="$PROXY"
   export http_proxy="$PROXY" https_proxy="$PROXY" all_proxy="$PROXY"
-  dfx::log "PROXY enabled for fetch processes"
+  dfx::log::debug "PROXY enabled for fetch processes"
 fi
 [ -n "$CALENDAR" ] && EXPLICIT_CALENDAR=1
 
@@ -366,7 +366,7 @@ PYEOF
   while IFS=$'\t' read -r _is _it _iv; do
     _iv="${_iv%$'\r'}"
     [ -n "${_iv:-}" ] || continue
-    dfx::log "SLEEP ${_is}/${_it}: ${_iv}s from type interval"
+    dfx::log::debug "SLEEP ${_is}/${_it}: ${_iv}s from type interval"
   done < "$TYPE_INTERVAL_FILE"
 fi
 export TYPE_INTERVAL_FILE
@@ -605,7 +605,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
       local is_td
       dfx::batch::is_trading_day_into is_td "$spec" "$exchange"
       if [ "$is_td" != "1" ]; then
-        dfx::log "SKIP-DATE $src/$ftype@$spec: not a trading day on $exchange"
+        dfx::log::debug "SKIP-DATE $src/$ftype@$spec: not a trading day on $exchange"
         continue
       fi
     fi
@@ -718,7 +718,7 @@ worker_start_group() {  # <src>
   WORKER_DIR="${WORKER_DIR:-${DFX_WORKER_DIR:-${DFX_RUN_DIR:-$ROOT/run}/worker}}"
   if dfx::worker::start_stage "$1" "$WORKER_DIR" "$WORKER_HANDLER" \
       "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE" "darwin_fetcher.worker:shutdown"; then
-    dfx::log "WORKER start $1 (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
+    dfx::log::debug "WORKER start $1 (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
   else
     WORKER=0
     dfx::log::warn "WORKER start failed for $1: falling back to one process per unit"
@@ -737,7 +737,7 @@ run_group() {  # <source>
   dfx::worker::run "$group_file" fetch_unit_handler 1 STATS "5,6,8"
   local rc=$?
   dfx::worker::stop_stage
-  dfx::log "WORKER source=$src total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$rc"
+  dfx::log::debug "WORKER source=$src total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$rc"
 }
 
 GPID=0

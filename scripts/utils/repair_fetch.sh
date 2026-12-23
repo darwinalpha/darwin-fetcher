@@ -186,7 +186,7 @@ if [ "$retry_total" -gt 0 ]; then
     WORKER_DIR="${DFX_WORKER_DIR:-${DFX_RUN_DIR:-$ROOT/run}/worker}"
     if dfx::worker::start_stage "repair_fetch" "$WORKER_DIR" \
         "darwin_fetcher.worker:handle" 500 1800 "darwin_fetcher.worker:shutdown"; then
-      dfx::log "WORKER start repair_fetch (dir=$WORKER_DIR max_units=500)"
+      dfx::log::debug "WORKER start repair_fetch (dir=$WORKER_DIR max_units=500)"
     else
       # Surface the worker server's own stderr (usually a bad interpreter or a
       # stale pid file) instead of silently degrading to one-shot.

@@ -114,7 +114,9 @@ done < "$TASKS_FILE"
 
 # shellcheck disable=SC2206  # word splitting is intentional here
 SOURCES=($(cut -d'|' -f2 "$TASKS_FILE" | sort -u))
-dfx::log "CLEAN-BATCH sources=[${SOURCES[*]}]: $UNITS units, flat jobs=$JOBS, mode=$([ "$ALL" -eq 1 ] && echo all || echo stale)"
+ACTIVE_JOBS=$JOBS
+[ "$ACTIVE_JOBS" -gt "$UNITS" ] && ACTIVE_JOBS=$UNITS
+dfx::log "CLEAN-BATCH sources=[${SOURCES[*]}]: $UNITS units, jobs=$ACTIVE_JOBS (max=$JOBS), mode=$([ "$ALL" -eq 1 ] && echo all || echo stale)"
 [ "$UNITS" -eq 0 ] && { dfx::log "nothing to do"; exit 0; }
 
 # ---- 2. flat global worker: all units share one bounded pool (old-fetch) ----
@@ -144,7 +146,7 @@ if [ "$WORKER" -eq 1 ] && [ -z "${DARWIN_CLEAN_BIN:-}" ]; then
   WORKER_DIR="${WORKER_DIR:-${DFX_WORKER_DIR:-${DFX_RUN_DIR:-$ROOT/run}/worker}}"
   if dfx::worker::start_stage "clean.$$" "$WORKER_DIR" "$WORKER_HANDLER" \
       "$WORKER_MAX_UNITS" "$WORKER_MAX_AGE"; then
-    dfx::log "WORKER start clean.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
+    dfx::log::debug "WORKER start clean.$$ (dir=$WORKER_DIR max_units=$WORKER_MAX_UNITS max_age=${WORKER_MAX_AGE}s)"
   else
     dfx::log::warn "WORKER start failed for clean: falling back to one process per unit"
   fi
@@ -154,7 +156,7 @@ declare -A STATS=()
 dfx::worker::run "$TASKS_FILE" clean_unit_handler "$JOBS" STATS "5,6"
 WORKER_RC=$?
 dfx::worker::stop_stage
-dfx::log "WORKER total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$WORKER_RC"
+dfx::log::debug "WORKER total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS[skip]:-0} fail=${STATS[fail]:-0} rc=$WORKER_RC"
 
 # ---- 3. aggregate: prefix buckets per source and overall ----
 FAILS=0; DONE=0; EMPTY=0; SKIP=0; OTHER=0

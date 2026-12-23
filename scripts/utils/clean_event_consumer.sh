@@ -117,7 +117,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
   # Foreign payloads (fetch events in a shared queue, future kinds): ack.
   case "$kind" in
     clean) ;;
-    *) dfx::log "WATERMARK ack $id: foreign event_kind=$kind"; return 0 ;;
+    *) dfx::log::debug "WATERMARK ack $id: foreign event_kind=$kind"; return 0 ;;
   esac
 
   if [ -z "$done_path" ]; then
@@ -161,7 +161,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
 CONSUMED=0; ACKED=0; FAILED=0
 while :; do
   if [ -n "$MAX" ] && [ "$CONSUMED" -ge "$MAX" ]; then
-    dfx::log "WATERMARK max=$MAX reached, stopping"
+    dfx::log::debug "WATERMARK max=$MAX reached, stopping"
     break
   fi
   JOB_ID="$(dsh::queue::lease "$QUEUE")" || break   # queue empty -> done

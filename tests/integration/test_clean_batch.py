@@ -169,7 +169,7 @@ class TestCleanBatch:
             env=e, cwd=str(REPO), capture_output=True, text=True, timeout=600,
         )
         assert r.returncode == 0, r.stderr + r.stdout
-        assert "flat jobs=3" in r.stderr
+        assert "jobs=3 (max=3)" in r.stderr
         assert "SUMMARY total=3 done=3" in r.stderr
 
         rows: dict[str, dict[str, int]] = {}

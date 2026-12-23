@@ -127,7 +127,7 @@ elif dfx::derive::is_fresh "$DERIVE_BASE" "$FILENAME" "$WANT_MTIME"; then
            "$DERIVE_BASE/skip.$FILENAME.json"; do
     [ -e "$p" ] && touch "$p" 2>/dev/null || true
   done
-  dfx::log "SKIP ${UNIT_TAG}: derive checkpoint fresh"
+  dfx::log::debug "SKIP ${UNIT_TAG}: derive checkpoint fresh"
   echo -e "WRAPPER_RESULT\t6\tprocessed\t${UNIT_TAG}"
   exit 6
 fi
@@ -140,7 +140,7 @@ select_args=(--clean-type "$CT" --date "$DATE_COMPACT" --root "$ROOT" --overwrit
 [ "$DRY_RUN" -eq 1 ] && select_args+=(--check)
 
 STARTED_AT="$(dfx::now_iso)"
-dfx::log "RUN derive ${UNIT_TAG}"
+dfx::log::debug "RUN derive ${UNIT_TAG}"
 set +e
 if [ "$_DFX_SELECT_CUSTOM_BIN" -eq 0 ] && [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ]; then
   native_root="$(dfx::worker::native_path "$ROOT")"

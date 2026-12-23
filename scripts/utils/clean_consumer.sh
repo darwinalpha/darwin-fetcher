@@ -86,7 +86,7 @@ dsh::queue::init "$QUEUE" >/dev/null 2>&1
 LEASE_MINUTES="${DFX_QUEUE_LEASE_MINUTES:-15}"
 if REAPED="$(dsh::queue::reap "$QUEUE" --age-minutes "$LEASE_MINUTES")"; then
   if [[ "$REAPED" =~ ^[0-9]+$ ]] && [ "$REAPED" -gt 0 ]; then
-    dfx::log "CONSUMER reaped=$REAPED stale lease(s) older than ${LEASE_MINUTES}m"
+    dfx::log::debug "CONSUMER reaped=$REAPED stale lease(s) older than ${LEASE_MINUTES}m"
   fi
 else
   dfx::log::warn "CONSUMER reap failed (continuing)"
@@ -124,7 +124,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
   # Foreign payloads (clean events in a shared queue, future kinds): ack.
   case "$kind" in
     fetch|backfill) ;;
-    *) dfx::log "CONSUMER ack $id: foreign event_kind=$kind"; return 0 ;;
+    *) dfx::log::debug "CONSUMER ack $id: foreign event_kind=$kind"; return 0 ;;
   esac
 
   if [ -z "$done_path" ]; then
@@ -172,7 +172,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
       "$(dfx::done::record_field "$resolved" source)" \
       "$(dfx::done::record_field "$resolved" type)" "$unit_date_key")"
     if dfx::clean::is_fresh "$unit_base" "$unit_filename" "$resolved"; then
-      dfx::log "CONSUMER ack $id ($task_id): clean checkpoint fresh"
+      dfx::log::debug "CONSUMER ack $id ($task_id): clean checkpoint fresh"
       return 0
     fi
   fi
@@ -212,7 +212,7 @@ task_id="$(printf '%s\n' "$parsed" | sed -n '3p')"
 CONSUMED=0; ACKED=0; FAILED=0
 while :; do
   if [ -n "$MAX" ] && [ "$CONSUMED" -ge "$MAX" ]; then
-    dfx::log "CONSUMER max=$MAX reached, stopping"
+    dfx::log::debug "CONSUMER max=$MAX reached, stopping"
     break
   fi
   JOB_ID="$(dsh::queue::lease "$QUEUE")" || break   # queue empty -> done

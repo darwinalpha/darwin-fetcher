@@ -84,12 +84,12 @@ ARCHIVE_DIR="$LOG_DIR/old/$DATE"
 # below is the idempotency guard in that case.
 dfx::lock::acquire_unit "$ROOT" rotate rotate_logs || LOCK_RC=$?
 case "${LOCK_RC:-0}" in
-  8) dfx::log "another rotate is in progress; skipping"; exit 0 ;;
+  8) dfx::log::debug "another rotate is in progress; skipping"; exit 0 ;;
   3) dfx::log "no flock available; rotating without a lock" ;;
 esac
 
 if [ -e "$ARCHIVE_DIR" ]; then
-  dfx::log "skip: $ARCHIVE_DIR already exists"
+  dfx::log::debug "skip: $ARCHIVE_DIR already exists"
   exit 0
 fi
 
@@ -108,7 +108,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   local_count=${#LOGS[@]}
   dfx::log "dry-run: would create $ARCHIVE_DIR and archive $local_count file(s)"
   for f in "${LOGS[@]}"; do
-    dfx::log "  ${f##*/} -> old/$DATE/${f##*/}"
+    dfx::log::debug "  ${f##*/} -> old/$DATE/${f##*/}"
   done
   exit 0
 fi

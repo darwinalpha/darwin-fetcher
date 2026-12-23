@@ -125,7 +125,7 @@ class TestCleanEventConsumer:
         push_payload(env, queue, "job-foreign", {
             "task_id": "x", "event_kind": "fetch", "done_path": "nowhere.json",
         })
-        r = run(self.CONSUMER, "--queue", queue.as_posix(),
+        r = run(self.CONSUMER, "--debug", "--queue", queue.as_posix(),
                 "--root", tmp_path.as_posix(), env=env)
         assert r.returncode == 0
         assert "foreign event_kind=fetch" in r.stderr

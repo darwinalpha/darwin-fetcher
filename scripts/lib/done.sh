@@ -274,7 +274,7 @@ dfx::done::commit_unit() {
       if [ "$status" = "success" ] || [ "$status" = "empty" ]; then
         rows="$(dfx::done::manifest_field "$manifest_abs" rows)"
         prefix="$(dfx::done::prefix_for_exit 0 "$rows")"
-        dfx::log "BACKFILL ${unit_tag}: manifest verified, writing ${prefix}"
+        dfx::log::debug "BACKFILL ${unit_tag}: manifest verified, writing ${prefix}"
         # The original batch invocation is unknowable from raw/manifest; mark
         # this as a rebuild instead of attributing a stale cmd to the unit.
         rebuilt=1
