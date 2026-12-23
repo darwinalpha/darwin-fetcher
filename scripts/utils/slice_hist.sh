@@ -120,6 +120,8 @@
 #
 # General:
 #   --root DIR                   project root (default DFX_PROJECT_DIR)
+#   --test DIR                   isolated sandbox root (full data+run isolation;
+#                                mutually exclusive with --root)
 #   --max-parallel N|auto        worker count (default 1; SLICE_MAX_PARALLEL
 #                                overrides). auto = min(4, nproc/2): each worker
 #                                is its own python process with its own
@@ -181,7 +183,7 @@ SPILL_TTL_HOURS="${SLICE_SPILL_TTL_HOURS:-6}"
 LIMIT=""
 FORCE=0
 DRY_RUN=0
-ROOT_ARG=""
+ROOT=""
 NO_REQUIRE_COMPLETE=0
 
 # ---- stats ----
@@ -219,6 +221,7 @@ calc_auto_parallel() {
 # unknown-argument rejection come from dsh::cli. Value options write straight
 # into their live variables, so an absent option keeps the preset default.
 dfx::cli::begin slice_hist
+dfx::cli::common slice_hist limit dry-run
 dfx::cli::value slice_hist clean-type --into CLEAN_TYPE --help 'Only these clean types'
 dfx::cli::value slice_hist no-clean-type --into NO_CLEAN_TYPE_ARG --help 'Exclude these clean types'
 dfx::cli::value slice_hist source --into SOURCE --help 'Only these sources'
@@ -227,19 +230,14 @@ dfx::cli::value slice_hist date-key --into DATE_KEY --help 'Only this date_key'
 dfx::cli::value slice_hist scan --into CLEAN_BASE_DIR --help 'Scan root (default data/clean)'
 dfx::cli::value slice_hist cache --into CACHE_BASE_DIR --help 'Cache root (default data/cache)'
 dfx::cli::value slice_hist mode --into MODE --help 'hist | single | all'
-dfx::cli::value slice_hist limit --into LIMIT --help 'Process at most N directories'
 dfx::cli::value slice_hist max-parallel --into MAX_PARALLEL --help 'N or auto'
 dfx::cli::value slice_hist memory-limit --into MEMORY_LIMIT --help 'duckdb memory_limit'
 dfx::cli::value slice_hist threads --into THREADS --help 'duckdb threads'
-dfx::cli::value slice_hist root --into ROOT_ARG --help 'Project root'
 dfx::cli::flag  slice_hist auto-skip-intraday --into AUTO_SKIP_INTRADAY_FLAG --help 'Auto-exclude minute-level clean types'
 dfx::cli::flag  slice_hist no-require-complete --into NO_REQUIRE_COMPLETE_FLAG --help 'Slice without _complete.json'
 dfx::cli::flag  slice_hist require-complete --into REQUIRE_COMPLETE_FLAG --help 'Require _complete.json (default)'
 dfx::cli::flag  slice_hist force --into FORCE_FLAG --help 'Re-slice everything'
-dfx::cli::flag  slice_hist dry-run --into DRY_RUN_FLAG --help 'List the directories that would be sliced'
-dfx::cli::finish slice_hist usage \
-  AUTO_SKIP_INTRADAY_FLAG NO_REQUIRE_COMPLETE_FLAG REQUIRE_COMPLETE_FLAG \
-  FORCE_FLAG DRY_RUN_FLAG -- "$@" || exit $?
+dfx::cli::finish slice_hist usage -- "$@" || exit $?
 
 # --no-clean-type is three-state: absent keeps the SLICE_SKIP_TYPES default,
 # an empty value clears it, a value appends to it (dedup happens in
@@ -709,14 +707,14 @@ slice_stats_summary() {
 # ============================================================ main
 
 main() {
-  cd "${ROOT_ARG:-$DFX_PROJECT_DIR}" || exit 2
+  cd "${ROOT:-$DFX_PROJECT_DIR}" || exit 2
 
   # Business logging: --dry-run stays stderr-only (a pure listing writes nothing).
   local log_name="slice-hist"
   if [ "$DRY_RUN" -eq 1 ]; then
-    dfx::log::init --root "${ROOT_ARG:-.}" --name "$log_name" --stderr-only || true
+    dfx::log::init --root "${ROOT:-.}" --name "$log_name" --stderr-only || true
   else
-    dfx::log::init --root "${ROOT_ARG:-.}" --name "$log_name" || true
+    dfx::log::init --root "${ROOT:-.}" --name "$log_name" || true
   fi
 
   [ -f "$SLICE_PY" ] || {

@@ -175,6 +175,7 @@ PROXY=""
 OVERWRITE_FLAG=0; DRY_RUN_FLAG=0; CSV_FLAG=0; PRINT_TASKS_FLAG=0
 
 dfx::cli::begin fetch_batch
+dfx::cli::common fetch_batch limit jobs no-worker worker-handler worker-max-units worker-max-age overwrite dry-run csv print-tasks notify
 dfx::cli::value fetch_batch source --into SOURCE_SPEC --help 'Whitelist of sources'
 dfx::cli::value fetch_batch no-source --into NO_SOURCE --help 'Blacklist of sources'
 dfx::cli::value fetch_batch types --into TYPES_SPEC --help 'Whitelist of types'
@@ -188,27 +189,15 @@ dfx::cli::value fetch_batch month --into MONTH_SPEC --help 'Run one month YYYY-M
 dfx::cli::flag  fetch_batch last-month --into LAST_MONTH_FLAG --help 'Run the previous month'
 dfx::cli::value fetch_batch symbols --into SYMBOLS_SPEC --help 'auto|FILE|comma-list'
 dfx::cli::value fetch_batch calendar --into CALENDAR --help 'Explicit trading calendar'
-dfx::cli::value fetch_batch limit --into LIMIT --help 'Limit per category'
 dfx::cli::value fetch_batch limit-outer --into LIMIT_OUTER --help 'Max dates with work'
 dfx::cli::value fetch_batch limit-inner --into LIMIT_INNER --help 'Max items per date'
-dfx::cli::value fetch_batch jobs --into JOBS --help 'Parallel source groups'
 dfx::cli::value fetch_batch sleep --into SLEEP_SEC --help 'Pause between units (seconds)'
 dfx::cli::value fetch_batch max-failures --into MAX_FAILURES --help 'Failures per date before skipping the rest'
 dfx::cli::value fetch_batch proxy --into PROXY --help 'Proxy URL for fetch processes'
-dfx::cli::value fetch_batch root --into ROOT --help 'Data root'
-dfx::cli::value fetch_batch test --into TEST_DIR --help 'Isolated sandbox root (implies --root; full data+run isolation)'
-dfx::cli::flag  fetch_batch clean --into CLEAN_ON --help 'Clean as you fetch (default)'
-dfx::cli::flag  fetch_batch no-clean --into CLEAN_OFF --help 'Fetch only'
+dfx::cli::flag  fetch_batch clean --into CLEAN_ON_FLAG --help 'Clean as you fetch (default)'
+dfx::cli::flag  fetch_batch no-clean --into CLEAN_OFF_FLAG --help 'Fetch only'
 dfx::cli::flag  fetch_batch no-prefilter --into PREFILTER_OFF_FLAG --help 'Do not skip finished symbols'
 dfx::cli::flag  fetch_batch skip-non-trading-day --into SKIP_NON_TD_FLAG --help 'Skip a --date that is not a trading day'
-dfx::cli::flag  fetch_batch no-worker --into NO_WORKER_FLAG --help 'Disable the resident python worker'
-dfx::cli::value fetch_batch worker-handler --into WORKER_HANDLER --help 'Worker handler module:function (default: darwin_fetcher.worker:handle)'
-dfx::cli::value fetch_batch worker-max-units --into WORKER_MAX_UNITS --help 'Recycle the worker after N requests'
-dfx::cli::value fetch_batch worker-max-age --into WORKER_MAX_AGE --help 'Recycle the worker after S seconds'
-dfx::cli::flag  fetch_batch overwrite --into OVERWRITE_FLAG --help 'Clear checkpoints'
-dfx::cli::flag  fetch_batch dry-run --into DRY_RUN_FLAG --help 'No SDK call or writes'
-dfx::cli::flag  fetch_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
-dfx::cli::flag  fetch_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
 # --start-date/--end-date are one range (both together), so they must not be
 # mutually exclusive with each other -- only with point-date and month forms.
 dfx::cli::mutex fetch_batch date start-date
@@ -217,17 +206,9 @@ dfx::cli::mutex fetch_batch date month last-month
 dfx::cli::mutex fetch_batch month last-month
 dfx::cli::mutex fetch_batch start-date month last-month
 dfx::cli::mutex fetch_batch end-date month last-month
-
-dfx::cli::flag  fetch_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
-dfx::cli::finish fetch_batch usage \
-  NOTIFY_FLAG CLEAN_ON CLEAN_OFF LAST_MONTH_FLAG PREFILTER_OFF_FLAG \
-  SKIP_NON_TD_FLAG NO_WORKER_FLAG WORKER_HANDLER OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG \
-  PRINT_TASKS_FLAG \
-  -- "$@" || exit $?
-# dfx::cli::finish folds every listed flag var from the dsh literal `true` to
-# `1` (in place when the name has no `_FLAG` suffix), so the folded value --
-# not `true` -- is what the tier must compare against. Comparing to `true`
-# here silently ignored --no-clean and --clean alike.
+dfx::cli::finish fetch_batch usage -- "$@" || exit $?
+# dfx::cli::finish folds every <NAME>_FLAG set to `true` into <NAME>=1, so the
+# folded value -- not `true` -- is what the tier must compare against.
 [ "$CLEAN_ON" = 1 ] && CLEAN=1
 [ "$CLEAN_OFF" = 1 ] && CLEAN=0
 # Pre-filter finished symbols (B5): on by default, the biggest win on reruns.
@@ -298,23 +279,6 @@ fi
 # CAT_SPEC alone was wrong for `--types stock_hist_5m --limit 1` (no --cat:
 # CAT_SPEC is empty, so it became LIMIT_OUTER=1, which cannot cap a hist row's
 # symbol/inner loop). Explicit --limit-outer / --limit-inner still win there.
-# --test DIR (full isolation) and --root are mutually exclusive; --test owns
-# both the data root and every run-side path (logs/tmp/queue/locks/worker).
-# Resolve it BEFORE load_paths so the exported sandbox paths are preserved.
-if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
-  dfx::log::error "--test and --root are mutually exclusive"
-  usage
-  exit 2
-fi
-if [ -n "$TEST_DIR" ]; then
-  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
-  ROOT="$TEST_DIR"
-  dfx::test::export_env "$TEST_DIR"
-else
-  ROOT="$(cd "${ROOT:-.}" && pwd)"
-fi
-# Git Bash hands /d/... paths to Windows Python, which reads them as D:\d\....
-ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
 WRAPPER="$SCRIPT_DIR/fetch_wrapper.sh"
 CONSUMER="$SCRIPT_DIR/utils/clean_consumer.sh"

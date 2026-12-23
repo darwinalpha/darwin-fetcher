@@ -72,44 +72,16 @@ usage() {
 }
 
 dfx::cli::begin clean_batch
+dfx::cli::common clean_batch limit jobs no-worker worker-handler worker-max-units worker-max-age all dry-run csv print-tasks notify
 dfx::cli::value clean_batch source --into SOURCE_SPEC --help 'Source whitelist'
 dfx::cli::value clean_batch no-source --into NO_SOURCE --help 'Source blacklist'
 dfx::cli::value clean_batch types --into TYPES_SPEC --help 'Type whitelist'
 dfx::cli::value clean_batch no-types --into NO_TYPES --help 'Type blacklist'
 dfx::cli::value clean_batch date --into DATES_SPEC --help 'Run dates'
 dfx::cli::value clean_batch clean-type --into CLEAN_TYPE --help 'Clean contract filter'
-dfx::cli::value clean_batch limit --into LIMIT --help 'Unit cap'
-dfx::cli::value clean_batch jobs --into JOBS --help 'Parallel source groups'
-dfx::cli::value clean_batch root --into ROOT --help 'Project root'
-dfx::cli::value clean_batch test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
-dfx::cli::flag  clean_batch no-worker --into NO_WORKER_FLAG --help 'Disable the resident python worker'
-dfx::cli::value clean_batch worker-handler --into WORKER_HANDLER --help 'Worker handler module:function'
-dfx::cli::value clean_batch worker-max-units --into WORKER_MAX_UNITS --help 'Recycle worker after N requests'
-dfx::cli::value clean_batch worker-max-age --into WORKER_MAX_AGE --help 'Recycle worker after S seconds'
-dfx::cli::flag  clean_batch all --into ALL_FLAG --help 'Ignore freshness'
-dfx::cli::flag  clean_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
-dfx::cli::flag  clean_batch csv --into CSV_FLAG --help 'Write CSV alongside parquet'
-dfx::cli::flag  clean_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
-dfx::cli::flag  clean_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
-dfx::cli::finish clean_batch usage NOTIFY_FLAG NO_WORKER_FLAG ALL_FLAG DRY_RUN_FLAG CSV_FLAG PRINT_TASKS_FLAG -- "$@" || exit $?
+dfx::cli::finish clean_batch usage -- "$@" || exit $?
 [ "$NO_WORKER" = 1 ] && WORKER=0
 
-# --test DIR (full isolation) and --root are mutually exclusive.
-if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
-  dfx::log::error "--test and --root are mutually exclusive"
-  usage
-  exit 2
-fi
-if [ -n "$TEST_DIR" ]; then
-  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
-  ROOT="$TEST_DIR"
-  dfx::test::export_env "$TEST_DIR"
-else
-  ROOT="$(cd "${ROOT:-.}" && pwd)"
-fi
-
-# Git Bash hands /d/... paths to Windows Python, which reads them as D:\d\....
-ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
 WRAPPER="$SCRIPT_DIR/clean_wrapper.sh"
 

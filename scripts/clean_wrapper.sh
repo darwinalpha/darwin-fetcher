@@ -130,30 +130,12 @@ if [ -n "$RUN_RECORD" ]; then
 fi
 
 dfx::cli::begin clean_wrapper
+dfx::cli::common clean_wrapper overwrite dry-run csv
 dfx::cli::value clean_wrapper fetch-done --into FETCH_DONE --help 'Fetch done record'
-dfx::cli::value clean_wrapper root --into ROOT --help 'Project root'
-dfx::cli::value clean_wrapper test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
-dfx::cli::flag  clean_wrapper overwrite --into OVERWRITE_FLAG --help 'Force re-clean'
-dfx::cli::flag  clean_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
-dfx::cli::flag  clean_wrapper csv --into CSV_FLAG --help 'Write CSV alongside parquet'
-dfx::cli::finish clean_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG -- "$@" || exit $?
+dfx::cli::finish clean_wrapper usage -- "$@" || exit $?
 
 [ -n "$FETCH_DONE" ] || { usage; exit 2; }
-# --test DIR (full isolation) and --root are mutually exclusive.
-if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
-  dfx::log::error "--test and --root are mutually exclusive"
-  usage
-  exit 2
-fi
-if [ -n "$TEST_DIR" ]; then
-  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
-  ROOT="$TEST_DIR"
-  dfx::test::export_env "$TEST_DIR"
-else
-  ROOT="$(cd "${ROOT:-.}" && pwd)"
-fi
 
-ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
 # D26: operate from the project root so all relative paths share one base.
 dfx::cd_root "$ROOT" || true

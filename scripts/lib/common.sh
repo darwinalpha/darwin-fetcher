@@ -390,14 +390,23 @@ dfx::lock::acquire_unit() {  # <root> <stage> <name>
 # ---------------------------------------------------------------------------
 
 # Initialize a spec. Usage: dfx::cli::begin <spec-name>
+#
+# Global options shared by every entry script live here rather than in
+# darwin-shell's generic cli.sh (which owns no business/convenience flags):
+#   --root DIR   project root (defaults to the script-derived DFX_PROJECT_DIR)
+#   --test DIR   isolated sandbox (mutually exclusive with --root; redirects
+#                data + logs + queue + locks + worker)
+#   --debug      enable DEBUG log level for both shell and Python sinks
+# Resolution happens in dfx::cli::finish, so scripts need no boilerplate.
 dfx::cli::begin() {
   dfx::dsh::use cli >/dev/null || return 1
   dsh::cli::spec "$1"
-  # Shared log-level switch for every entry script. Declared here, not in
-  # darwin-shell's generic cli.sh (which owns no business/convenience flags),
-  # so all 13 scripts get --debug without repeating a registration line.
+  ROOT="${ROOT:-}"
+  TEST_DIR="${TEST_DIR:-}"
   DEBUG_FLAG=""
-  dsh::cli::flag "$1" debug --into DEBUG_FLAG --help 'Enable DEBUG log level'
+  dsh::cli::value "$1" root --into ROOT --help 'Project root'
+  dsh::cli::value "$1" test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation; mutually exclusive with --root)'
+  dsh::cli::flag  "$1" debug --into DEBUG_FLAG --help 'Enable DEBUG log level'
 }
 
 # Declare a value / flag option on the current spec.
@@ -405,21 +414,69 @@ dfx::cli::value() { dsh::cli::value "$@"; }
 dfx::cli::flag()  { dsh::cli::flag "$@"; }
 dfx::cli::mutex() { dsh::cli::mutex "$@"; }
 
+# Register shared convenience options by name. Usage:
+#   dfx::cli::common <spec> <option>...
+# Each option is declared once here with its canonical target variable and help
+# text; a script opts in only to the options it actually implements.
+dfx::cli::common() {
+  local spec="$1"; shift
+  local name
+  for name in "$@"; do
+    case "$name" in
+      jobs)                 dsh::cli::value "$spec" jobs --into JOBS --help 'Parallelism (meaning depends on the script)' ;;
+      limit)                dsh::cli::value "$spec" limit --into LIMIT --help 'Unit cap' ;;
+      no-worker)            dsh::cli::flag  "$spec" no-worker --into NO_WORKER_FLAG --help 'Disable the resident python worker' ;;
+      worker-handler)       dsh::cli::value "$spec" worker-handler --into WORKER_HANDLER --help 'Worker handler module:function' ;;
+      worker-max-units)     dsh::cli::value "$spec" worker-max-units --into WORKER_MAX_UNITS --help 'Recycle worker after N requests' ;;
+      worker-max-age)       dsh::cli::value "$spec" worker-max-age --into WORKER_MAX_AGE --help 'Recycle worker after S seconds' ;;
+      all)                  dsh::cli::flag  "$spec" all --into ALL_FLAG --help 'Ignore freshness' ;;
+      overwrite)            dsh::cli::flag  "$spec" overwrite --into OVERWRITE_FLAG --help 'Force re-run / clear checkpoints' ;;
+      dry-run)              dsh::cli::flag  "$spec" dry-run --into DRY_RUN_FLAG --help 'No writes' ;;
+      csv)                  dsh::cli::flag  "$spec" csv --into CSV_FLAG --help 'Write CSV alongside parquet' ;;
+      print-tasks)          dsh::cli::flag  "$spec" print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit' ;;
+      check)                dsh::cli::flag  "$spec" check --into CHECK_FLAG --help 'Print diff set only' ;;
+      notify)               dsh::cli::flag  "$spec" notify --into NOTIFY_FLAG --help 'Send WeCom notification' ;;
+      no-equivalence-check) dsh::cli::flag  "$spec" no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)' ;;
+      *) dfx::log::error "dfx::cli::common: unknown shared option: $name"; return 2 ;;
+    esac
+  done
+}
+
+# Resolve --test / --root once for every entry script. Must run AFTER parsing
+# and BEFORE dfx::config::load_paths so sandbox paths are preserved.
+dfx::cli::setup_root() {  # [usage_fn]
+  local usage_fn="${1:-}"
+  if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
+    dfx::log::error "--test and --root are mutually exclusive"
+    [ -n "$usage_fn" ] && "$usage_fn"
+    return 2
+  fi
+  if [ -n "$TEST_DIR" ]; then
+    TEST_DIR="$(dfx::test::root "$TEST_DIR")" || return 2
+    ROOT="$TEST_DIR"
+    dfx::test::export_env "$TEST_DIR"
+  else
+    ROOT="$(cd "${ROOT:-$DFX_PROJECT_DIR}" && pwd)" || return 2
+  fi
+  # Git Bash hands /d/... paths to Windows Python, which reads them as D:\d\....
+  ROOT="$(dfx::path::native "$ROOT")"
+  export ROOT TEST_DIR
+  return 0
+}
+
 # Run the spec and fold results. Usage:
-#   dfx::cli::finish <spec> <usage_fn> [FLAG_VAR...] -- "$@"
+#   dfx::cli::finish <spec> <usage_fn> -- "$@"
 #
 # - -h/--help is intercepted first -> usage_fn with exit 0 (dsh::cli uses 2).
 # - unknown args land in DSH_CLI_REMAINING and are rejected (a typo must never
 #   degrade into an unfiltered full run).
-# - dsh::cli::flag writes the literal `true`; each listed FLAG_VAR is folded
-#   into its integer namesake (CSV_FLAG -> CSV=1). Callers list these explicitly
-#   rather than reaching into darwin-shell's private option registry.
+# - dsh::cli::flag writes the literal `true`; every <NAME>_FLAG set to `true`
+#   is folded into its integer namesake (CSV_FLAG -> CSV=1) automatically.
+#   The legacy [FLAG_VAR...] list before `--` is still accepted and ignored.
+# - global --root/--test are resolved here, and --debug raises DFX_LOG_LEVEL.
 dfx::cli::finish() {
   local spec="$1" usage_fn="$2"; shift 2
-  local -a flags=()
-  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
-    flags+=("$1"); shift
-  done
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
   [ "$#" -gt 0 ] && [ "$1" = "--" ] && shift
 
   local arg cli_rc
@@ -438,17 +495,19 @@ dfx::cli::finish() {
     return "$cli_rc"
   fi
   if [ "${#DSH_CLI_REMAINING[@]}" -gt 0 ]; then
-    dfx::log "unknown argument: ${DSH_CLI_REMAINING[0]}"
+    dfx::log::error "unknown argument: ${DSH_CLI_REMAINING[0]}"
     "$usage_fn"
     return 2
   fi
 
   local flag_var target
-  for flag_var in "${flags[@]}"; do
+  for flag_var in $(compgen -v); do
+    [[ "$flag_var" == *_FLAG ]] || continue
     [ "${!flag_var:-}" = true ] || continue
     target="${flag_var%_FLAG}"
     printf -v "$target" '%s' 1
   done
+  dfx::cli::setup_root "$usage_fn" || return 2
   # --debug raises the level for both the shell sink (dfx::log::init) and the
   # Python sink (logconfig), which both read DFX_LOG_LEVEL.
   if [ "${DEBUG_FLAG:-}" = "true" ]; then

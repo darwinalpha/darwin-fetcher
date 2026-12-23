@@ -58,32 +58,16 @@ usage() {
 
 dfx::cli::begin clean_event_consumer
 dfx::cli::value clean_event_consumer queue --into QUEUE --help 'Event queue directory'
-dfx::cli::value clean_event_consumer root --into ROOT --help 'Project root'
-dfx::cli::value clean_event_consumer test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 dfx::cli::value clean_event_consumer max --into MAX --help 'Max events to consume'
 dfx::cli::flag  clean_event_consumer rebuild --into REBUILD_FLAG --help 'Rebuild watermark from data'
-dfx::cli::finish clean_event_consumer usage REBUILD_FLAG -- "$@" || exit $?
+dfx::cli::finish clean_event_consumer usage -- "$@" || exit $?
 
 [ "$REBUILD" -eq 1 ] || [ -n "$QUEUE" ] || { usage; exit 2; }
-# --test DIR (full isolation) and --root are mutually exclusive.
-if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
-  dfx::log::error "--test and --root are mutually exclusive"
-  usage
-  exit 2
-fi
-if [ -n "$TEST_DIR" ]; then
-  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
-  ROOT="$TEST_DIR"
-  dfx::test::export_env "$TEST_DIR"
-else
-  ROOT="$(cd "${ROOT:-.}" && pwd)"
-fi
 # In --test mode, default the queue to the sandbox fetch-done spool so a
 # single --test DIR also isolates the event queue (callers may override).
 if [ -n "$TEST_DIR" ] && [ -n "$DFX_EVENT_QUEUE_DIR" ]; then
   QUEUE="${QUEUE:-$DFX_EVENT_QUEUE_DIR}"
 fi
-
 
 # Business logging: leveled + persisted (DFX_LOG_FILE is inherited when a
 # batch owns the run, so watermark updates share the same log file).

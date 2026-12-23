@@ -52,26 +52,11 @@ usage() {
 }
 
 dfx::cli::begin rotate_logs
+dfx::cli::common rotate_logs dry-run
 dfx::cli::value rotate_logs date --into DATE --help 'Archive date YYYY-MM-DD (default: yesterday)'
 dfx::cli::value rotate_logs log-dir --into LOG_DIR --help 'Log directory'
-dfx::cli::value rotate_logs root --into ROOT --help 'Project root'
-dfx::cli::value rotate_logs test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
-dfx::cli::flag  rotate_logs dry-run --into DRY_RUN_FLAG --help 'Print plan, write nothing'
-dfx::cli::finish rotate_logs usage DRY_RUN_FLAG -- "$@" || exit $?
+dfx::cli::finish rotate_logs usage -- "$@" || exit $?
 
-# --test DIR (full isolation) and --root are mutually exclusive.
-if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
-  dfx::log::error "--test and --root are mutually exclusive"
-  usage
-  exit 2
-fi
-if [ -n "$TEST_DIR" ]; then
-  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
-  ROOT="$TEST_DIR"
-  dfx::test::export_env "$TEST_DIR"
-else
-  ROOT="$(cd "${ROOT:-$DFX_PROJECT_DIR}" && pwd)"
-fi
 
 dfx::cd_root "$ROOT" || exit 2
 

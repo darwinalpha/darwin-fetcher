@@ -54,28 +54,12 @@ usage() {
 }
 
 dfx::cli::begin clean_consumer
+dfx::cli::common clean_consumer csv dry-run
 dfx::cli::value clean_consumer queue --into QUEUE --help 'Event queue directory'
-dfx::cli::value clean_consumer root --into ROOT --help 'Project root'
-dfx::cli::value clean_consumer test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 dfx::cli::value clean_consumer max --into MAX --help 'Max events to consume'
-dfx::cli::flag  clean_consumer csv --into CSV_FLAG --help 'Write CSV alongside parquet'
-dfx::cli::flag  clean_consumer dry-run --into DRY_RUN_FLAG --help 'No writes'
-dfx::cli::finish clean_consumer usage CSV_FLAG DRY_RUN_FLAG -- "$@" || exit $?
+dfx::cli::finish clean_consumer usage -- "$@" || exit $?
 
 [ -n "$QUEUE" ] || { usage; exit 2; }
-# --test DIR (full isolation) and --root are mutually exclusive.
-if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
-  dfx::log::error "--test and --root are mutually exclusive"
-  usage
-  exit 2
-fi
-if [ -n "$TEST_DIR" ]; then
-  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
-  ROOT="$TEST_DIR"
-  dfx::test::export_env "$TEST_DIR"
-else
-  ROOT="$(cd "${ROOT:-.}" && pwd)"
-fi
 # In --test mode, default the queue to the sandbox fetch-done spool so a
 # single --test DIR also isolates the event queue (callers may override).
 if [ -n "$TEST_DIR" ] && [ -n "$DFX_EVENT_QUEUE_DIR" ]; then

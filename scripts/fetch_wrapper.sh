@@ -105,6 +105,7 @@ if [ -n "$RUN_RECORD" ]; then
 fi
 
 dfx::cli::begin fetch_wrapper
+dfx::cli::common fetch_wrapper overwrite dry-run csv
 dfx::cli::value fetch_wrapper source --into SOURCE --help 'Data source'
 dfx::cli::value fetch_wrapper type --into FTYPE --help 'Fetch type'
 dfx::cli::value fetch_wrapper date --into DATE --help 'Run date'
@@ -114,16 +115,11 @@ dfx::cli::value fetch_wrapper symbol --into SYMBOL --help 'Instrument symbol'
 dfx::cli::value fetch_wrapper board-code --into BOARD --help 'Board code'
 dfx::cli::value fetch_wrapper start-date --into START --help 'Range start'
 dfx::cli::value fetch_wrapper end-date --into END --help 'Range end'
-dfx::cli::value fetch_wrapper root --into ROOT --help 'Project root'
-dfx::cli::value fetch_wrapper test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
 # B1: the batch resolved this (type, date)'s paths once and wrote a plan file;
 # --plan-item selects this unit's row so the python tier is not started here.
 dfx::cli::value fetch_wrapper plan --into PLAN --help 'Batch path plan (TSV)'
 dfx::cli::value fetch_wrapper plan-item --into PLAN_ITEM --help 'Row key inside --plan'
-dfx::cli::flag  fetch_wrapper overwrite --into OVERWRITE_FLAG --help 'Force refetch'
-dfx::cli::flag  fetch_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
-dfx::cli::flag  fetch_wrapper csv --into CSV_FLAG --help 'Write CSV alongside parquet'
-dfx::cli::finish fetch_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG CSV_FLAG -- "$@" || exit $?
+dfx::cli::finish fetch_wrapper usage -- "$@" || exit $?
 
 if [ -z "$SOURCE" ] || [ -z "$FTYPE" ]; then
   usage; exit 2
@@ -134,21 +130,6 @@ if [ -n "$DATE" ] && { [ -n "$START" ] || [ -n "$END" ]; }; then
   dfx::die "--date and --start-date/--end-date are mutually exclusive" && exit 2
 fi
 
-# --test DIR (full isolation) and --root are mutually exclusive.
-if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
-  dfx::log::error "--test and --root are mutually exclusive"
-  usage
-  exit 2
-fi
-if [ -n "$TEST_DIR" ]; then
-  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
-  ROOT="$TEST_DIR"
-  dfx::test::export_env "$TEST_DIR"
-else
-  ROOT="$(cd "${ROOT:-.}" && pwd)"
-fi
-
-ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
 # D26: operate from the project root so all relative paths share one base.
 dfx::cd_root "$ROOT" || true

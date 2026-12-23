@@ -92,31 +92,13 @@ if [ -n "$RUN_RECORD" ]; then
 fi
 
 dfx::cli::begin derive_wrapper
+dfx::cli::common derive_wrapper overwrite dry-run no-equivalence-check
 dfx::cli::value derive_wrapper clean-type --into CT --help 'Clean contract'
 dfx::cli::value derive_wrapper date --into DATE --help 'Run date'
-dfx::cli::value derive_wrapper root --into ROOT --help 'Project root'
-dfx::cli::value derive_wrapper test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
-dfx::cli::flag  derive_wrapper overwrite --into OVERWRITE_FLAG --help 'Force rederive'
-dfx::cli::flag  derive_wrapper dry-run --into DRY_RUN_FLAG --help 'No writes'
-dfx::cli::flag  derive_wrapper no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)'
-dfx::cli::finish derive_wrapper usage OVERWRITE_FLAG DRY_RUN_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
+dfx::cli::finish derive_wrapper usage -- "$@" || exit $?
 
 [ -n "$CT" ] && [ -n "$DATE" ] || { usage; exit 2; }
-# --test DIR (full isolation) and --root are mutually exclusive.
-if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
-  dfx::log::error "--test and --root are mutually exclusive"
-  usage
-  exit 2
-fi
-if [ -n "$TEST_DIR" ]; then
-  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
-  ROOT="$TEST_DIR"
-  dfx::test::export_env "$TEST_DIR"
-else
-  ROOT="$(cd "${ROOT:-.}" && pwd)"
-fi
 
-ROOT="$(dfx::path::native "$ROOT")"
 dfx::config::load_paths "$ROOT" || true
 # D26: operate from the project root so all relative paths share one base.
 dfx::cd_root "$ROOT" || true

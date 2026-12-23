@@ -71,45 +71,15 @@ usage() {
 NO_EQUIV=0
 
 dfx::cli::begin select_batch
+dfx::cli::common select_batch limit jobs no-worker worker-handler worker-max-units worker-max-age all dry-run print-tasks check notify no-equivalence-check
 dfx::cli::value select_batch clean-type --into CLEAN_TYPES --help 'Clean contract filter'
 dfx::cli::value select_batch date --into DATES_SPEC --help 'Run dates'
 dfx::cli::value select_batch start-date --into START_DATE --help 'Range start'
 dfx::cli::value select_batch end-date --into END_DATE --help 'Range end'
-dfx::cli::value select_batch limit --into LIMIT --help 'Unit cap'
 dfx::cli::value select_batch max-cache-fails --into MAX_CACHE_FAILS --help 'Consecutive slice-cache failures before a ct is skipped (default 5)'
-dfx::cli::value select_batch jobs --into JOBS --help 'Parallel source groups'
-dfx::cli::value select_batch root --into ROOT --help 'Project root'
-dfx::cli::value select_batch test --into TEST_DIR --help 'Isolated sandbox root (full data+run isolation)'
-dfx::cli::flag  select_batch no-worker --into NO_WORKER_FLAG --help 'Disable the resident python worker'
-dfx::cli::value select_batch worker-handler --into WORKER_HANDLER --help 'Worker handler module:function'
-dfx::cli::value select_batch worker-max-units --into WORKER_MAX_UNITS --help 'Recycle worker after N requests'
-dfx::cli::value select_batch worker-max-age --into WORKER_MAX_AGE --help 'Recycle worker after S seconds'
-dfx::cli::flag  select_batch all --into ALL_FLAG --help 'Reselect fresh units'
-dfx::cli::flag  select_batch dry-run --into DRY_RUN_FLAG --help 'No writes'
-dfx::cli::flag  select_batch print-tasks --into PRINT_TASKS_FLAG --help 'Print task rows and exit'
-dfx::cli::flag  select_batch check --into CHECK_FLAG --help 'Print diff set only'
-dfx::cli::flag  select_batch notify --into NOTIFY_FLAG --help 'Send WeCom notification'
-dfx::cli::flag  select_batch no-equivalence-check --into NO_EQUIV_FLAG --help 'Skip result comparison (always rewrite)'
-dfx::cli::finish select_batch usage NOTIFY_FLAG NO_WORKER_FLAG ALL_FLAG DRY_RUN_FLAG PRINT_TASKS_FLAG CHECK_FLAG NO_EQUIV_FLAG -- "$@" || exit $?
+dfx::cli::finish select_batch usage -- "$@" || exit $?
 [ "$NO_WORKER" = 1 ] && WORKER=0
 
-# --test DIR (full isolation) and --root are mutually exclusive.
-if [ -n "$TEST_DIR" ] && [ -n "$ROOT" ]; then
-  dfx::log::error "--test and --root are mutually exclusive"
-  usage
-  exit 2
-fi
-if [ -n "$TEST_DIR" ]; then
-  TEST_DIR="$(dfx::test::root "$TEST_DIR")" || exit 2
-  ROOT="$TEST_DIR"
-  dfx::test::export_env "$TEST_DIR"
-else
-  ROOT="$(cd "${ROOT:-.}" && pwd)"
-fi
-
-# Git Bash hands /d/... paths to Windows Python, which resolves them as
-# D:\d\... -- remap to the native D:/... form (same rule as done.sh).
-ROOT="$(dfx::path::native "$ROOT")"
 # mktemp under a Windows TMPDIR gives the host safe-delete hook an embedded
 # drive prefix to choke on; force the POSIX scratch dir (same fix as
 # slice_hist.sh's SLICE_SCRATCH_DIR).
