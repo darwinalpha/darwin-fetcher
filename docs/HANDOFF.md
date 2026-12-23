@@ -3506,10 +3506,13 @@ Windows 默认 `%TEMP%` 会在清理阶段触发宿主 safe-delete 阈值；集�
   `symbol_val` 仅用于补全 `task_id`。
 - `scripts/lib/batch.sh`：移除 `dfx::batch::plan_path` 与 `pending_items` 的 plan TSV 写入；
   B5 预过滤的一次性批量 `--resolve-paths --items-stdin` 保持不变。
+- 兼容：`fetch_wrapper.sh --run` 重放历史 `done.json` 时剥离遗留的
+  `--plan` / `--plan-item`，避免已删除的选项触发 usage 错误。
 - 测试：删除 `test_plan_row_skips_the_resolve_process`，
   `test_loop_units_reuse_the_batch_plan` 改写为
   `test_prefilter_batches_resolve_and_wrappers_resolve_each_unit`
-  （断言预过滤 1 次批量解析 + 无 worker 时每单元各自解析）。
+  （断言预过滤 1 次批量解析 + 无 worker 时每单元各自解析）；
+  新增 `test_run_replays_legacy_done_record_with_plan_args` 覆盖历史记录重放。
 
 > §14.15 的 B1 条目与 `docs/perf-audit-2026-12.cn.md` 为当时测量与方案记录，保留原文；
 > 当前路径解析以本节为准。

@@ -86,6 +86,26 @@ if [ -n "$RUN_RECORD" ]; then
     _dfx_prev="$_dfx_arg"
   done
   mapfile -t REPLAY < <(dfx::done::replay_args "$RUN_RECORD" "$RUN_ROOT" fetch_wrapper.sh)
+  # Checkpoints written before B1 removal may still carry --plan/--plan-item,
+  # pointing at a temporary plan file that no longer exists. Drop them so old
+  # records stay replayable; resolve now goes through the resident worker.
+  _dfx_replay_clean=()
+  _dfx_skip_value=0
+  for _dfx_arg in "${REPLAY[@]:-}"; do
+    if [ "$_dfx_skip_value" -eq 1 ]; then
+      _dfx_skip_value=0
+      continue
+    fi
+    case "$_dfx_arg" in
+      --plan|--plan-item) _dfx_skip_value=1; continue ;;
+    esac
+    _dfx_replay_clean+=("$_dfx_arg")
+  done
+  if [ "${#_dfx_replay_clean[@]}" -eq 0 ]; then
+    REPLAY=()
+  else
+    REPLAY=("${_dfx_replay_clean[@]}")
+  fi
   if [ "${#REPLAY[@]}" -eq 0 ]; then
     echo -e "WRAPPER_RESULT\t2\tnone\t-" >&2
     exit 2

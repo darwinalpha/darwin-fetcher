@@ -2356,6 +2356,20 @@ class TestRunReplay:
         calls = (tmp_path / ".stub_calls").read_text(encoding="utf-8").splitlines()
         assert len(calls) == 2
 
+    def test_run_replays_legacy_done_record_with_plan_args(self, tmp_path, env):
+        """Checkpoints written before B1 removal still replay despite --plan/--plan-item."""
+        record = self._done_record(tmp_path, env)
+        data = json.loads(record.read_text(encoding="utf-8"))
+        data["cmd"][1:1] = [
+            "--plan", "/tmp/gone/baostock.stock_daily.20261127.plan",
+            "--plan-item", "AAA",
+        ]
+        record.write_text(json.dumps(data), encoding="utf-8", newline="\n")
+        r = run(self.WRAPPER, "--run", record.as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        assert "WRAPPER_RESULT\t0\tdone.\tbaostock/stock_daily@2026-11-27" in r.stdout
+
     def test_run_accepts_root_relative_record(self, tmp_path, env):
         record = self._done_record(tmp_path, env)
         r = run(self.WRAPPER, "--run", record.relative_to(tmp_path).as_posix(),
