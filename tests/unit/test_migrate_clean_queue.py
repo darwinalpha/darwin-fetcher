@@ -490,3 +490,10 @@ def test_report_merge_clean_thread_safe(migrate):
     assert report.clean_consumed == expected
     assert report.clean_acked == expected
     assert report.clean_totals() == (expected, expected, 0)
+
+
+def test_builtin_type_map_renames_ftshare_realtime_to_snapshot(migrate):
+    """ftshare/stock_realtime is the legacy name for stock_snapshot."""
+    mapping = migrate.merge_type_map(None)
+    assert mapping["ftshare"]["stock_realtime"] == "stock_snapshot"
+    assert migrate.map_type("ftshare", "stock_realtime", mapping) == "stock_snapshot"

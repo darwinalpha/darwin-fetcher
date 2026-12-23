@@ -139,6 +139,7 @@ BUILTIN_TYPE_MAP: Dict[str, Dict[str, str]] = {
         "stock_index_single_global": "stock_index_global_single",
         "stock_code_us": "stock_us_code_meta",
         "stock_hist_us": "stock_us_hist",
+        "stock_realtime": "stock_snapshot",
     },
     "tickflow": {
         "stock_hist_hk": "stock_hk_hist",
