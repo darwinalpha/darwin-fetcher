@@ -591,7 +591,7 @@ wheels = [
 
 [[package]]
 name = "darwin-symbols"
-version = "0.1.1"
+version = "0.1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ohlcvault", extra = ["pandas"] },
@@ -600,9 +600,9 @@ dependencies = [
     { name = "pyarrow" },
     { name = "tickflow" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b9/67/a949603b35d19674e353951f5745747e2c67175ed1c96c3ce3244a5406dc/darwin_symbols-0.1.1.tar.gz", hash = "sha256:d7328d7040f90f9291257f600be28bece528d5e7b84c76bde299b72daffe2845", size = 14646, upload-time = "2026-12-23T10:00:59.379Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/fb/f00cebcdd6b1b96bd5e4be8a8e197fa456dae28f0eb85fb5526872506b82/darwin_symbols-0.1.2.tar.gz", hash = "sha256:88ba26556dc2bee17b9aa32fe333e36882b212edd9194470f3d1114614affef0", size = 15013, upload-time = "2026-12-23T11:30:53.178Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/12/77/40b9f4162fba7e205dc0494f77d35c438ded1cdcf5acb638f97225a4d522/darwin_symbols-0.1.1-py3-none-any.whl", hash = "sha256:c5c4bb2f11b09e07f52039c5b5a76f11d74ecba75cea42369cc3db25e2ede80f", size = 17423, upload-time = "2026-12-23T10:00:58.543Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/99/7b2c267524a964b7dc7e88a223dd09f77737c3c7aebaf4a60058f10529c3/darwin_symbols-0.1.2-py3-none-any.whl", hash = "sha256:c301a13073abeb5f0f050c3492df038ee9d7615de6aa20eee153e9e8d92811b6", size = 17773, upload-time = "2026-12-23T11:30:52.478Z" },
 ]
 
 [[package]]
