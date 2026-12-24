@@ -262,7 +262,9 @@ case "$EXIT_CODE" in
   0)
     if [ "$RC_OUT" != "0" ]; then
       # Exit 0 without a parsable CLEAN_RESULT line: broken contract.
-      dfx::log::error "${UNIT_TAG}: exit 0 without a CLEAN_RESULT line"
+      # Detail belongs at debug level; clean_batch reports the failure once
+      # as WARNING FAIL from WRAPPER_RESULT, without duplication.
+      dfx::log::debug "${UNIT_TAG}: exit 0 without a CLEAN_RESULT line"
       PREFIX="fail."
       OUTPUTS_JSON="-"
     else
@@ -288,7 +290,14 @@ if [ -n "$PREFIX" ] && [ "$DRY_RUN" -eq 0 ]; then
     "$SOURCE" "$FTYPE" "$FETCH_DONE_REL" "$MANIFEST_REL" "$FETCH_HASH" \
     "$EXIT_CODE" "$STARTED_AT" "$FINISHED_AT" \
     "$OUTPUTS_JSON" "$CMD_JSON" "$REBUILT")"
-  dfx::log "CLEAN-DONE ${UNIT_TAG}: ${PREFIX}"
+  # Unlike fetch_batch, clean_batch does not forward wrapper output to stderr;
+  # it reports failed units itself from WRAPPER_RESULT, so a fail. line stays
+  # at debug to avoid duplicating the single WARNING FAIL line.
+  if [ "$PREFIX" = "fail." ]; then
+    dfx::log::debug "CLEAN-DONE ${UNIT_TAG}: ${PREFIX}"
+  else
+    dfx::log "CLEAN-DONE ${UNIT_TAG}: ${PREFIX}"
+  fi
 
   # D25 symmetry: fire-and-forget on done. only, into the clean queue.
   if [ "$PREFIX" = "done." ] && [ -n "$RECORD_PATH" ] && [ -n "$DFX_CLEAN_EVENT_QUEUE_DIR" ]; then

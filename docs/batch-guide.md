@@ -153,8 +153,12 @@ overrides.
 - **Hangs**: the wrapper installs no traps; Ctrl-C makes python return 130
   and the wrapper writes no record;
 - **Batch output**: each wrapper's full output lives in a temp directory
-  (removed when the batch ends); failed units are echoed as `FAIL <unit>`.
-  For debugging run the wrapper directly.
+  (removed when the batch ends). Each failed unit is reported exactly once as
+  `[WARNING] FAIL <unit> (exit=...)` (by the wrapper for fetch, by the batch
+  for clean/select), and the batch only emits `SUMMARY` counts (no per-unit
+  re-echo or `FAILED UNITS` line). A unit that produced no DONE/FAIL line at
+  all is reported by the batch as `NO-RESULT`. For debugging run the wrapper
+  directly.
 
 ## 8. Clean stage (three tiers + two entry points)
 

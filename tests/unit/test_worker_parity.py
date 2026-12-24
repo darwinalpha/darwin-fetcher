@@ -108,3 +108,33 @@ def test_failed_unit_returns_plain_exit_code(monkeypatch):
         "/tmp/unused", "0", "0", "0",
     ])
     assert worker_module.handle(payload) == "3"
+
+
+def test_worker_fetch_payload_marker_reaches_run_fetch(tmp_path: Path, monkeypatch, offline_manager):
+    """A resident worker cannot inherit wrapper env; the 13th payload field carries it."""
+    import os
+    import pandas as pd
+    from tests.fakes.fake_adapter import FakeAdapter
+
+    def fake_register(manager):
+        adapter = FakeAdapter(pd.DataFrame())
+        manager.register("baostock", lambda: adapter)
+
+    monkeypatch.setattr(fetcher_module, "_register_adapters", fake_register)
+    marker = tmp_path / "suspicious.marker"
+    monkeypatch.delenv("DFX_SUSPICIOUS_EMPTY_MARKER", raising=False)
+    payload = "|".join([
+        "fetch", "baostock", "stock_daily", "2026-11-27", "", "", "", "",
+        tmp_path.as_posix(), "0", "0", "0", marker.as_posix(),
+    ])
+    assert worker_module.handle(payload) == "0"
+    assert marker.read_text(encoding="utf-8").strip() == "1"
+    # Per-unit env must not leak into the next request on the same worker.
+    assert "DFX_SUSPICIOUS_EMPTY_MARKER" not in os.environ
+
+    # Legacy 12-field payloads stay compatible and clear any stale env value.
+    monkeypatch.setenv("DFX_SUSPICIOUS_EMPTY_MARKER", str(tmp_path / "stale.marker"))
+    payload_legacy = payload.rsplit("|", 1)[0].replace("2026-11-27", "2026-11-28", 1)
+    assert worker_module.handle(payload_legacy) == "0"
+    assert not (tmp_path / "stale.marker").exists()
+    assert os.environ["DFX_SUSPICIOUS_EMPTY_MARKER"] == str(tmp_path / "stale.marker")

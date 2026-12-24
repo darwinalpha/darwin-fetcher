@@ -172,7 +172,9 @@ case "$EXIT_CODE" in
   0)
     if [ "$RC_OUT" != "0" ]; then
       # Exit 0 without a parsable SELECT_RESULT line: broken contract.
-      dfx::log::error "${UNIT_TAG}: exit 0 without a SELECT_RESULT line"
+      # Detail belongs at debug level; select_batch reports the failure once
+      # as WARNING FAIL from WRAPPER_RESULT, without duplication.
+      dfx::log::debug "${UNIT_TAG}: exit 0 without a SELECT_RESULT line"
       PREFIX="fail."
       OUTPUTS_JSON="-"
     else
@@ -198,7 +200,14 @@ if [ -n "$PREFIX" ] && [ "$DRY_RUN" -eq 0 ]; then
     "$DATE_COMPACT" "$CT" "$WANT_MTIME" \
     "$EXIT_CODE" "$STARTED_AT" "$FINISHED_AT" \
     "$OUTPUTS_JSON" "$CMD_JSON" "$REBUILT")"
-  dfx::log "SELECT-DONE ${UNIT_TAG}: ${PREFIX}"
+  # Unlike fetch_batch, select_batch does not forward wrapper output to stderr;
+  # it reports failed units itself from WRAPPER_RESULT, so a fail. line stays
+  # at debug to avoid duplicating the single WARNING FAIL line.
+  if [ "$PREFIX" = "fail." ]; then
+    dfx::log::debug "SELECT-DONE ${UNIT_TAG}: ${PREFIX}"
+  else
+    dfx::log "SELECT-DONE ${UNIT_TAG}: ${PREFIX}"
+  fi
 fi
 
 echo -e "WRAPPER_RESULT\t${EXIT_CODE}\t${PREFIX:-none}\t${UNIT_TAG}"

@@ -293,7 +293,13 @@ dfx::done::commit_unit() {
     record_path="$(dfx::done::write "$base" "$filename" "$prefix" "fetch" \
       "$source" "$ftype" "$manifest_rel" "$manifest_abs" "$exit_code" \
       "$started_at" "$finished_at" "$cmd_json" "$data_rel" "$rebuilt")"
-    dfx::log "DONE ${unit_tag}: ${prefix}"
+    # A failed unit is reported here (WARNING) and only here: the batch tier
+    # aggregates the WRAPPER_RESULT rows into counts without re-echoing them.
+    if [ "$prefix" = "fail." ]; then
+      dfx::log::warn "FAIL ${unit_tag} (exit=${exit_code})"
+    else
+      dfx::log "DONE ${unit_tag}: ${prefix}"
+    fi
 
     # D25: fire-and-forget only on done. (normal 0 or exit-6 backfill).
     # empty./fail./skip. and 130 never reach here; a disabled queue is a no-op.

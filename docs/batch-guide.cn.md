@@ -146,8 +146,11 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
   exit 6 幂等补录按 manifest 重建抓取事实；`cmd` 与调用时刻属于批次场景，
   重建时记为 `cmd: []` / `rebuilt: true`，不承诺逐字节一致；
 - **单单元卡死**：wrapper 不安装 trap，Ctrl-C 时 python 返回 130，wrapper 不写断点；
-- **batch 输出**：wrapper 的完整输出按单元存于临时目录（运行结束后删除），
-  失败单元的 stderr 由编排层以 `FAIL <unit>` 转述；调试时可单独运行 wrapper。
+- **batch 输出**：wrapper 的完整输出按单元存于临时目录（运行结束后删除）。
+  每条失败单元只报一次 `[WARNING] FAIL <unit> (exit=...)`（fetch 由 wrapper 报，
+  clean/select 由编排层报），编排层只汇总 `SUMMARY` 计数，不再逐条转述或追加
+  `FAILED UNITS`；仅当 wrapper 未产出任何 DONE/FAIL 行时，编排层才以 `NO-RESULT`
+  兜底报告；调试时可单独运行 wrapper。
 
 ## 8. clean 阶段（三层 + 双入口）
 

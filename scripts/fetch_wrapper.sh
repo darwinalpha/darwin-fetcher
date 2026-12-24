@@ -180,10 +180,13 @@ if [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ]; then
   fi
 fi
 
-# One payload shape for both ops: op|source|type|date|symbol|board|start|end|root|ow|csv|dry
-# Root in real Windows form, computed once per wrapper.
+# One payload shape for both ops:
+#   op|source|type|date|symbol|board|start|end|root|ow|csv|dry|marker
+# Root and marker in real Windows form, computed once per wrapper.
 # The payload is one string, so MSYS does NOT translate "/tmp/x" for a child
 # process the way it does for argv: python would read it as <current drive>:\tmp.
+# A resident worker does not inherit the wrapper's per-unit environment, so
+# DFX_SUSPICIOUS_EMPTY_MARKER travels in the payload (fetch op only).
 _DFX_WORKER_ROOT=""
 worker_root_native() {
   if [ -z "$_DFX_WORKER_ROOT" ]; then
@@ -193,11 +196,14 @@ worker_root_native() {
 }
 
 worker_payload() {  # <op>
-  local native_root=""
+  local native_root="" native_marker=""
   native_root="$(worker_root_native)"
-  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$1" "$SOURCE" "$FTYPE" \
+  if [ "$1" = "fetch" ] && [ -n "${DFX_SUSPICIOUS_EMPTY_MARKER:-}" ]; then
+    native_marker="$(dfx::worker::native_path "$DFX_SUSPICIOUS_EMPTY_MARKER")"
+  fi
+  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$1" "$SOURCE" "$FTYPE" \
     "$DATE" "$SYMBOL" "$BOARD" "$START" "$END" "$native_root" \
-    "$OVERWRITE" "$CSV" "$DRY_RUN"
+    "$OVERWRITE" "$CSV" "$DRY_RUN" "$native_marker"
 }
 
 resolved=""

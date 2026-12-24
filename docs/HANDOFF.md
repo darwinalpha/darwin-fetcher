@@ -3611,7 +3611,62 @@ Windows 默认 `%TEMP%` 会在清理阶段触发宿主 safe-delete 阈值；集�
   `fetch_batch.sh` 此前统计恒为 0。现由 `fetch_run_unit` 为每单元创建
   `DFX_SUSPICIOUS_EMPTY_MARKER` 路径（环境变量仅传给该 wrapper 调用），
   `run_fetch` 在 0 行时追加标记；batch 同时检查标记与 `$out` 并清理临时文件。
+  常驻 worker 是独立进程、不继承 wrapper 环境变量，标记路径还随 `fetch` payload
+  第 13 字段传入 worker（见 §21）。
 
 **验证**：全配置 `loop` ↔ `{symbol}` 一致性扫描无异常；`resolve_symbols` 实测
 `us` 输出 `A, AA, ...`、`hk` 默认仍为 `00001.HK`、切到去后缀 handler 为 `00001`；
 `unit_fill_symbol` 后缀恢复与幂等性通过；全量离线测试通过。
+
+---
+
+## 21. 生产复测日志复核与失败日志去重（2026-12-24）
+
+**复测结果**：生产容器重跑 `--test /tmp/cron-test-L30 --cat hist --last-month --limit 2`，
+单元数由 557 降至 56（zzshare 500 单元误展开消除），`done=47 empty=4 skip=0 fail=5 other=0`。
+- 4 条 empty 均为正常无事件：`baostock/stock_adj_hist@000001.SZ/@000002.SZ`
+  （当月无复权因子变更）、`tushare/stock_suspend_hist@000001.SZ/@000002.SZ`（当月无停牌）。
+- 5 条 fail 全部来自 `yfinance`（`gold_us_hist`、`stock_us_hist@A/@AA`、
+  `stock_us_actions@A/@AA`），容器尚未打通 Yahoo 网络/代理；与 `.US` 后缀无关
+  ——修复后 `finzdata`(4)、`massive`(2) 全部 `done`，`yfinance` 的 unit 已是裸 ticker `A`/`AA`。
+- §20 的 `SUSPICIOUS-EMPTY` 标记机制在常驻 worker 模式下最初**未生效**：标记路径
+  通过 wrapper 的环境变量传递，而常驻 worker 是独立 python 进程，仅接收 `|` 分隔的
+  payload，不继承该环境变量，故生产日志 `suspicious_empty=0` 而 `empty=4`。
+  已在本节「常驻 worker 标记透传」修复。
+
+**失败日志去重**（原则：同一条消息只在一个地方出现）：
+- `scripts/lib/done.sh::commit_unit`：失败单元不再输出 INFO 级
+  `DONE <unit>: fail.`，改为唯一一处 `[WARNING] fetch-wrapper: FAIL <unit> (exit=...)`
+  （同时补上 exit code，便于定位）；done./empty./skip. 仍为 INFO `DONE`。
+- `scripts/fetch_batch.sh`：删除逐条 `dfx::log::error "FAIL $unit"` 与末尾
+  `dfx::log::error "FAILED UNITS: ..."`，保留 `SUMMARY` 源级/总级统计计数及
+  `exit 1`。`NO-RESULT` 保留（wrapper 未产出任何 DONE/FAIL 行时它是唯一信号）。
+- `tests/integration/test_scripts.py` 更新断言：WARNING FAIL 出现且仅出现 1 次、
+  无 `FAILED UNITS`；`docs/batch-guide*.md` 同步。
+
+**扩展到 clean / select 链路（同一原则，唯一出口按转发行为决定）**：
+- `clean_batch.sh` / `select_batch.sh` 把 wrapper 输出收进 `$RESULTS_DIR/unit.*.out`
+  而不转发到 stderr，因此不能照搬 fetch 的「wrapper 报、batch 不报」，否则删掉
+  batch 的 `FAIL` 后失败会完全无日志。改为：
+  - `clean_wrapper.sh` / `select_wrapper.sh`：`PREFIX=fail.` 时 `CLEAN-DONE` /
+    `SELECT-DONE` 降为 debug；`exit 0 without a *_RESULT line` 的诊断也降为 debug
+    （原本是 ERROR，与 batch 的 `NO-RESULT` 重复）；done./empty./skip. 仍为 INFO。
+  - `clean_batch.sh` / `select_batch.sh`：`fail.` 分支以唯一一条
+    `[WARNING] FAIL <unit> (exit=<code>)` 报告，删除逐条 `ERROR FAIL` 与末尾
+    `ERROR FAILED UNITS: ...`；`NO-RESULT` 保留（wrapper 无输出时的唯一信号）；
+    `SUMMARY` / `dfx::stats::summary` 与 `exit 1` 不变。
+- `tests/integration/test_clean_batch.py` 断言 `[WARNING] clean-batch: FAIL ...`
+  出现且仅出现 1 次、无 `FAILED UNITS`；`docs/batch-guide*.md` 改为全链路口径。
+
+**常驻 worker 标记透传（修复 `suspicious_empty` 在 worker 模式下恒为 0）**：
+- `scripts/fetch_wrapper.sh::worker_payload`：payload 由 12 字段扩为 13 字段，
+  末尾追加 `marker`（`fetch` op 时取 `DFX_SUSPICIOUS_EMPTY_MARKER` 并经
+  `dfx::worker::native_path` 转成原生路径；`resolve` op 为空）。one-shot 回退路径
+  仍依赖原环境变量，两条路径行为一致。
+- `src/darwin_fetcher/worker.py`：`handle` 解析第 13 字段，用 `_marker_env`
+  上下文管理器在 `run_fetch` 期间设置/清除 `DFX_SUSPICIOUS_EMPTY_MARKER`，
+  返回后恢复原值，避免常驻进程跨单元泄漏；第 13 字段缺省时兼容旧 12 字段调用方
+  并清掉可能的陈旧环境变量。
+- 测试：`tests/unit/test_worker_parity.py` 覆盖空结果写标记、环境变量不残留、
+  旧 12 字段兼容；`tests/integration/test_scripts.py` 覆盖 payload 第 13 字段的
+  原生路径转换与 `resolve` 留空。

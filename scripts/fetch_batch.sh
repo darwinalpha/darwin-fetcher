@@ -757,7 +757,6 @@ fi
 # ---- 3. aggregate: prefix buckets per source and overall ----
 FAILS=0; DONE=0; EMPTY=0; SKIP=0; OTHER=0; PREFILTERED=0
 SUSPECT=0
-declare -a FAILED_UNITS=()
 
 for src in "${SOURCES[@]}"; do
   s_done=0; s_empty=0; s_skip=0; s_fail=0; s_other=0
@@ -769,8 +768,11 @@ for src in "${SOURCES[@]}"; do
       done.) s_done=$((s_done + 1)) ;;
       empty.) s_empty=$((s_empty + 1)) ;;
       skip.|processed) s_skip=$((s_skip + 1)) ;;
-      fail.) s_fail=$((s_fail + 1)); FAILED_UNITS+=("$unit"); dfx::log::error "FAIL $unit" ;;
-      *) s_other=$((s_other + 1)); FAILED_UNITS+=("$unit"); dfx::log::error "NO-RESULT $unit (exit=$code)" ;;
+      # fail. was already logged as WARNING by the wrapper's commit_unit.
+      fail.) s_fail=$((s_fail + 1)) ;;
+      # NO-RESULT means the wrapper emitted no DONE/FAIL line at all, so the
+      # batch is the only place that can report it.
+      *) s_other=$((s_other + 1)); dfx::log::error "NO-RESULT $unit (exit=$code)" ;;
     esac
   done < "$agg"
   # Pre-filtered (already terminal) symbols never became units, so they are
@@ -799,7 +801,6 @@ dfx::stats::summary "" "$((DONE + EMPTY + SKIP + FAILS + OTHER))" \
   dfx::log "PREFILTER skipped=$PREFILTERED symbol(s) with a terminal checkpoint (--no-prefilter to force)"
 [ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
 if [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
-  dfx::log::error "FAILED UNITS: ${FAILED_UNITS[*]}"
   exit 1
 fi
 exit 0

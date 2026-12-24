@@ -304,7 +304,6 @@ dfx::log::debug "WORKER total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS
 
 # ---- 4. aggregate: prefix buckets overall ----
 FAILS=0; DONE=0; EMPTY=0; SKIP=0; OTHER=0
-declare -a FAILED_UNITS=()
 
 for meta in "$RESULTS_DIR"/unit.*.meta; do
   [ -f "$meta" ] || continue
@@ -323,14 +322,11 @@ for meta in "$RESULTS_DIR"/unit.*.meta; do
     done.) DONE=$((DONE + 1)) ;;
     empty.) EMPTY=$((EMPTY + 1)) ;;
     skip.|processed) SKIP=$((SKIP + 1)) ;;
-    fail.)
-      FAILS=$((FAILS + 1)); FAILED_UNITS+=("$unit_tag")
-      dfx::log::error "FAIL $unit_tag"
-      ;;
-    *)
-      OTHER=$((OTHER + 1)); FAILED_UNITS+=("$unit_tag")
-      dfx::log::error "NO-RESULT $unit_tag (exit=$code)"
-      ;;
+    # fail. is reported once here (WARNING); select_wrapper keeps its fail.
+    # line at debug so the failure is not echoed twice.
+    fail.) FAILS=$((FAILS + 1)); dfx::log::warn "FAIL ${unit_tag} (exit=${code})" ;;
+    # NO-RESULT means the wrapper emitted no SELECT-DONE/FAIL line at all.
+    *) OTHER=$((OTHER + 1)); dfx::log::error "NO-RESULT $unit_tag (exit=$code)" ;;
   esac
 done
 
@@ -356,7 +352,6 @@ if [ -s "$CT_BREAKER" ]; then
 fi
 
 if [ "$WORKER_RC" -ne 0 ] || [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
-  dfx::log::error "FAILED UNITS: ${FAILED_UNITS[*]}"
   FINAL_RC=1
 fi
 fi  # end "UNITS -eq 0 or not"

@@ -14,8 +14,13 @@ handler never touches ``data/done``.
 
 Payload (pipe separated, empty field = "not given")::
 
-    resolve|source|type|date|symbol|board|start|end|root|overwrite|csv|dryrun
-    fetch|source|type|date|symbol|board|start|end|root|overwrite|csv|dryrun
+    resolve|source|type|date|symbol|board|start|end|root|overwrite|csv|dryrun|marker
+    fetch|source|type|date|symbol|board|start|end|root|overwrite|csv|dryrun|marker
+
+``marker`` (13th field) is populated only for ``fetch``; it carries the
+per-unit ``DFX_SUSPICIOUS_EMPTY_MARKER`` path, which cannot be inherited from
+the wrapper's environment because this handler runs in a resident process.
+The 13th field is optional so older callers stay compatible.
 
 ``resolve`` answers with the same TSV shape as the CLI (data_rel, manifest_rel,
 date_key, filename, datex, date) and an empty string on failure, which the
@@ -26,7 +31,8 @@ from __future__ import annotations
 
 import contextlib
 import io
-from typing import Any, Dict
+import os
+from typing import Any, Dict, Iterator
 
 from . import config, fetcher
 
@@ -76,15 +82,34 @@ def _args_from(fields: list[str]) -> Dict[str, Any]:
     return args
 
 
+@contextlib.contextmanager
+def _marker_env(marker: str) -> Iterator[None]:
+    """Expose the per-unit empty marker to run_fetch, then restore the env."""
+    key = "DFX_SUSPICIOUS_EMPTY_MARKER"
+    previous = os.environ.get(key)
+    if marker:
+        os.environ[key] = marker
+    else:
+        os.environ.pop(key, None)
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = previous
+
+
 def handle(payload: str) -> str:
     """Serve one request; raise only on programming errors (the server traps)."""
     manager = _ensure_config()
     parts = payload.split("|")
     op = parts[0].strip()
     fields = parts[1:]
-    while len(fields) < len(_FIELDS) + 3:
+    while len(fields) < len(_FIELDS) + 4:
         fields.append("")
     args = _args_from(fields)
+    marker = fields[len(_FIELDS) + 3].strip()
 
     if op == "resolve":
         args["resolve-paths"] = True
@@ -96,7 +121,8 @@ def handle(payload: str) -> str:
         return buffer.getvalue().strip()
 
     if op == "fetch":
-        code = int(fetcher.run_fetch(args, manager=manager))
+        with _marker_env(marker):
+            code = int(fetcher.run_fetch(args, manager=manager))
         # Plain exit code: the server's --fail-codes decides which codes count
         # as failures for its breaker, so no handler-side prefix is needed.
         return str(code)

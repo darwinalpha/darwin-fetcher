@@ -963,7 +963,11 @@ class TestBatch:
         )
         assert r.returncode == 1
         assert "SUMMARY total=1 done=0 empty=0 skip=0 fail=1 other=0" in r.stderr
-        assert "FAILED UNITS" in r.stderr
+        # The wrapper reports the failed unit once as WARNING; the batch must
+        # not re-echo it or append a FAILED UNITS summary line.
+        assert "[WARNING] fetch-wrapper: FAIL baostock/stock_daily@2026-11-27" in r.stderr, r.stderr
+        assert "FAILED UNITS" not in r.stderr
+        assert r.stderr.count("FAIL baostock/stock_daily@2026-11-27") == 1
 
     def test_batch_skips_processed_units(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -1636,6 +1640,26 @@ class TestWorker:
         assert "AFTER_WRITE=OK" in r.stdout, r.stdout
         assert "AFTER_CLEAR=OK" in r.stdout, r.stdout
         assert "C_CLEARED=OK" in r.stdout, r.stdout
+
+    def test_wrapper_payload_carries_suspicious_empty_marker(self, tmp_path, env):
+        """A resident worker cannot inherit wrapper env; the marker goes in field 13."""
+        marker = tmp_path / ".susp.ABC12"
+        snippet = (
+            'snippet="$(sed -n \'/^# One payload shape/,/^resolved=""/p\' '
+            f'"{SCRIPTS / "fetch_wrapper.sh"}" | sed \'$d\')"; '
+            'eval "$snippet"; '
+            'export ROOT=/tmp/root SOURCE=baostock FTYPE=stock_daily '
+            'DATE=2026-11-27 SYMBOL="" BOARD="" START="" END="" '
+            'OVERWRITE=0 CSV=0 DRY_RUN=0; '
+            f'expected="$(dfx::worker::native_path "{marker.as_posix()}")"; '
+            f'DFX_SUSPICIOUS_EMPTY_MARKER="{marker.as_posix()}" worker_payload fetch; echo; '
+            'worker_payload resolve; echo; printf "EXPECTED=%s\\n" "$expected"'
+        )
+        r = run_bash_inline(snippet, env, libs=("common.sh", "worker.sh"))
+        assert r.returncode == 0, r.stderr + r.stdout
+        fetch_line, resolve_line, expected_line = r.stdout.splitlines()
+        assert fetch_line.split("|")[12] == expected_line.split("=", 1)[1]
+        assert resolve_line.split("|")[12] == ""
 
 
 class TestRotateLogs:

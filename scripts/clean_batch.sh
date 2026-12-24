@@ -160,7 +160,6 @@ dfx::log::debug "WORKER total=${STATS[total]:-0} ok=${STATS[ok]:-0} skip=${STATS
 
 # ---- 3. aggregate: prefix buckets per source and overall ----
 FAILS=0; DONE=0; EMPTY=0; SKIP=0; OTHER=0
-declare -a FAILED_UNITS=()
 declare -A S_DONE=() S_EMPTY=() S_SKIP=() S_FAIL=() S_OTHER=()
 
 for meta in "$RESULTS_DIR"/unit.*.meta; do
@@ -189,15 +188,18 @@ for meta in "$RESULTS_DIR"/unit.*.meta; do
       SKIP=$((SKIP + 1))
       S_SKIP["$unit_src"]=$(( ${S_SKIP["$unit_src"]:-0} + 1 ))
       ;;
+    # fail. is reported once here (WARNING); clean_wrapper keeps its fail.
+    # line at debug so the failure is not echoed twice.
     fail.)
       FAILS=$((FAILS + 1))
       S_FAIL["$unit_src"]=$(( ${S_FAIL["$unit_src"]:-0} + 1 ))
-      FAILED_UNITS+=("$unit_tag"); dfx::log::error "FAIL $unit_tag"
+      dfx::log::warn "FAIL ${unit_tag} (exit=${code})"
       ;;
+    # NO-RESULT means the wrapper emitted no CLEAN-DONE/FAIL line at all.
     *)
       OTHER=$((OTHER + 1))
       S_OTHER["$unit_src"]=$(( ${S_OTHER["$unit_src"]:-0} + 1 ))
-      FAILED_UNITS+=("$unit_tag"); dfx::log::error "NO-RESULT $unit_tag (exit=$code)"
+      dfx::log::error "NO-RESULT $unit_tag (exit=$code)"
       ;;
   esac
 done
@@ -211,7 +213,6 @@ done
 dfx::stats::summary "" "$UNITS" "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER"
 [ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
 if [ "$WORKER_RC" -ne 0 ] || [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
-  dfx::log::error "FAILED UNITS: ${FAILED_UNITS[*]}"
   exit 1
 fi
 exit 0

@@ -238,5 +238,9 @@ class TestCleanBatch:
         r = run("--root", tmp_path.as_posix(), env=env)
         assert r.returncode == 1
         assert "SUMMARY total=1 done=0 empty=0 skip=0 fail=1 other=0" in r.stderr
-        assert "FAILED UNITS" in r.stderr
+        # clean_batch does not forward wrapper output, so it is the single
+        # place that reports the failed unit (WARNING); no FAILED UNITS line.
+        assert "[WARNING] clean-batch: FAIL baostock/stock_daily@2026-11-27 (exit=" in r.stderr, r.stderr
+        assert "FAILED UNITS" not in r.stderr
+        assert r.stderr.count("FAIL baostock/stock_daily@2026-11-27") == 1
         assert clean_done_path(tmp_path, "baostock", prefix="fail.").is_file()
