@@ -54,6 +54,8 @@
         "method": "market_sentiment",
         "filename": "{start_date_c}_{end_date_c}",
         "cli_args": ["start_date", "end_date"],
+        "loop": "",
+        "item_arg": "",
         "kwargs": {
           "date1": "{start_date}",
           "date2": "{end_date}"

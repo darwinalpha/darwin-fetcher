@@ -75,8 +75,12 @@
       },
       "stock_market_hist": {
         "merge": "${this.fetch.defaults.hist}",
-        "help": "CN market daily aggregates history",
+        "help": "CN market daily aggregates history (daily_info; market-wide, no symbol loop)",
         "method": "daily_info",
+        "filename": "{start_date_c}_{end_date_c}",
+        "cli_args": ["start_date", "end_date"],
+        "loop": "",
+        "item_arg": "",
         "kwargs": {
           "start_date": "{start_date_c}",
           "end_date": "{end_date_c}",
@@ -151,8 +155,9 @@
       },
       "stock_index_basic_hist": {
         "merge": "${this.fetch.defaults.hist}",
-        "help": "One key index's fundamentals history",
+        "help": "One key index's fundamentals history (index_dailybasic requires trade_date or ts_code, so it must loop over real index codes)",
         "method": "index_dailybasic",
+        "loop": "loop_index_code",
         "kwargs": {
           "ts_code": "{symbol}",
           "start_date": "{start_date_c}",
@@ -169,11 +174,14 @@
       },
       "gold_hist": {
         "merge": "${this.fetch.defaults.hist}",
-        "help": "One SGE spot contract's daily history",
+        "help": "All SGE spot contracts' daily history over a date range (sge_daily; ts_code optional, no symbol loop)",
         "method": "sge_daily",
         "mindate": "2002-10-30",
+        "filename": "{start_date_c}_{end_date_c}",
+        "cli_args": ["start_date", "end_date"],
+        "loop": "",
+        "item_arg": "",
         "kwargs": {
-          "ts_code": "{symbol}",
           "start_date": "{start_date_c}",
           "end_date": "{end_date_c}"
         }

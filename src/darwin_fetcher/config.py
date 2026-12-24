@@ -327,6 +327,20 @@ def clean_field_rules(source: str, fetch_type: str) -> Dict[str, Any]:
     return merged
 
 
+def clean_symbol_suffix(source: str, fetch_type: str) -> str:
+    """Suffix restored on ``symbol`` at clean time for one fetch type.
+
+    US fetch loops strip ``.US`` because FinzData / Massive / yfinance expect
+    bare tickers; clean outputs keep the canonical ``darwin-symbols`` key
+    format (``A.US``). Declared per type as
+    ``cleaner.<source>.clean.types.<fetch_type>.symbol_suffix``.
+    """
+    value = get_config(
+        f"cleaner.{str(source).lower()}.clean.types.{fetch_type}.symbol_suffix"
+    )
+    return str(value or "")
+
+
 def clean_storage_config() -> Dict[str, Any]:
     """Return the clean storage layout config (base_dir / done_dir)."""
     value = get_config("cleaner.storage") or {}
@@ -519,6 +533,7 @@ __all__ = [
     "list_clean_types",
     "clean_map_for",
     "clean_field_rules",
+    "clean_symbol_suffix",
     "clean_storage_config",
     "select_storage_config",
     "select_arbitration_config",

@@ -348,7 +348,9 @@ def run_clean(args: Dict[str, Any]) -> int:
 
         context = resolve_context(source, fetch_type, record)
         rules = build_rules(source, fetch_type)
-        overrides = middleware_overrides(source, context)
+        overrides = middleware_overrides(
+            source, context, config.clean_symbol_suffix(source, fetch_type)
+        )
         read_options = read_options_for(source)
         outputs: List[Dict[str, Any]] = []
         rows_total = 0

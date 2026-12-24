@@ -7,6 +7,7 @@
         "outputs": [
           "stk_ohlcv_us"
         ],
+        "symbol_suffix": ".US",
         "mapping": {
           "T": "symbol",
           "o": "open",
@@ -21,6 +22,7 @@
         "outputs": [
           "stk_ohlcv_us"
         ],
+        "symbol_suffix": ".US",
         "context": {
           "symbol": "unit"
         },
@@ -37,6 +39,7 @@
         "outputs": [
           "stk_us_code_meta"
         ],
+        "symbol_suffix": ".US",
         "mapping": {
           "ticker": "symbol",
           "currency_name": "currency"

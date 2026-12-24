@@ -17,6 +17,7 @@
         "outputs": [
           "stk_ohlcv_us_adj"
         ],
+        "symbol_suffix": ".US",
         "mapping": {
           "merge": "${this.clean.field.mapping}"
         }
@@ -25,6 +26,7 @@
         "outputs": [
           "stk_valuation"
         ],
+        "symbol_suffix": ".US",
         "context": {
           "symbol": "unit"
         },
@@ -42,6 +44,7 @@
         "outputs": [
           "stk_us_fundamentals"
         ],
+        "symbol_suffix": ".US",
         "context": {
           "symbol": "unit",
           "trade_date": "data_path_run_day"
@@ -54,6 +57,7 @@
         "outputs": [
           "stk_us_profile"
         ],
+        "symbol_suffix": ".US",
         "context": {
           "symbol": "unit",
           "trade_date": "data_path_run_day"

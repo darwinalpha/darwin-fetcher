@@ -16,7 +16,7 @@
         "help": "One US ticker's daily history (raw Close + Adj Close via auto_adjust=false)",
         "method": "history",
         "exchange": "NYSE",
-        "loop": "loop_symbols_from_stock_code",
+        "loop": "loop_strip_region_suffix",
         "kwargs": {
           "symbol": "{symbol}",
           "start": "{start_date}",
@@ -50,7 +50,7 @@
         "enabled": false,
         "method": "history",
         "exchange": "NYSE",
-        "loop": "loop_symbols_from_stock_code",
+        "loop": "loop_strip_region_suffix",
         "kwargs": {
           "symbol": "{symbol}",
           "start": "{start_date}",
@@ -64,7 +64,7 @@
         "help": "One US ticker's company profile (189 fields: sector, industry, country, IPO, market cap, ...); a monthly snapshot keyed by the explicit --date (path {date_c}), e.g. the first of each month",
         "method": "info",
         "exchange": "NYSE",
-        "loop": "loop_symbols_from_stock_code",
+        "loop": "loop_strip_region_suffix",
         "kwargs": {
           "symbol": "{symbol}"
         }
@@ -74,7 +74,7 @@
         "help": "One US ticker's dividends and stock splits (actions)",
         "method": "actions",
         "exchange": "NYSE",
-        "loop": "loop_symbols_from_stock_code",
+        "loop": "loop_strip_region_suffix",
         "kwargs": {
           "symbol": "{symbol}",
           "start": "{start_date}",
@@ -86,7 +86,7 @@
         "help": "One US ticker's annual financial statements (income, balance sheet, cash flow); a monthly snapshot keyed by the explicit --date (path {date_c}), e.g. the first of each month",
         "method": "financials",
         "exchange": "NYSE",
-        "loop": "loop_symbols_from_stock_code",
+        "loop": "loop_strip_region_suffix",
         "kwargs": {
           "symbol": "{symbol}"
         }

@@ -703,3 +703,35 @@ def test_fuyao_hot_heat_is_numeric_and_date_comes_from_unit():
     assert "trade_date" not in middlewares.unit_fill_trade_date(
         df, ctx, {"source": "zzshare"}
     ).columns
+
+
+def test_clean_symbol_suffix_restores_us_ticker_idempotently():
+    import pandas as pd
+    from darwin_cleaner import CleanContext
+
+    config.load_config()
+    for source, ftype in (
+        ("yfinance", "stock_us_hist"),
+        ("yfinance", "stock_us_actions"),
+        ("finzdata", "stock_us_adj_hist"),
+        ("finzdata", "stock_us_valuation"),
+        ("massive", "stock_us_hist"),
+    ):
+        assert cleaner.config.clean_symbol_suffix(source, ftype) == ".US"
+    assert cleaner.config.clean_symbol_suffix("yfinance", "gold_us_hist") == ""
+    assert cleaner.config.clean_symbol_suffix("ohlcvault", "stock_hk_hist") == ""
+
+    ctx = CleanContext(output_key="stk_ohlcv_us", contract=None, rules=None, report=None)
+    overrides = cleaner.middleware_overrides("yfinance", {"symbol": "A"}, ".US")
+    assert overrides["unit_fill_symbol"].params["symbol_suffix"] == ".US"
+    out = middlewares.unit_fill_symbol(
+        pd.DataFrame({"close": [1.0]}), ctx, overrides["unit_fill_symbol"].params
+    )
+    assert out["symbol"].tolist() == ["A.US"]
+    # Already-suffixed values are unchanged.
+    out2 = middlewares.unit_fill_symbol(
+        pd.DataFrame({"symbol": ["A.US"], "close": [1.0]}),
+        ctx,
+        overrides["unit_fill_symbol"].params,
+    )
+    assert out2["symbol"].tolist() == ["A.US"]

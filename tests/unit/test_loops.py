@@ -115,3 +115,49 @@ def test_universe_handlers_query_their_own_type_without_loading_auto(monkeypatch
 def test_list_output_is_normalized_to_strings(monkeypatch):
     monkeypatch.setattr(loops, "dispatch", lambda *a, **kw: ["600000.SH", 1])
     assert loops.resolve_symbols("loop_symbols_from_stock_code", "cn") == ["600000.SH", "1"]
+
+
+def test_strip_region_suffix_is_generic_and_does_not_mutate_cache(monkeypatch):
+    frames = {
+        ("us", "stock"): _frame([("A.US", "US"), ("AA.US", "US"), ("BRK.B.US", "US")]),
+        ("hk", "stock"): _frame([("00001.HK", "HK"), ("09988.HK", "HK")]),
+        ("cn", "stock"): _frame([("600000.SH", "SH"), ("000001.SZ", "SZ")]),
+    }
+    monkeypatch.setattr(loops, "_region_frame", lambda region, symbol_type: frames[(region, symbol_type)])
+    assert loops.resolve_symbols("loop_strip_region_suffix", "us") == ["A", "AA", "BRK.B"]
+    assert loops.resolve_symbols("loop_strip_region_suffix", "hk") == ["00001", "09988"]
+    assert loops.resolve_symbols("loop_strip_region_suffix", "cn") == ["600000.SH", "000001.SZ"]
+    assert loops.resolve_symbols("loop_strip_region_suffix", "us", strip_suffix=".US") == ["A", "AA", "BRK.B"]
+    # Cached frames are shared across handlers; stripping must not mutate them.
+    assert frames[("us", "stock")]["symbol"].tolist() == ["A.US", "AA.US", "BRK.B.US"]
+
+
+def test_us_adapter_types_pair_strip_loop_with_clean_suffix():
+    config.load_config()
+    for source in ("finzdata", "massive", "yfinance"):
+        for ftype in config.list_types(source):
+            cfg = config.type_config(source, ftype)
+            if not cfg.get("enabled", True):
+                continue
+            if ftype == "gold_us_hist":
+                assert cfg.get("loop") == ""
+                assert config.clean_symbol_suffix(source, ftype) == ""
+            else:
+                assert cfg.get("loop") == "loop_strip_region_suffix", (source, ftype)
+                assert config.clean_symbol_suffix(source, ftype) == ".US", (source, ftype)
+
+
+def test_hist_types_without_symbol_dimension_do_not_inherit_stock_loop():
+    config.load_config()
+    for source, ftype in (
+        ("tushare", "gold_hist"),
+        ("tushare", "stock_market_hist"),
+        ("zzshare", "stock_sentiment_hist"),
+    ):
+        cfg = config.type_config(source, ftype)
+        assert cfg.get("loop") == ""
+        assert cfg.get("item_arg") == ""
+        blob = str(cfg.get("kwargs")) + str(cfg.get("cli_args")) + str(cfg.get("filename"))
+        assert "{symbol}" not in blob, (source, ftype)
+    # index_dailybasic requires trade_date or ts_code: it must loop real index codes.
+    assert config.type_config("tushare", "stock_index_basic_hist")["loop"] == "loop_index_code"

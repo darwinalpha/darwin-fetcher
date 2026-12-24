@@ -32,6 +32,8 @@ __all__ = [
     "resolve_symbols",
     "loop_symbols_from_stock_code",
     "loop_symbols_from_stock_code_no_bj",
+    "loop_strip_region_suffix",
+    "REGION_SYMBOL_SUFFIX",
     "loop_index_code",
     "loop_global_index_code",
     "loop_symbols_from_etf_code",
@@ -83,6 +85,37 @@ def loop_symbols_from_stock_code_no_bj(params: Any, ctx: Any) -> Any:
     return auto[mask]
 
 
+REGION_SYMBOL_SUFFIX = {"us": ".US", "hk": ".HK"}
+
+
+@handler(id="darwin_fetcher.loops::loop_strip_region_suffix", hook="fetch.loop")
+def loop_strip_region_suffix(params: Any, ctx: Any) -> Any:
+    """Stock universe with the region's exchange suffix removed.
+
+    ``darwin-symbols`` keys are suffixed (``A.US``, ``00700.HK``), while US
+    vendors (FinzData / Massive / yfinance) expect bare tickers (``A``). The
+    suffix comes from ``ctx['region']`` via :data:`REGION_SYMBOL_SUFFIX` and
+    can be overridden with ``ctx['strip_suffix']``. The clean tier restores
+    ``.US`` via its ``symbol_suffix`` declaration.
+
+    HK vendors (OHLCVault / TickFlow) require ``.HK`` and expect ``.HK`` clean
+    outputs, so their types do NOT use this handler; the function itself is
+    region-agnostic and supports ``.HK`` for any future source that needs it.
+    """
+    frame = params["auto"].frame()
+    override = ctx.get("strip_suffix")
+    suffix = str(override or REGION_SYMBOL_SUFFIX.get(str(ctx.get("region", "")), "")).upper()
+    if not suffix:
+        return frame
+    symbols = frame["symbol"].astype(str)
+    mask = symbols.str.upper().str.endswith(suffix)
+    if not mask.any():
+        return frame
+    out = frame.copy()
+    out.loc[mask, "symbol"] = symbols[mask].str.slice(0, -len(suffix))
+    return out
+
+
 @handler(id="darwin_fetcher.loops::loop_index_code", hook="fetch.loop")
 def loop_index_code(params: Any, ctx: Any) -> Any:
     """Index universe of the region."""
@@ -110,6 +143,7 @@ def loop_tufile_keys(params: Any, ctx: Any) -> Any:
 LOOP_HANDLERS = (
     loop_symbols_from_stock_code,
     loop_symbols_from_stock_code_no_bj,
+    loop_strip_region_suffix,
     loop_index_code,
     loop_global_index_code,
     loop_symbols_from_etf_code,
@@ -119,7 +153,7 @@ LOOP_REGISTRY = Registry([spec_from(fn) for fn in LOOP_HANDLERS])
 DEFAULT_LOOP = "darwin_fetcher.loops::loop_symbols_from_stock_code"
 
 
-def resolve_symbols(loop: str, region: str) -> List[str]:
+def resolve_symbols(loop: str, region: str, strip_suffix: str | None = None) -> List[str]:
     """Resolve auto-expanded loop items for one (loop ref, region) pair.
 
     ``loop`` is any reference accepted by ``darwin_handler.resolve``: a short
@@ -132,6 +166,8 @@ def resolve_symbols(loop: str, region: str) -> List[str]:
     ref = str(loop or "").strip() or DEFAULT_LOOP
     params = {"auto": AutoSymbols(region)}
     ctx = {"stage": "fetch", "hook": "fetch.loop", "region": region}
+    if strip_suffix:
+        ctx["strip_suffix"] = strip_suffix
     with contextlib.redirect_stdout(io.StringIO()):
         items = dispatch(ref, params, ctx, registry=LOOP_REGISTRY)
     if hasattr(items, "columns"):

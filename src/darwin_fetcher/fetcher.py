@@ -397,6 +397,16 @@ def run_fetch(
                 fetch_type,
                 {k: v for k, v in fetch_params.items() if k not in ("root",)},
             )
+            # A resident worker's stderr goes to its own log, not the wrapper's
+            # stdout, so the batch's grep of the wrapper output misses this
+            # warning. A marker file gives the batch an exact per-unit signal.
+            marker = os.environ.get("DFX_SUSPICIOUS_EMPTY_MARKER")
+            if marker:
+                try:
+                    with open(marker, "a", encoding="utf-8") as fh:
+                        fh.write("1\n")
+                except OSError:
+                    pass
         return EXIT_OK
 
     except KeyboardInterrupt:

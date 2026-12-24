@@ -28,11 +28,20 @@ def unit_fill_symbol(
     source guard is needed: one run serves one source, and ``params`` only
     carries ``symbol`` for the types that declare it.
     """
-    if "symbol" in df.columns:
-        return df
-    value = params.get("symbol")
-    if value is not None:
+    if "symbol" not in df.columns:
+        value = params.get("symbol")
+        if value is None:
+            return df
         df["symbol"] = value
+    suffix = params.get("symbol_suffix")
+    if suffix:
+        # Restore the canonical exchange suffix stripped by the fetch loop
+        # (e.g. ``A`` -> ``A.US``). Idempotent: already-suffixed values stay.
+        df["symbol"] = df["symbol"].map(
+            lambda v: v
+            if pd.isna(v) or str(v).upper().endswith(str(suffix).upper())
+            else f"{v}{suffix}"
+        )
     return df
 
 

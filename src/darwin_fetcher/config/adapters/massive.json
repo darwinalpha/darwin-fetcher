@@ -29,7 +29,7 @@
         "help": "One US stock's raw daily history (adjusted=false)",
         "method": "aggs",
         "exchange": "NYSE",
-        "loop": "loop_symbols_from_stock_code",
+        "loop": "loop_strip_region_suffix",
         "kwargs": {
           "ticker": "{symbol}",
           "start_date": "{start_date}",

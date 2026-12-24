@@ -81,3 +81,23 @@ total/SUMMARY，也不产生 manifest 或 checkpoint。显式 `--symbols` 名单
   `loop_symbols_from_stock_code_no_bj` 输出 5570 个、0 个 `.BJ`；指数 28 个中无 `.BJ`。
 - 单测/集成测试与导入成本约束：`test_loops.py`、`test_config.py`、
   `test_import_cost.py`、`test_scripts.py`、`test_fetch_batch_fixes.py` 全绿。
+
+---
+
+## 补充：生产容器测试后的符号口径与 loop 继承修正
+
+生产容器 `--cat hist --last-month --limit 2` 的 20 条异常中，除 4 条正常空结果
+（无复权/停牌事件）与 1 条 `yfinance/gold_us_hist` 网络问题外，其余 15 条由
+`.US` 未剥离和 loop 继承错误引起。本次修正：
+
+1. **通用去后缀 handler**：`loop_strip_region_suffix` 按 region 去后缀
+   （`us: .US`、`hk: .HK`，可用 `strip_suffix` 覆盖），美股 3 源 10 个类型接入。
+   港股经核对 OHLCVault / TickFlow / clean 契约均要求 `.HK`，**不接入**去后缀。
+2. **clean 补回 `.US`**：`cleaner.<source>.clean.types.<ft>.symbol_suffix = ".US"`
+   经 `config.clean_symbol_suffix` → `middleware_overrides` → `unit_fill_symbol`
+   在 order=16 幂等补回，保证 clean 输出 `A.US`；`GC=F` 不补。
+3. **`loop: ""`**：`zzshare/stock_sentiment_hist`、`tushare/gold_hist`、
+   `tushare/stock_market_hist` 去掉 symbol 维度；`tushare/stock_index_basic_hist`
+   因上游要求 `trade_date` 或 `ts_code` 改用 `loop_index_code`。
+4. **`SUSPICIOUS-EMPTY` 标记**：常驻 worker 0 行时写 `DFX_SUSPICIOUS_EMPTY_MARKER`，
+   batch 汇总不再漏计。

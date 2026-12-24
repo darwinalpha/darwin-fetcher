@@ -369,3 +369,18 @@ def test_adapter_manager_caches_one_instance_per_source():
     manager.register("x", lambda: made.append(1) or Dummy())
     assert manager.get_adapter("x") is manager.get_adapter("x")
     assert len(made) == 1
+
+
+def test_empty_result_writes_suspicious_empty_marker(tmp_path, monkeypatch):
+    import pandas as pd
+    from tests.fakes.fake_adapter import FakeAdapter
+
+    def fake_register(manager):
+        adapter = FakeAdapter(pd.DataFrame())
+        manager.register("baostock", lambda: adapter)
+
+    monkeypatch.setattr(fetcher_module, "_register_adapters", fake_register)
+    marker = tmp_path / "suspicious.marker"
+    monkeypatch.setenv("DFX_SUSPICIOUS_EMPTY_MARKER", str(marker))
+    assert fetcher_module.run_fetch(_args(tmp_path)) == EXIT_OK
+    assert marker.read_text(encoding="utf-8").strip() == "1"

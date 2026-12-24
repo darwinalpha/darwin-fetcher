@@ -87,13 +87,18 @@ def read_options_for(source: str) -> ReadOptions:
 def middleware_overrides(
     source: str,
     context: Mapping[str, Any] | None = None,
+    symbol_suffix: str = "",
 ) -> Dict[str, Any]:
     """Build per-request params for the source middleware.
 
     ``context`` maps target column -> resolved value for one fetch unit
-    (e.g. from ``cleaner.resolve_context``).
+    (e.g. from ``cleaner.resolve_context``). ``symbol_suffix`` is the
+    canonical exchange suffix restored by ``unit_fill_symbol`` after a fetch
+    loop stripped it for a vendor.
     """
     values: Dict[str, Any] = {"source": source}
+    if symbol_suffix:
+        values["symbol_suffix"] = symbol_suffix
     for column, value in (context or {}).items():
         values[str(column)] = value
     return {

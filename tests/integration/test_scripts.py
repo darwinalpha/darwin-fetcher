@@ -1357,6 +1357,25 @@ class TestExpansionHelpers:
         assert r.returncode == 0, r.stderr
         assert r.stdout.splitlines() == ["600000.SH", "830799.BJ"]
 
+    def test_expand_loop_less_hist_types_have_no_inner_dimension(self):
+        """Types with ``loop: ""`` expand to one range unit, not a symbol loop."""
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
+            'dfx::batch::expand "" 0 '
+            '"gold_hist,stock_market_hist,stock_sentiment_hist,stock_index_basic_hist" '
+            '0 "" 0 2026-11-01 2026-11-30 "" 0 ""'
+        )
+        r = self._bash(script)
+        assert r.returncode == 0, r.stderr
+        rows = [line.split("|") for line in r.stdout.splitlines()]
+        by_type = {row[2]: row for row in rows}
+        for ftype in ("gold_hist", "stock_market_hist", "stock_sentiment_hist"):
+            assert by_type[ftype][4] == "", (ftype, by_type[ftype])
+            assert by_type[ftype][6] == ""
+        assert by_type["stock_index_basic_hist"][4] == "--symbol"
+        assert by_type["stock_index_basic_hist"][6] == "loop_index_code"
+
 
 class TestParallelSourceIsolation:
     """Source groups run concurrently (--jobs), so per-handler scratch files

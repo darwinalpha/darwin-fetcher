@@ -406,10 +406,16 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
     prev_a="$a"
   done
   [ -n "$symbol_val" ] && task_id="${task_id}@${symbol_val}"
+  # A resident worker logs to its own file, so its SUSPICIOUS-EMPTY warning
+  # never reaches $out. Give run_fetch a per-unit marker path it can touch
+  # directly; the batch counts either signal.
+  local suspicious_marker=""
+  suspicious_marker="$(mktemp "$RESULTS_DIR/.susp.XXXXXX")" && rm -f "$suspicious_marker" || suspicious_marker=""
   # Word splitting is intended for $date_args ("--date D" or the two range
   # flags); it is built from ISO dates, never from user text.
   # shellcheck disable=SC2086
-  bash "$WRAPPER" --source "$src" --type "$ftype" --root "$ROOT" \
+  DFX_SUSPICIOUS_EMPTY_MARKER="$suspicious_marker" \
+    bash "$WRAPPER" --source "$src" --type "$ftype" --root "$ROOT" \
     "${extra_args[@]}" $date_args "$@" > "$out" 2>&1
   local rc=$?
 
@@ -429,9 +435,10 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
   # holiday, but it is also how a wrong request looks). Surface its count in
   # the batch summary so it cannot be missed just because nobody read per-unit
   # logs -- see §15.8 of HANDOFF.
-  if grep -aq 'SUSPICIOUS-EMPTY' "$out"; then
+  if { [ -n "$suspicious_marker" ] && [ -s "$suspicious_marker" ]; } || grep -aq 'SUSPICIOUS-EMPTY' "$out"; then
     printf '%s\t%s\n' "$src" "$task_id" >> "$RESULTS_DIR/suspicious_empty.tsv"
   fi
+  [ -n "$suspicious_marker" ] && rm -f "$suspicious_marker"
 
   local wres
   wres="$(grep -a '^WRAPPER_RESULT' "$out" | tail -1 || true)"

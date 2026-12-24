@@ -522,6 +522,13 @@ tests/
 
 因此美股 loop 必须**剥离 `.US` 后缀**；A股 `.SH`/`.SZ` 保持不变。**不要改 darwin-symbols 的输出格式**，映射放在 fetcher 层。
 
+落地（§20）：`loop_strip_region_suffix` 按 `ctx["region"]` 通用去后缀
+（`us → .US`、`hk → .HK`，可由 `ctx["strip_suffix"]` 覆盖），仅美股类型接入；
+港股两个源（OHLCVault / TickFlow）以及 clean 契约都要求 `xxxxx.HK`，**港股配置不去后缀**。
+clean 侧由 `cleaner.<source>.clean.types.<ft>.symbol_suffix = ".US"` 驱动
+`unit_fill_symbol` 幂等补回 `.US`，保证 clean 输出仍是 `A.US` 口径
+（`yfinance/gold_us_hist` 的 `GC=F` 是期货代码，不补后缀）。
+
 ---
 
 ## 7. 已知问题与注意事项
@@ -3555,3 +3562,56 @@ Windows 默认 `%TEMP%` 会在清理阶段触发宿主 safe-delete 阈值；集�
 
 **验证**：真实符号缓存（2026-12-22 快照）中 `cn/stock` 共 5930 个、其中 `.BJ` 360 个，
 `loop_symbols_from_stock_code_no_bj` 输出 5570 个且 0 个 `.BJ`；指数 28 个中无 `.BJ`。
+
+---
+
+## 20. 美股 `.US` 去后缀 + clean 补回；修正 loop 继承错误（2026-12-24 生产容器测试）
+
+**触发**：生产容器 `scripts/fetch_batch.sh --test /tmp/cron-test-L30 --cat hist --last-month --limit 2`
+出现 12 empty / 7 fail / 1 NO-RESULT，逐项核对后除 2 条 `baostock/stock_adj_hist`
+与 2 条 `tushare/stock_suspend_hist`（正常无复权/停牌事件）以及 1 条
+`yfinance/gold_us_hist`（容器网络/VPN）外，其余 17 条均源于两类配置缺陷：
+
+1. 美股 loop 未剥离 `.US`：`finzdata` / `massive` / `yfinance` 都期望裸 ticker
+   （`A`、`AA`），而 darwin-symbols 主键是 `A.US`，导致 10 条 empty/fail。
+2. 部分 `hist` 类型未覆盖 `defaults.hist` 的 `loop_symbols_from_stock_code`，
+   把 A 股清单送进上金所/指数基本面/全市场汇总/市场情绪接口，导致 5 条 empty
+   与 zzshare 500 单元误展开（`exit=2`）。
+
+**变更**：
+- `loops.py` 新增 `@handler(id="darwin_fetcher.loops::loop_strip_region_suffix")`
+  通用区域去后缀 handler：`REGION_SYMBOL_SUFFIX = {"us": ".US", "hk": ".HK"}`，
+  从 `ctx["region"]` 取后缀（可由 `ctx["strip_suffix"]` / `resolve_symbols(..., strip_suffix=...)` 覆盖），
+  对 `params["auto"].frame()` 的 `symbol` 列做不区分大小写的后缀剥离，返回副本不污染缓存。
+  `finzdata.json` / `massive.json` / `yfinance.json` 的美股类型全部改用它；
+  `yfinance/gold_us_hist` 保持 `loop: ""`（`GC=F` 硬编码）。
+- **港股核对结论**：OHLCVault `codes.normalize` 与 TickFlow 文档都要求 `xxxxx.HK`，
+  且 `docs/ohlcvault-fetch-clean-report.cn.md` / `stk_ohlcv_hk` 的 clean `symbol`
+  也是 `xxxxx.HK`；生产日志中 `ohlcvault` / `tickflow` 的港股单元均 `done`。
+  因此港股**不去后缀**，通用 handler 保留 `.HK` 支持供未来源使用。
+- clean 侧补回 `.US`：新增 `config.clean_symbol_suffix(source, fetch_type)`，
+  读取 `cleaner.<source>.clean.types.<ft>.symbol_suffix`；`middleware_overrides`
+  把该值传给 `unit_fill_symbol`，在 order=16 填/补 `symbol` 时幂等追加后缀
+  （`A` → `A.US`，已有 `.US` 不变）。声明在 `cleaners/{yfinance,finzdata,massive}.json`
+  的美股股票类型；`gold_us_hist` 不声明（期货 `GC=F`）。
+  注意 `field_transform`（order=15）早于 `unit_fill_symbol`（order=16），
+  因此 clean 补后缀不能写在 `clean.field.transform` 里。
+- `loop: ""` 修正：
+  - `zzshare/stock_sentiment_hist`：`loop: ""`、`item_arg: ""`（原本 `cli_args` /
+    `filename` 已无 symbol 维度），消除 500 单元误展开与 `exit=2`。
+  - `tushare/gold_hist`：`loop: ""`、`item_arg: ""`，去掉 `ts_code` 与 `{symbol}`，
+    改按 `sge_daily(start_date, end_date)` 区间一次取全部上金所合约（实测 861 行，
+    `ts_code` 为可选参数）。
+  - `tushare/stock_market_hist`（附带发现）：`daily_info` 也是全市场接口，
+    同样改 `loop: ""`，消除按股票重复拉取同一份市场汇总。
+  - `tushare/stock_index_basic_hist`：**不能**用 `loop: ""`（实测 `index_dailybasic`
+    传 `start_date`/`end_date` 会报 `trade_date,ts_code参数至少输入一个`，
+    逗号分隔 `ts_code` 也返回 0 行），改为 `loop: "loop_index_code"` 使用真实指数代码。
+- `SUSPICIOUS-EMPTY` 可观测性：常驻 worker 的 stderr 不进 wrapper `$out`，
+  `fetch_batch.sh` 此前统计恒为 0。现由 `fetch_run_unit` 为每单元创建
+  `DFX_SUSPICIOUS_EMPTY_MARKER` 路径（环境变量仅传给该 wrapper 调用），
+  `run_fetch` 在 0 行时追加标记；batch 同时检查标记与 `$out` 并清理临时文件。
+
+**验证**：全配置 `loop` ↔ `{symbol}` 一致性扫描无异常；`resolve_symbols` 实测
+`us` 输出 `A, AA, ...`、`hk` 默认仍为 `00001.HK`、切到去后缀 handler 为 `00001`；
+`unit_fill_symbol` 后缀恢复与幂等性通过；全量离线测试通过。
