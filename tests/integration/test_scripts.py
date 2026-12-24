@@ -1326,6 +1326,37 @@ class TestExpansionHelpers:
         assert r.returncode == 0, r.stderr
         assert r.stdout == ""
 
+    def test_load_symbols_dispatches_the_configured_loop_ref(self):
+        """The loop ref reaches the Python resolver verbatim; no suffix parsing."""
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
+            'dfx::py() { printf "PY:%s:%s:%s\\n" "$1" "$2" "$3"; }; '
+            'dfx::batch::load_symbols stock_hist loop_symbols_from_stock_code_no_bj auto; '
+            'dfx::batch::load_symbols stock_index_hist loop_index_code auto; '
+            'dfx::batch::load_symbols stock_us_hist "" auto'
+        )
+        r = self._bash(script)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == [
+            "PY:-:cn:loop_symbols_from_stock_code_no_bj",
+            "PY:-:cn:loop_index_code",
+            "PY:-:us:",
+        ]
+
+    def test_load_symbols_explicit_list_bypasses_the_loop_handler(self):
+        """A caller-supplied list is final: loop filtering only shapes auto."""
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
+            'dfx::py() { echo "PY $*"; return 1; }; '
+            'dfx::batch::load_symbols stock_hist loop_symbols_from_stock_code_no_bj '
+            '"600000.SH,830799.BJ"'
+        )
+        r = self._bash(script)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == ["600000.SH", "830799.BJ"]
+
 
 class TestParallelSourceIsolation:
     """Source groups run concurrently (--jobs), so per-handler scratch files

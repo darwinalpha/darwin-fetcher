@@ -16,9 +16,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from darwin_config import add_config, get_config, init_config
+from darwin_handler import UnknownHandlerError, resolve
 
 from .constants import CONFIG_DIR
 from .errors import ConfigError
+from .loops import LOOP_REGISTRY
 
 # Files that declare an in-file ``mount`` and therefore must go through
 # add_config(), in dependency order. Per-source files are globbed (below): each
@@ -74,6 +76,34 @@ def load_config(
 
     if user_config is not None:
         add_config(str(user_config))
+
+    validate_loop_names()
+
+
+def validate_loop_names() -> None:
+    """Reject adapter types whose configured ``loop`` names an unknown handler.
+
+    Short names and ``namespace::name`` IDs are resolved against the
+    ``darwin-handler`` loop registry at config load time. ``module:function``
+    references stay lazy and are resolved when the loop is expanded, so loading
+    config never imports heavy extension modules.
+    """
+    known = ", ".join(
+        spec.id.rsplit("::", 1)[-1] for spec in LOOP_REGISTRY
+    )
+    for source in sources():
+        for fetch_type in list_types(source):
+            cfg = type_config(source, fetch_type)
+            loop = str(cfg.get("loop") or "").strip()
+            if not loop or (":" in loop and "::" not in loop):
+                continue
+            try:
+                resolve(loop, LOOP_REGISTRY)
+            except UnknownHandlerError as exc:
+                raise ConfigError(
+                    f"Unknown loop handler {loop!r} on {source}/{fetch_type}; "
+                    f"known: {known} (or leave loop empty for auto)"
+                ) from exc
 
 
 def type_config(source: str, fetch_type: str) -> Dict[str, Any]:
@@ -475,6 +505,7 @@ def list_select_types() -> List[str]:
 
 __all__ = [
     "load_config",
+    "validate_loop_names",
     "type_config",
     "list_types",
     "cli_args",

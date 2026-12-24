@@ -9,7 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from darwin_fetcher import config
+from darwin_fetcher.errors import ConfigError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -640,3 +643,23 @@ def test_rate_limit_ignores_junk_values(monkeypatch):
     resolved = config.rate_limit("x", None)
     assert resolved["max_retries"] == 3   # unparseable -> fallback
     assert resolved["interval"] == 1.5    # numeric string still works
+
+
+def test_validate_loop_names_rejects_unknown_handler(monkeypatch):
+    monkeypatch.setattr(config, "sources", lambda: ["demo"])
+    monkeypatch.setattr(config, "list_types", lambda source: ["bad"])
+    monkeypatch.setattr(config, "type_config", lambda source, ftype: {"loop": "loop_missing"})
+    with pytest.raises(ConfigError, match="loop_missing"):
+        config.validate_loop_names()
+
+
+def test_validate_loop_names_accepts_empty_known_and_import_refs(monkeypatch):
+    monkeypatch.setattr(config, "sources", lambda: ["demo"])
+    monkeypatch.setattr(config, "list_types", lambda source: ["empty", "known", "external"])
+    loops = {
+        "empty": "",
+        "known": "loop_symbols_from_stock_code",
+        "external": "my_pkg.loops:drop_bj",
+    }
+    monkeypatch.setattr(config, "type_config", lambda source, ftype: {"loop": loops[ftype]})
+    config.validate_loop_names()

@@ -506,6 +506,7 @@ dependencies = [
     { name = "darwin-cli" },
     { name = "darwin-collector" },
     { name = "darwin-config" },
+    { name = "darwin-handler" },
     { name = "darwin-logger" },
     { name = "darwin-merger" },
     { name = "darwin-shell" },
@@ -538,6 +539,7 @@ requires-dist = [
     { name = "darwin-cli", specifier = ">=0.3.2,<0.4" },
     { name = "darwin-collector", specifier = ">=0.2.0,<0.3" },
     { name = "darwin-config", specifier = ">=0.3.3,<0.4" },
+    { name = "darwin-handler", specifier = ">=0.1.0,<0.2" },
     { name = "darwin-logger", specifier = ">=0.1.4,<0.2" },
     { name = "darwin-merger", specifier = ">=0.1.3,<0.2" },
     { name = "darwin-shell", specifier = ">=0.2.0,<0.3" },
@@ -558,6 +560,15 @@ requires-dist = [
     { name = "zzshare", specifier = ">=0.4.19" },
 ]
 provides-extras = ["test"]
+
+[[package]]
+name = "darwin-handler"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/42/35/caeed26d147cccdacc962a2dcd4dc44d1fad8bf326411f73935ea7b013c3/darwin_handler-0.1.0.tar.gz", hash = "sha256:865956d99505638fa36f3eb826361a4d8fb5a571dbc87d7aa66707b06f0723d4", size = 16631, upload-time = "2026-12-24T06:58:05.999Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/41/de/a949bff2f3585117ee30ee546eb6493a0bf9b14e13e14591147b19437f2d/darwin_handler-0.1.0-py3-none-any.whl", hash = "sha256:c51b2bc7b9587fefa6e54625edeb5788f4268c894cc6963d3ae6127005f3a3b7", size = 20030, upload-time = "2026-12-24T06:58:05.142Z" },
+]
 
 [[package]]
 name = "darwin-logger"

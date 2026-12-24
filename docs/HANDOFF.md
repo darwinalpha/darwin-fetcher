@@ -3516,3 +3516,42 @@ Windows 默认 `%TEMP%` 会在清理阶段触发宿主 safe-delete 阈值；集�
 
 > §14.15 的 B1 条目与 `docs/perf-audit-2026-12.cn.md` 为当时测量与方案记录，保留原文；
 > 当前路径解析以本节为准。
+
+---
+
+## 19. loop 值改为 darwin-handler 引用分发；baostock 排除 `.BJ` 生效（2026-12-24）
+
+**动机**：`baostock` 不支持北交所（`bj.*`），配置里 `stock_hist` / `stock_adj_hist` /
+`stock_hist_5m` 早已写 `"loop": "loop_symbols_from_stock_code_no_bj"`，但
+`scripts/lib/batch.sh` 的 `load_symbols` 只按 loop 名里是否含 `etf` / `index`
+做字符串猜测，`_no_bj` 后缀完全没生效。结果 `--symbols auto` 会把 360 只 `.BJ`
+股票也展开成单元，进 baostock 后空数据/报错、白耗限流与重试，还污染 done/统计。
+
+**变更**：
+- 新增依赖 `darwin-handler>=0.1.0,<0.2`（独立库，见 `C:/coding/darwin-handler`）：
+  统一 handler 契约 `fn(params, ctx) -> output`，提供 Registry、引用解析与
+  dispatch / pipeline / notify 调用模式。
+- 新增 `src/darwin_fetcher/loops.py`：loop handler 与普通函数 + `@handler` 声明，
+  注册在 `darwin_handler.Registry`（`LOOP_REGISTRY`），不再自建注册表或解析
+  loop 名后缀。内置函数：`loop_symbols_from_stock_code`（默认 auto）、
+  `loop_symbols_from_stock_code_no_bj`（按 `.BJ` 后缀与 `exchange == BJ` 过滤）、
+  `loop_index_code`、`loop_global_index_code`（`100.*` 静态表）、
+  `loop_symbols_from_etf_code`、`loop_tufile_keys`。`resolve_symbols(loop, region)`
+  通过 `dispatch` 调用，支持短名、完整 ID 与外部 `module:function` 引用；
+  `params` 携带惰性 auto 展开，`ctx` 携带 region/stage/hook。
+- `scripts/lib/batch.sh`：删除 `symbol_type_for_loop`；`load_symbols` 的 `auto`
+  分支把 `region` 与配置的 loop 引用交给 `resolve_symbols`。显式 `--symbols FILE`
+  / 逗号清单仍绕过 loop handler（与旧语义一致）。
+- `src/darwin_fetcher/config.py`：`load_config()` 末尾调用 `validate_loop_names()`，
+  通过 `darwin_handler.resolve` 校验短名与 ID；`module:function` 延迟至展开时解析，
+  避免配置加载导入重模块。模块保持无 pandas 顶层导入（导入成本约束不变）。
+- 测试：新增 `tests/unit/test_loops.py`（注册表覆盖全部配置、`no_bj` 过滤、空 loop
+  走默认 auto、params/ctx 传递、未知引用提前报错、完整 ID 与外部 `module:function`、
+  index/etf/global 不加载 auto）；`tests/unit/test_config.py` 新增 loop 名校验；
+  `tests/integration/test_scripts.py` 新增 `load_symbols` 分发与显式清单绕过用例；
+  `test_fetch_batch_fixes.py` 的符号缓存失败桩改为匹配 `resolve_symbols`。
+- 文档：`docs/batch-guide*.md` 的 symbol 来源说明、`docs/project-structure*.md`
+  目录结构同步；变更说明见 `docs/change-notes-2026-12-24-loop-functions.cn.md`。
+
+**验证**：真实符号缓存（2026-12-22 快照）中 `cn/stock` 共 5930 个、其中 `.BJ` 360 个，
+`loop_symbols_from_stock_code_no_bj` 输出 5570 个且 0 个 `.BJ`；指数 28 个中无 `.BJ`。

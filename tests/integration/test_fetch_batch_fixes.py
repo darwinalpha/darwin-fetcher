@@ -140,7 +140,7 @@ def test_auto_symbol_failure_fails_fast_with_clear_error(stub: Path) -> None:
         py_stub.write_text(
             "#!/usr/bin/env bash\n"
             'src="$(cat)"\n'
-            'if [[ "$src" == *"get_symbols"* ]]; then\n'
+            'if [[ "$src" == *"resolve_symbols"* ]]; then\n'
             '  echo "SymbolsCacheError: refresh failed and no usable cache exists" >&2\n'
             "  exit 1\n"
             "fi\n"

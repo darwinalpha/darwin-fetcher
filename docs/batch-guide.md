@@ -81,7 +81,7 @@ back to `python -m darwin_fetcher.share.fetch`), `DARWIN_FETCHER_DONE_DIR` (defa
 | Shape | Unit granularity | Dates | Symbols |
 |---|---|---|---|
 | Cross-section (no `loop` key) | 1 type x 1 trading day | `trading_days_in_range(start, end, calendar)` | n/a |
-| Loop (`loop` key in config) | 1 type x 1 symbol (whole range in one call) | `--start-date/--end-date` passed through | `--symbols auto` (darwin-symbols; region from the type-name prefix cn/hk/us; loop names containing index/etf pull the index/etf lists) / file / comma list |
+| Loop (`loop` key in config) | 1 type x 1 symbol (whole range in one call) | `--start-date/--end-date` passed through | `--symbols auto` (the `loop` value is a darwin-handler reference dispatched to a loop handler; region from the type-name prefix cn/hk/us; empty loop uses the default auto stock universe, `no_bj` and other handlers filter or switch universe) / file / comma list |
 
 Calendars derive from the type region: cn->SSE, hk->HKEX, us->NYSE
 (`--calendar` / `DARWIN_FETCHER_CALENDAR` override). Disabled types are

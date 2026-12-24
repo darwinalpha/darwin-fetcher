@@ -51,6 +51,7 @@ darwin-fetcher/
 │   ├── writer.py                      # atomic parquet + manifest writer
 │   ├── dates.py                       # thin wrapper over darwin-calendar + readiness rule
 │   ├── config.py               # add_config() layered loading
+│   ├── loops.py                # darwin-handler loop handlers (auto expansion)
 │   ├── config/                        # the only config tree, shipped in the wheel
 │   │   ├── app.json                   # global app/log/storage settings
 │   │   ├── adapter.json               # shared adapter defaults (DSL merge source)

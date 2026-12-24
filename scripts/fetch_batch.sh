@@ -557,7 +557,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
     return 1
   }
   if ! dfx::batch::items "$ftype" "$item_args" "$loop" "$SYMBOLS_SPEC" > "$items_tmp"; then
-    dfx::log::error "SYMBOLS ${src}/${ftype}: auto symbol resolution failed (darwin_symbols cache); pass --symbols or repair the symbol cache"
+    dfx::log::error "SYMBOLS ${src}/${ftype}: auto symbol resolution failed (loop handler or darwin_symbols cache); pass --symbols or repair the symbol cache"
     rm -f "$items_tmp"
     # Report through the normal aggregation channel so the batch exits non-zero
     # and operators see the real cause instead of a silent total=0 success.

@@ -51,6 +51,7 @@ darwin-fetcher/
 │   ├── writer.py                      # 原子写 parquet + manifest
 │   ├── dates.py                       # 薄封装 darwin-calendar + 数据就绪规则
 │   ├── config.py               # add_config() 分层加载包内默认 + 用户覆盖
+│   ├── loops.py                # darwin-handler loop handlers（auto 展开分发）
 │   ├── config/                        # 唯一的配置树，随 wheel 分发
 │   │   ├── app.json                   # 全局 app/log/storage 设置
 │   │   ├── adapter.json               # 共享 adapter 默认（DSL merge 源）

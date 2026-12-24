@@ -105,14 +105,6 @@ dfx::batch::calendar_for_exchange() {  # <exchange> <type> <explicit 0|1> <calen
   printf '%s' "$__cal"
 }
 
-dfx::batch::symbol_type_for_loop() {  # <loop name> -> darwin-symbols type
-  case "$1" in
-    *etf*) printf 'etf' ;;
-    *index*) printf 'index' ;;   # D21: index codes come from darwin-symbols
-    *) printf 'stock' ;;
-  esac
-}
-
 # Enumerate the full adapter matrix as
 # "source|type|category|loop|enabled|cli_args|exchange|source_enabled".
 # `category` (daily|hist|single|meta|snapshot) and `exchange` come from the
@@ -176,36 +168,27 @@ dfx::batch::unsatisfied_arg() {  # <cli_args_csv> <has_loop 0|1>
   printf '%s' "$__bad"
 }
 
-# Resolve symbol lists for loop types: auto (darwin-symbols) | FILE | LIST.
-dfx::batch::load_symbols() {  # <type> <loop_name> <symbols_spec>
+# Resolve symbol lists for loop types: auto | FILE | LIST.
+#
+# The configured loop value is a darwin-handler reference (short name, handler
+# ID, or module:function). resolve_symbols dispatches it with the default auto
+# expansion as params and the stage environment as ctx; the handler decides
+# what items to return (filter, or another universe). An empty loop uses the
+# default auto handler.
+dfx::batch::load_symbols() {  # <type> <loop_ref> <symbols_spec>
   local ftype="$1" loop="$2" spec="$3"
   if [ "$spec" = "auto" ]; then
-    local region stype
+    local region
     dfx::batch::region_for_type_into region "$ftype"
-    stype="$(dfx::batch::symbol_type_for_loop "$loop")"
-    dfx::py - "$region" "$stype" <<'PYEOF'
-import contextlib
-import io
+    dfx::py - "$region" "$loop" <<'PYEOF'
 import sys
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 
-from darwin_symbols import get_static_codes, get_symbols
+from darwin_fetcher.loops import resolve_symbols
 
-region, stype = sys.argv[1], sys.argv[2]
-# The underlying clients announce themselves on stdout on a cold cache; that
-# noise must never reach the symbol list the batch loop consumes.
-sink = io.StringIO()
-with contextlib.redirect_stdout(sink):
-    if region == "global":
-        # Global indexes span 13 markets, so the region filter cannot express
-        # them. They live in the compiled-in constants as secid ``100.*``;
-        # get_static_codes touches neither network nor cache.
-        rows = get_static_codes(type=stype)
-        rows = rows[rows["symbol"].astype(str).str.startswith("100.")]
-    else:
-        rows = get_symbols(region=region, type=stype)
-for symbol in rows["symbol"]:
+region, loop = sys.argv[1], sys.argv[2]
+for symbol in resolve_symbols(loop, region):
     print(symbol)
 PYEOF
   elif [ -f "$spec" ]; then
