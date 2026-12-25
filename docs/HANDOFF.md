@@ -3746,3 +3746,20 @@ or directory`。
 3 项，以及 `TestInterruptCleanup::test_stop_bg_kills_descendant_tree_before_temp_cleanup`
 （后台子孙进程循环写临时目录，`stop_bg` 后删目录无 `No such file or directory`）。
 
+## 24. FinzData 未知 ticker 转 skip 与 reparented 孙进程清理（2026-12-25）
+
+- **404 unknown ticker → `skip.`**：生产 manifest 证实 `finzdata/stock_us_fundamentals`
+  的 FAIL 为 `AdapterDataError: ... 404: unknown ticker: AAA`（确定性上游未覆盖该
+  ticker，`RetryPolicy` 不重试该类错误）。`adapters/finzdata.py::_to_adapter_error`
+  将 `status_code == 404` 且 detail 含 `unknown ticker` 映射为 `SkipError`（exit 5 →
+  `skip.`），不再写 `fail.` 被 `repair_fetch.sh` 每晚重放；其它 404 仍为 `AdapterDataError`。
+- **SIGINT 漏网孙进程**：`^C` 的 SIGINT 发往整个前台进程组，顶层 `run_group` 可能在
+  `stop_bg` 执行前就死亡，孙进程被 reparented 到 PID 1，`jobs -pr` 与 PPID 遍历都找不到，
+  于是在 EXIT trap 删除 `$RESULTS_DIR` 后继续报 `line 416/447: No such file or directory`。
+  `fetch_batch.sh` 导出 `DFX_BATCH_TOKEN`，`stop_bg` 在 Linux 上额外按
+  `/proc/<pid>/environ` 中的该标记扫描并终止全部残留进程；`fetch_run_unit` 在
+  `mktemp`、wrapper 重定向与 agg 写入前补 `[ -d "$RESULTS_DIR" ] || return 130` 兜底。
+- 测试：`tests/unit/test_adapter_finzdata.py` 覆盖 404 unknown ticker → `EXIT_SKIP`
+  与其它 404 仍为数据错误；`TestInterruptCleanup` 新增 reparented 孙进程清理测试
+  （仅 Linux `/proc` 环境启用）。
+

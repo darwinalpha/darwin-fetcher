@@ -25,6 +25,7 @@ from darwin_collector import (
 from darwin_collector.adapters import BaseAdapter
 
 from ..dates import date_window_kwargs
+from ..errors import SkipError
 from ._util import clean_kwargs
 
 __all__ = ["FinzdataAdapter"]
@@ -272,6 +273,12 @@ class FinzdataAdapter(BaseAdapter):
                 method=method,
                 context=context,
             )
+        # 404 "unknown ticker" is deterministic: the vendor's universe does
+        # not cover this symbol (SPAC units, warrants, delisted tickers...).
+        # A permanent skip keeps repair_fetch from replaying it every night;
+        # other 404s (wrong endpoint) remain a data error.
+        if status_code == 404 and "unknown ticker" in str(detail).lower():
+            return SkipError(f"FinzData 未知 ticker: {detail}")
         if status_code == 429:
             return AdapterRateLimitError(
                 f"FinzData 限流: {detail}",

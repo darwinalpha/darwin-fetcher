@@ -1434,6 +1434,38 @@ echo CLEAN
         assert "CLEAN" in r.stdout
         assert "No such file or directory" not in r.stderr
 
+    @pytest.mark.skipif(not Path("/proc/self").exists(), reason="token sweep requires Linux /proc")
+    def test_stop_bg_kills_reparented_grandchildren(self, env):
+        """SIGINT can kill run_group before stop_bg runs; grandchildren
+        reparented to PID 1 are still discoverable via DFX_BATCH_TOKEN."""
+        script = f'''
+set -uo pipefail
+. "{SCRIPTS / "lib" / "common.sh"}"
+. "{SCRIPTS / "lib" / "batch.sh"}"
+export DFX_BATCH_TOKEN="test-$$-$RANDOM"
+results="$(mktemp -d)"
+trap 'rm -rf "$results"' EXIT
+bash -c '
+  d="$1"
+  bash -c "while :; do echo x >> \"\\$d/out\"; sleep 0.05; done" &
+  wait
+' _ "$results" &
+root=$!
+sleep 0.3
+kill -KILL "$root" 2>/dev/null || true
+wait "$root" 2>/dev/null || true
+sleep 0.1
+dfx::batch::stop_bg
+rm -rf "$results"
+echo CLEAN
+'''
+        r = subprocess.run(
+            ["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "CLEAN" in r.stdout
+        assert "No such file or directory" not in r.stderr
+
 
 class TestExpandConfigValidation:
     """Types whose cli_args batch cannot supply are skipped at expansion with
@@ -1493,9 +1525,9 @@ class TestExpandConfigValidation:
         assert r.returncode == 0, r.stderr
         today = date.today().isoformat()
         rows = [line.split("|") for line in r.stdout.splitlines()]
-        assert len(rows) == 3  # 3 config-supplyable meta types (3 others SKIP-TYPE)
+        assert len(rows) == 2  # 2 enabled meta types (board/member metas disabled)
         assert all(row[1] == "meta" and row[3] == f"--date {today}" for row in rows)
-        assert r.stderr.count("SKIP-TYPE ") == 3
+        assert r.stderr.count("SKIP-TYPE ") == 0
 
     def test_meta_explicit_date_is_preserved(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -1506,7 +1538,7 @@ class TestExpandConfigValidation:
         )
         assert r.returncode == 0, r.stderr
         rows = [line.split("|") for line in r.stdout.splitlines()]
-        assert len(rows) == 3
+        assert len(rows) == 2
         assert all(row[3] == "--date 2026-12-01" for row in rows)
 
     def test_meta_rejects_date_range(self, tmp_path, stub_bin, env):

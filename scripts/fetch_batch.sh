@@ -302,6 +302,10 @@ export CLEAN
 # ---- 1. pure expansion (stdout: source|cat|type|date_args|item_args|exchange|loop) ----
 TASKS_FILE="$(mktemp)"
 RESULTS_DIR="$(mktemp -d)"
+# Inherited by every child; stop_bg uses it to find reparented grandchildren
+# after ^C kills the top-level run_group shells via the foreground pgrp.
+DFX_BATCH_TOKEN="$$-$RANDOM-$RANDOM"
+export DFX_BATCH_TOKEN
 trap 'dfx::batch::stop_bg; dfx::worker::stop_stage; rm -f "$TASKS_FILE"; rm -rf "$RESULTS_DIR"' EXIT
 
 dfx::batch::expand \
@@ -409,7 +413,9 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
   # never reaches $out. Give run_fetch a per-unit marker path it can touch
   # directly; the batch counts either signal.
   local suspicious_marker=""
+  [ -d "$RESULTS_DIR" ] || return 130
   suspicious_marker="$(mktemp "$RESULTS_DIR/.susp.XXXXXX")" && rm -f "$suspicious_marker" || suspicious_marker=""
+  [ -d "$RESULTS_DIR" ] || return 130
   # Word splitting is intended for $date_args ("--date D" or the two range
   # flags); it is built from ISO dates, never from user text.
   # shellcheck disable=SC2086
@@ -434,11 +440,13 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
   # holiday, but it is also how a wrong request looks). Surface its count in
   # the batch summary so it cannot be missed just because nobody read per-unit
   # logs -- see §15.8 of HANDOFF.
+  [ -d "$RESULTS_DIR" ] || return 130
   if { [ -n "$suspicious_marker" ] && [ -s "$suspicious_marker" ]; } || grep -aq 'SUSPICIOUS-EMPTY' "$out"; then
     printf '%s\t%s\n' "$src" "$task_id" >> "$RESULTS_DIR/suspicious_empty.tsv"
   fi
   [ -n "$suspicious_marker" ] && rm -f "$suspicious_marker"
 
+  [ -d "$RESULTS_DIR" ] || return 130
   local wres
   wres="$(grep -a '^WRAPPER_RESULT' "$out" | tail -1 || true)"
   if [ -n "$wres" ]; then

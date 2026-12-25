@@ -71,19 +71,50 @@ dfx::batch::descendants_of() {
 # Stop the entire background process tree BEFORE the EXIT trap removes
 # RESULTS_DIR, so no surviving grandchild can write into a deleted temp dir.
 dfx::batch::stop_bg() {
-  local -a roots=() descendants=() pids=()
-  local pid i alive=0
+  local -a roots=() descendants=() pids=() unique=()
+  local pid i alive=0 entry envfile
+  local -A seen=() token_seen=()
   while IFS= read -r pid; do
     [ -n "$pid" ] && roots+=("$pid")
   done < <(jobs -pr)
-  [ "${#roots[@]}" -gt 0 ] || return 0
+  if [ "${#roots[@]}" -gt 0 ]; then
+    # Snapshot first: once a root is killed its children are reparented and can
+    # no longer be discovered by PPID.
+    while IFS= read -r pid; do
+      [ -n "$pid" ] && descendants+=("$pid")
+    done < <(dfx::batch::descendants_of "${roots[@]}")
+  fi
+  pids=("${descendants[@]:-}" "${roots[@]:-}")
 
-  # Snapshot first: once a root is killed its children are reparented and can
-  # no longer be discovered by PPID.
-  while IFS= read -r pid; do
-    [ -n "$pid" ] && descendants+=("$pid")
-  done < <(dfx::batch::descendants_of "${roots[@]}")
-  pids=("${descendants[@]:-}" "${roots[@]}")
+  # SIGINT from ^C goes to the whole foreground process group: a top-level
+  # run_group shell can die BEFORE stop_bg runs, reparenting its grandchildren
+  # to PID 1 so neither jobs -pr nor PPID traversal can see them. Every process
+  # forked by this batch inherits DFX_BATCH_TOKEN in /proc/<pid>/environ, so
+  # sweep by that marker as well (Linux/Debian containers).
+  if [ -d /proc/self ] && [ -n "${DFX_BATCH_TOKEN:-}" ]; then
+    for envfile in /proc/[0-9]*/environ; do
+      [ -r "$envfile" ] || continue
+      pid="${envfile#/proc/}"; pid="${pid%/environ}"
+      [ "$pid" = "$$" ] && continue
+      [ -n "${token_seen[$pid]:-}" ] && continue
+      while IFS= read -r -d '' entry; do
+        if [ "$entry" = "DFX_BATCH_TOKEN=$DFX_BATCH_TOKEN" ]; then
+          token_seen["$pid"]=1
+          pids+=("$pid")
+          break
+        fi
+      done < "$envfile" 2>/dev/null || true
+    done
+  fi
+
+  for pid in "${pids[@]:-}"; do
+    [ -n "$pid" ] || continue
+    [ -n "${seen[$pid]:-}" ] && continue
+    seen["$pid"]=1
+    unique+=("$pid")
+  done
+  pids=("${unique[@]:-}")
+  [ "${#pids[@]}" -eq 0 ] && return 0
 
   for pid in "${pids[@]}"; do
     kill -TERM "$pid" 2>/dev/null || true

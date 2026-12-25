@@ -394,11 +394,10 @@ MANUAL_ONLY_TYPES = frozenset({
     # the value, so these are invoked manually with the explicit flag.
     ("zzshare", "stock_plate_rank_daily"),
     ("zzshare", "stock_finance_pit_daily"),
-    ("zzshare", "stock_ths_boards_meta"),
-    ("zzshare", "stock_ths_board_members_meta"),
-    # Eastmoney board members: cli_args=[date, board_code]; the board code is
-    # an enum (BK****) batch expansion cannot pick, same shape as the THS one.
-    ("ftshare", "stock_em_board_members_meta"),
+    # Board meta / member types are enabled=false (ad95176); they are not in
+    # this allowlist because the contract requires every entry to be enabled.
+    # They remain runnable via fetch_wrapper.sh with explicit --board-kind /
+    # --board-code, or by later adding a live-universe loop provider.
 })
 
 # What batch expansion can supply for each expansion shape.

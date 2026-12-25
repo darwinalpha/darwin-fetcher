@@ -4,7 +4,7 @@ Frozen behaviors:
   - API key must come from ``credentials``; the library never reads env vars.
   - ``Client`` dataset methods and yfinance-style helpers are dispatched by name.
   - Framework chunk keys (``start_date`` / millis) map to SDK ``start`` / ``end``.
-  - ``FinzError.status`` maps 401 / 403 / 429 / 5xx to typed exceptions.
+  - ``FinzError.status`` maps 401 / 403 / 404-unknown-ticker / 429 / 5xx to typed exceptions.
   - Instances are reusable; ``reauth`` rebuilds the client with stored credentials.
 """
 
@@ -22,6 +22,8 @@ from darwin_collector import (
     AdapterRateLimitError,
 )
 from darwin_fetcher.adapters.finzdata import FinzdataAdapter
+from darwin_fetcher.constants import EXIT_SKIP
+from darwin_fetcher.errors import SkipError, exit_code_for_exception
 
 
 class FakeFinzError(Exception):
@@ -252,6 +254,30 @@ def test_error_classification(monkeypatch, error, expected, available):
     assert exc.value.source == "finzdata"
     assert exc.value.method == "prices"
     assert adapter.is_available() is available
+
+
+def test_unknown_ticker_404_is_skip(monkeypatch):
+    """A deterministic 404 unknown ticker must not become a replayable fail."""
+    inject_fake_sdk(monkeypatch)
+    adapter = FinzdataAdapter()
+    adapter.ensure_ready({"api_key": "fz_test"})
+    FakeClient.instances[0].error = FakeFinzError(404, "unknown ticker: AAA")
+
+    with pytest.raises(SkipError) as exc:
+        adapter.collect_once("prices", symbol="AAA")
+
+    assert exit_code_for_exception(exc.value) == EXIT_SKIP
+    assert adapter.is_available() is True
+
+
+def test_other_404_remains_data_error(monkeypatch):
+    inject_fake_sdk(monkeypatch)
+    adapter = FinzdataAdapter()
+    adapter.ensure_ready({"api_key": "fz_test"})
+    FakeClient.instances[0].error = FakeFinzError(404, "endpoint not found")
+
+    with pytest.raises(AdapterDataError):
+        adapter.collect_once("prices", symbol="AAA")
 
 
 def test_installed_sdk_surface():
