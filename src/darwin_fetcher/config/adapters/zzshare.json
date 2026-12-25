@@ -84,6 +84,7 @@
         "help": "THS industry/concept boards snapshot (cli --board-kind industry|concept)",
         "method": "ths_boards",
         "cli_args": ["date", "board_kind"],
+        "enabled": false,
         "kwargs": {
           "kind": "{board_kind}",
           "date": "{date}"
@@ -94,6 +95,7 @@
         "help": "THS board members with in/out history (PIT membership; cli --board-kind / --board-code)",
         "method": "ths_board_members",
         "cli_args": ["date", "board_kind", "board_code"],
+        "enabled": false,
         "kwargs": {
           "kind": "{board_kind}",
           "code": "{board_code}",

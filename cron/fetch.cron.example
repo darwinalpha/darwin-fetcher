@@ -17,11 +17,11 @@
 
 # ---------- 维护（每日 / 每周） ----------
 # 00:05 日志轮转：昨日 *.log 移到 run/logs/old/<date>/，目录已存在则跳过
-#5 0 * * * cd /opt/darwin && bash scripts/utils/rotate_logs.sh --root /opt/darwin >> run/cron/rotate.log 2>&1
+#5 0 * * * cd /opt/darwin && scripts/utils/rotate_logs.sh >> run/cron/rotate.log 2>&1
 # 02:30 对账修复（默认只读汇总；--apply 才补 backfill / 重放 fail.）
-#30 2 * * * cd /opt/darwin && bash scripts/utils/repair_fetch.sh --apply --root /opt/darwin >> run/cron/repair.log 2>&1
+#30 2 * * * cd /opt/darwin && scripts/utils/repair_fetch.sh --apply >> run/cron/repair.log 2>&1
 # 每周六 03:10 元数据全量（meta 类，低频）
-#10 3 * * 6 cd /opt/darwin && bash scripts/fetch_batch.sh --cat meta >> run/cron/fetch_meta.log 2>&1
+#10 3 * * 6 cd /opt/darwin && scripts/fetch_batch.sh --cat meta >> run/cron/fetch_meta.log 2>&1
 
 # ---------- 历史补全（低频，带 --limit 控制负担） ----------
 # 01:00 hist_5m（baostock 分钟线重要数据，单独跑，保留 old-fetch 的 --limit 300）

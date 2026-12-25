@@ -96,6 +96,7 @@
         "merge": "${this.fetch.defaults.meta}",
         "help": "Eastmoney concept board list (BK**** codes, ~477 rows, no parameters, current snapshot stored under the run date)",
         "method": "eastmoney_concept_boards",
+        "enabled": false,
         "kwargs": {}
       },
       "stock_em_board_members_meta": {
@@ -104,6 +105,7 @@
         "method": "eastmoney_board_constituents",
         "cli_args": ["date", "board_code"],
         "filename": "{board_code}",
+        "enabled": false,
         "kwargs": {
           "board_code": "{board_code}",
           "date": "{date_c}"
