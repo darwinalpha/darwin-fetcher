@@ -1769,6 +1769,7 @@ class TestRepairFetch:
         r = run(self.SCRIPT, "--root", root.as_posix(), "--no-worker", env=env)
         assert r.returncode == 0, r.stderr
         assert "backfill=1" in r.stderr
+        assert "missing_symbols=0" in r.stderr
         assert "report-only" in r.stderr
         assert not list((root / "data/done").rglob("*.json"))
 
@@ -1810,6 +1811,39 @@ class TestRepairFetch:
         assert "retry_fail=1" in r.stderr
         calls = log.read_text(encoding="utf-8")
         assert "--run" in calls and fail.name in calls and "--root" in calls
+
+    def test_apply_fetches_missing_symbols_via_wrapper(self, tmp_path, env):
+        root = self._tree(tmp_path)
+        stub_dir = tmp_path / "stub"
+        stub_dir.mkdir()
+        checker = stub_dir / "check_fetch.py"
+        checker.write_text(
+            "import json\n"
+            "print(json.dumps({'summary': [], 'repair': {'backfill': [], 'retry_fail': [], "
+            "'missing_symbols': [{'source': 'baostock', 'type': 'stock_hist', "
+            "'date_key': '20261101_20261130', 'symbol': '000002.SZ', "
+            "'date_args': '--start-date 20261101 --end-date 20261130'}]}}))\n",
+            encoding="utf-8",
+        )
+        log = tmp_path / "calls.log"
+        wrapper = stub_dir / "fetch_wrapper.sh"
+        wrapper.write_text(
+            "#!/usr/bin/env bash\n"
+            f"printf '%s\\n' \"$*\" >> \"{log.as_posix()}\"\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        e = dict(env)
+        e["DFX_CHECKER_OVERRIDE"] = checker.as_posix()
+        e["DFX_WRAPPER_OVERRIDE"] = wrapper.as_posix()
+        r = run(self.SCRIPT, "--root", root.as_posix(), "--apply", "--no-worker", env=e)
+        assert r.returncode == 0, r.stderr
+        assert "missing_symbols=1" in r.stderr
+        assert "MISSING ok=1 fail=0" in r.stderr
+        calls = log.read_text(encoding="utf-8")
+        assert ("--source baostock --type stock_hist --start-date 20261101 "
+                "--end-date 20261130 --symbol 000002.SZ --root") in calls
 
     def test_checker_failure_is_reported(self, tmp_path, env):
         root = self._tree(tmp_path)

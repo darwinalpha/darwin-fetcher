@@ -201,7 +201,7 @@ python scripts/utils/migrate_old_data.py --apply
 done/raw）不移植；分层结论见 §15.16。新工具链分三层，职责单一：
 
 - **`scripts/utils/check_fetch.py`（只读对账，保留/加固）**：done/raw/easy 一致性报告 +
-  `.expect` 覆盖 + attempts 直方图。原实现 `raw_no_done` 是 O(raw×done) 嵌套读盘
+  `.expect` 覆盖（§22 已升级为实时 universe 覆盖率）+ attempts 直方图。原实现 `raw_no_done` 是 O(raw×done) 嵌套读盘
   （300×300=5.3 s，Y 盘 29 万×29 万实测不可行），现改为**各树扫一次、按 data_path
   建索引、内存 join**，O(raw+done)；`--jobs`（默认 4）并行 stat/json 读网络盘；补
   `#!/usr/bin/env python` shebang。`--json` 输出 `{summary, repair:{backfill,retry_fail}}`
@@ -210,7 +210,7 @@ done/raw）不移植；分层结论见 §15.16。新工具链分三层，职责�
   结构不一致（仍在报告，不是错误）。
 - **`scripts/utils/repair_fetch.sh`（新增，唯一修复编排者）**：内部调 `check_fetch.py
   --json` 一次，**无条件打印汇总**（无论是否 `--apply`），默认只读；`--apply` 才写。
-  两类修复各走既定写入路径，绝不直接改 done/raw：
+  两类修复各走既定写入路径，绝不直接改 done/raw（§22 新增第三类 `missing_symbols`）：
   - `backfill`（raw 在、done 丢）：校验 manifest `status∈{success,empty}` 且 `rows>0`，
     在**本进程**调 `dfx::done::write(...,rebuilt=1)` 补 done，并 `dfx::event::emit_done`
     喂 clean 队列；无 SDK、无 worker、无 per-unit python/jq 链。短代码（`C`/`AAC`）按
@@ -3670,3 +3670,50 @@ Windows 默认 `%TEMP%` 会在清理阶段触发宿主 safe-delete 阈值；集�
 - 测试：`tests/unit/test_worker_parity.py` 覆盖空结果写标记、环境变量不残留、
   旧 12 字段兼容；`tests/integration/test_scripts.py` 覆盖 payload 第 13 字段的
   原生路径转换与 `resolve` 留空。
+
+---
+
+## 22. 从「过去文件的一致性」扩展到「当前 universe 覆盖率」（2026-12-25）
+
+**背景**：生产 `run/cron/repair.log` 复核发现，`check_fetch.py` + `repair_fetch.sh`
+只检查既有 done/raw 记录之间的一致性，无法发现「新上市 symbol 从未下载过」的
+缺口——这类 symbol 既没有 `raw_no_done`（无 raw），也没有 `fail.`（无失败记录），
+完全不进入任何 repair 清单。而旧的 `.expect` 只是历史写入的静态期望**数量**，
+既不是 symbol 列表，也不与修复动作相连。
+
+**合并设计**：把 `.expect` 的「期望 universe」概念与 `missing_symbols` 合为一项——
+期望集改为**实时从配置 loop handler 展开**，差集直接生成补下载单元：
+
+- `check_fetch.py` 删除 `.expect` 读取与 `expect_expected`/`incomplete_groups` 字段，
+  新增 `universe_groups` / `universe_expected` / `universe_missing` 与
+  `repair.missing_symbols`：
+  - 候选组：`data/done/fetch/<src>/<type>/<date_key>/_complete.json` 存在
+    （loop 已走到尾部；`--limit` 分片不标记），且该 `(src,type)` 有 symbol 维度
+    （配置 `loop` 或 `item_arg` 非空），且 `date_key` 可解析为 `YYYYMMDD` 或
+    `YYYYMMDD_YYYYMMDD`，并受 `--since/--until` 窗口约束。
+  - 期望集：经 `darwin_handler.dispatch(loop, ...)` 调当前配置的 loop handler
+    展开（与 `resolve_symbols` 同一注册表），并保留 `darwin_symbols` 的
+    `list_date` / `delist_date`；按该组 `[start, end]` 过滤
+    `list_date <= end` 且（`delist_date` 空或 `>= start`），避免新股在上市前区间、
+    退市股在退市后区间产生假阳性。
+  - 已有集：该目录下所有 `done./empty./fail./skip./processed.` 的 filename
+    （`fail.` 归 `retry_fail`，不重复算 missing）。
+  - 清单条目：`{source, type, date_key, symbol, date_args}`，`date_args` 为
+    `--date D` 或 `--start-date S --end-date E`，与 batch 日期维度一致。
+  - 文本/JSON 汇总新增该三类计数，`REPAIR` 行打印 `missing_symbols=N`；
+    `universe_missing > 0` 时 checker 退出码 1。
+- `repair_fetch.sh` 新增第三类修复 `missing_symbols --apply`：
+  - 对每条调用 `fetch_wrapper.sh --source S --type T $date_args --symbol SYM --root R`，
+    与 `retry_fail` 共享同一个常驻 worker；`rc=0/6` 记 ok，其余记
+    `[WARNING] MISSING FAIL ... rc=...`；`--max-missing` 限流。
+  - 顺带修复 `repair_fetch` 的失败日志重复（原 `printf '%s\n' "$result" >&2`
+    会把 wrapper 的 WARNING 与 `WRAPPER_RESULT` 契约行一并转发）：详情改
+    `dfx::log::debug`，`RETRY FAIL` / `MISSING FAIL` 为唯一 WARNING 出口。
+  - `REPAIR` 行与 `report-only` 日志同步输出 `missing_symbols=N`，汇总行增加
+    `universe_groups/universe_expected/universe_missing`。
+
+**验证**：`tests/unit/test_check_fetch.py` 新增 3 项（实时 universe 差集 + 上市日过滤、
+退市日过滤 + 单日 `--date`、未完成组与旧 `.expect` 忽略 + `fail.` 不重复计 missing）；
+`tests/integration/test_scripts.py::TestRepairFetch` 新增 `missing_symbols` 补下载
+与 wrapper 参数断言；真实 `darwin_symbols` 冒烟：`baostock/stock_hist@20261101_20261130`
+展开 5227 个期望 symbol，与 1 条 done 记录差集得到 5226 条补下载清单。

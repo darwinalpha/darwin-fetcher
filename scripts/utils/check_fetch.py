@@ -1,14 +1,12 @@
 #!/usr/bin/env python
 # scripts/utils/check_fetch.py
-"""Read-only consistency report for the fetch layer (replaces old check_fetch.sh).
+"""Read-only consistency + universe coverage report for the fetch layer.
 
 Why not port the 1571-line shell script:
   * most of it re-implements a jq index/mtime join that Python does in one pass;
   * its --fix_* flags mutate done/raw directly, bypassing the wrapper -- a
     second writer of checkpoints. In this architecture the only repair path is
     "re-run fetch_batch": prefilter reads the records and re-issues the units.
-  * old-fetch's .expect files are still honoured here (read-only): a delta in
-    expected symbol count is reported, never rewritten.
 
 What is checked (per source/type, optionally filtered by mtime window):
   done.* / empty.* / fail.* / skip.* / processed records
@@ -16,15 +14,21 @@ What is checked (per source/type, optionally filtered by mtime window):
   raw parquet with no done record         -> raw_no_done
   rows == 0                               -> suspicious_empty (counted in SUMMARY)
   retries from manifest params.attempts   -> attempts histogram
-  .expect symbols.expected                -> expect_expected (only for loop-complete groups)
+  current universe coverage               -> universe_expected / universe_missing
+      Replaces the old static .expect count: for each loop-complete group, the
+      expected symbols are resolved live from the configured loop handler and
+      filtered by darwin-symbols list_date / delist_date against the group's
+      date_key range. Symbols with no checkpoint at all are missing from the
+      old data and need a fresh download (not a backfill or fail replay).
 
 Speed: the done and raw trees are each walked once, indexed by data_path, then
 joined in memory. --jobs parallelises the per-file stat/json reads (the dominant
 cost on a network drive). This replaces the old O(raw x done) nested scan.
 
 Repair payload: --json includes a "repair" object with fully enumerated
-  backfill:  raw exists, done record missing -> write done from the manifest
-  retry_fail: fail.* record -> replay via fetch_wrapper --run + resident worker
+  backfill:        raw exists, done record missing -> write done from the manifest
+  retry_fail:      fail.* record -> replay via fetch_wrapper --run + resident worker
+  missing_symbols: symbol in current universe with no checkpoint -> fresh fetch
 The text report only prints counts; --max-examples caps the example labels.
 
 Usage:
@@ -37,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from collections import Counter, defaultdict
@@ -45,6 +50,96 @@ from pathlib import Path
 from typing import Any
 
 PREFIXES = ("done.", "empty.", "fail.", "skip.", "processed.")
+_RANGE_KEY = re.compile(r"^(\d{8})_(\d{8})$")
+_DAY_KEY = re.compile(r"^(\d{8})$")
+
+
+def region_for_type(ftype: str) -> str:
+    """Mirror dfx::batch::region_for_type_into (shell tier)."""
+    if "_global_" in ftype:
+        return "global"
+    if ftype.startswith(("stock_us_", "etf_us_")):
+        return "us"
+    if ftype.startswith(("stock_hk_", "etf_hk_")):
+        return "hk"
+    return "cn"
+
+
+def date_bounds(date_key: str) -> tuple[str, str] | None:
+    """Parse a group directory name into (start, end) YYYYMMDD bounds."""
+    m = _RANGE_KEY.fullmatch(date_key)
+    if m:
+        return m.group(1), m.group(2)
+    m = _DAY_KEY.fullmatch(date_key)
+    if m:
+        return m.group(1), m.group(1)
+    return None
+
+
+def date_args_for(start: str, end: str) -> str:
+    """Shell word list reproducing the batch tier's date dimension."""
+    return f"--date {start}" if start == end else f"--start-date {start} --end-date {end}"
+
+
+def _yyyymmdd(value: Any) -> str:
+    """Normalise a darwin-symbols date (Timestamp / str / NA) to YYYYMMDD."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text or text.lower() in ("nan", "nat", "<na>", "none", "null"):
+        return ""
+    text = text.replace("-", "").replace("/", "")[:8]
+    return text if len(text) == 8 and text.isdigit() else ""
+
+
+def _loop_ref(source: str, ftype: str) -> str | None:
+    """Return the configured loop ref, or None for types with no symbol dimension."""
+    from darwin_fetcher import config
+
+    cfg = config.type_config(source, ftype)
+    loop = cfg.get("loop")
+    item_arg = cfg.get("item_arg")
+    loop_s = "" if loop is None else str(loop).strip()
+    item_s = "" if item_arg is None else str(item_arg).strip()
+    if not loop_s and not item_s:
+        return None
+    return loop_s  # "" means the default auto loop
+
+
+def _universe_frame(loop_ref: str, region: str) -> tuple[list[str], list[str], list[str]]:
+    """Dispatch the current loop handler and keep symbol + listing dates."""
+    import contextlib
+    import io
+
+    from darwin_handler import dispatch
+    from darwin_fetcher.loops import DEFAULT_LOOP, LOOP_REGISTRY, AutoSymbols
+
+    params = {"auto": AutoSymbols(region)}
+    ctx = {"stage": "fetch", "hook": "fetch.loop", "region": region}
+    with contextlib.redirect_stdout(io.StringIO()):
+        items = dispatch(loop_ref or DEFAULT_LOOP, params, ctx, registry=LOOP_REGISTRY)
+    if hasattr(items, "columns") and "symbol" in items.columns:
+        symbols = [str(s) for s in items["symbol"]]
+        n = len(symbols)
+        ld = ([_yyyymmdd(v) for v in items["list_date"]]
+              if "list_date" in items.columns else [""] * n)
+        dd = ([_yyyymmdd(v) for v in items["delist_date"]]
+              if "delist_date" in items.columns else [""] * n)
+        return symbols, ld, dd
+    symbols = [str(s) for s in items]
+    return symbols, [""] * len(symbols), [""] * len(symbols)
+
+
+def _expected_symbols(
+    universe: tuple[list[str], list[str], list[str]], start: str, end: str
+) -> list[str]:
+    """Universe symbols that existed during the group's [start, end] range."""
+    symbols, list_dates, delist_dates = universe
+    return [
+        sym for sym, ld, dd in zip(symbols, list_dates, delist_dates)
+        if (not (list_day := _yyyymmdd(ld)) or list_day <= end)
+        and (not (delist_day := _yyyymmdd(dd)) or delist_day >= start)
+    ]
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -249,41 +344,79 @@ def check(
             **meta,
         })
 
-    # ---- 5. .expect: create a row even when no records exist; gate on loop completion ----
+    # ---- 5. current universe coverage -> repair.missing_symbols ----
+    # A _complete.json group has walked its loop to the end; its expected
+    # symbols come from the LIVE configured loop (replacing the old static
+    # .expect count), filtered by darwin-symbols list_date/delist_date against
+    # the group's date_key range. New listings are never demanded for ranges
+    # before their list_date, and delisted names are never demanded after
+    # delisting. Symbols with no checkpoint at all need a fresh fetch.
+    universe_counts: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    universe_cache: dict[tuple[str, str], tuple[list[str], list[str], list[str]]] = {}
+    missing_symbols: list[dict[str, Any]] = []
     if done_root.is_dir():
-        for expect_file in done_root.glob("*/*/.expect"):
-            parts = expect_file.relative_to(done_root).parts
-            if len(parts) != 3:
+        markers = []
+        for marker in sorted(done_root.glob("*/*/*/_complete.json")):
+            try:
+                mtime = marker.stat().st_mtime
+            except OSError:
                 continue
-            src, typ = parts[0], parts[1]
+            markers.append((marker, mtime))
+        # Only load config when there is actually a complete group to evaluate.
+        if markers:
+            from darwin_fetcher import config
+
+            config.load_config()
+        for marker, mtime in markers:
+            parts = marker.relative_to(done_root).parts
+            if len(parts) != 4:
+                continue
+            src, typ, date_key, _ = parts
             if source and src != source:
                 continue
             if ftype and typ != ftype:
                 continue
-            buckets[(src, typ)]  # create the key, no records
+            if not _in_window(mtime, since, until):
+                continue
+            bounds = date_bounds(date_key)
+            if bounds is None:
+                continue
+            loop_ref = _loop_ref(src, typ)
+            if loop_ref is None:
+                continue
+            key = (src, typ)
+            buckets[key]  # create the row even for a marker-only group
+            region = region_for_type(typ)
+            cache_key = (loop_ref, region)
+            if cache_key not in universe_cache:
+                universe_cache[cache_key] = _universe_frame(loop_ref, region)
+            start, end = bounds
+            expected = _expected_symbols(universe_cache[cache_key], start, end)
+            seen = set()
+            for path in marker.parent.glob("*.json"):
+                if path.name == "_complete.json" or ".tmp." in path.name:
+                    continue
+                prefix = next((p for p in PREFIXES if path.name.startswith(p)), None)
+                if prefix:
+                    seen.add(path.name[len(prefix):-5])
+            gap = sorted(set(expected) - seen)
+            universe_counts[key]["groups"] += 1
+            universe_counts[key]["expected"] += len(expected)
+            universe_counts[key]["missing"] += len(gap)
+            details[key]["universe_missing"].extend(f"{date_key}/{s}" for s in gap)
+            for sym in gap:
+                missing_symbols.append({
+                    "source": src,
+                    "type": typ,
+                    "date_key": date_key,
+                    "symbol": sym,
+                    "date_args": date_args_for(start, end),
+                })
 
     report: list[dict[str, Any]] = []
     for key in sorted(buckets):
         src, typ = key
         counts = buckets[key]
-        expect = done_root / src / typ / ".expect"
-        expect_obj = _load_json(expect) if expect.is_file() else {}
-        symbols = expect_obj.get("symbols") or {}
-        expected = symbols.get("expected") if isinstance(symbols, dict) else None
-        # A group that has not walked its loop to the end is not a valid
-        # denominator: counting its .expect symbols overstates coverage.
-        group_root = done_root / src / typ
-        markers = list(group_root.glob("*/_complete.json")) if group_root.is_dir() else []
-        if not markers:
-            expected = None
-        incomplete = 0
-        if group_root.is_dir():
-            incomplete = sum(
-                1 for d in group_root.iterdir()
-                if d.is_dir() and len(d.name) in (8, 17)
-                and d.name.replace("_", "").isdigit()
-                and not (d / "_complete.json").is_file()
-            )
         report.append({
             "source": src,
             "type": typ,
@@ -293,8 +426,9 @@ def check(
             "empty_with_raw": counts.get("empty_with_raw", 0),
             "suspicious_empty": counts.get("suspicious_empty", 0),
             "attempts": dict(sorted(attempts[key].items())),
-            "expect_expected": expected,
-            "incomplete_groups": incomplete,
+            "universe_groups": universe_counts[key].get("groups", 0),
+            "universe_expected": universe_counts[key].get("expected", 0),
+            "universe_missing": universe_counts[key].get("missing", 0),
             "examples": {name: values[:5] for name, values in details[key].items()},
         })
 
@@ -306,6 +440,7 @@ def check(
         "repair": {
             "backfill": sorted(backfill, key=lambda r: (r["source"], r["type"], r["date_key"], r["filename"])),
             "retry_fail": sorted(retry_fail, key=lambda r: (r["source"], r["type"], r["date_key"], r["filename"])),
+            "missing_symbols": sorted(missing_symbols, key=lambda r: (r["source"], r["type"], r["date_key"], r["symbol"])),
         },
     }
     # --json / repair_fetch need the full (uncapped) repair list. Keep it out
@@ -337,7 +472,8 @@ def main(argv: list[str] | None = None) -> int:
         # Emit the whole envelope once (summary + repair) instead of duplicating
         # the repair list inside every source/type row.
         envelope = rows[0]["_payload"] if rows else {
-            "summary": [], "repair": {"backfill": [], "retry_fail": []}
+            "summary": [],
+            "repair": {"backfill": [], "retry_fail": [], "missing_symbols": []},
         }
         print(json.dumps(envelope, ensure_ascii=False, indent=2))
     else:
@@ -352,13 +488,11 @@ def main(argv: list[str] | None = None) -> int:
                 f"done_no_raw={row['done_no_raw']} raw_no_done={row['raw_no_done']} "
                 f"empty_with_raw={row['empty_with_raw']} "
                 f"suspicious_empty={row['suspicious_empty']} "
+                f"universe_groups={row['universe_groups']} "
+                f"universe_expected={row['universe_expected']} "
+                f"universe_missing={row['universe_missing']} "
                 f"attempts={row['attempts']}"
             )
-            if row["expect_expected"] is not None:
-                print(f"  .expect symbols.expected={row['expect_expected']} "
-                      f"(incomplete groups excluded: {row['incomplete_groups']})")
-            elif row["incomplete_groups"]:
-                print(f"  .expect suppressed: {row['incomplete_groups']} group(s) not loop-complete")
             for name, examples in row["examples"].items():
                 if examples:
                     print(f"  {name}: {', '.join(examples[: args.max_examples])}")
@@ -366,11 +500,13 @@ def main(argv: list[str] | None = None) -> int:
         if payload:
             bf = len(payload["repair"]["backfill"])
             rf = len(payload["repair"]["retry_fail"])
-            print(f"REPAIR backfill={bf} retry_fail={rf}")
-    # Non-zero only for structural mismatches: a fail. record is a business
-    # outcome and belongs to the fetch batch, not this read-only checker.
+            ms = len(payload["repair"]["missing_symbols"])
+            print(f"REPAIR backfill={bf} retry_fail={rf} missing_symbols={ms}")
+    # Non-zero for structural mismatches or a universe coverage gap; a fail.
+    # record alone is a business outcome and belongs to the fetch batch.
     return 1 if any(
-        row["done_no_raw"] or row["raw_no_done"] or row["empty_with_raw"] for row in rows
+        row["done_no_raw"] or row["raw_no_done"] or row["empty_with_raw"]
+        or row["universe_missing"] for row in rows
     ) else 0
 
 

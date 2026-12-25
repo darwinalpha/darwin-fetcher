@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.utils import check_fetch
 from scripts.utils.check_fetch import check, main  # type: ignore[import-not-found]
 
 
@@ -70,18 +71,70 @@ def test_empty_with_raw_and_suspicious_empty(tmp_path: Path):
     assert rows[0]["suspicious_empty"] == 1
 
 
-def test_incomplete_group_does_not_count_toward_expect(tmp_path: Path):
-    base = tmp_path / "data/done/fetch/baostock/stock_hist"
-    _write(base / ".expect", {"symbols": {"expected": 300}})
-    (base / "20241204_20241204").mkdir(parents=True, exist_ok=True)
-    rows = check(tmp_path, "", "", 0, 0)
-    assert rows[0]["expect_expected"] is None
-    assert rows[0]["incomplete_groups"] == 1
+def test_universe_coverage_reports_missing_symbols(tmp_path: Path, monkeypatch):
+    """Live universe replaces .expect; gap becomes repair.missing_symbols."""
+    monkeypatch.setattr(check_fetch, "_universe_frame", lambda loop, region: (
+        ["000001.SZ", "000002.SZ", "300001.SZ"],
+        ["1991-04-03", "1991-01-29", "2026-12-01"],
+        ["", "", ""],
+    ))
+    base = tmp_path / "data/done/fetch/baostock/stock_hist/20261101_20261130"
+    _write(base / "done.000001.SZ.json", {"data_path": "", "manifest_path": ""})
+    (base / "_complete.json").write_text("{}", encoding="utf-8")
 
-    (base / "20241204_20241204" / "_complete.json").write_text("{}", encoding="utf-8")
-    rows = check(tmp_path, "", "", 0, 0)
-    assert rows[0]["expect_expected"] == 300
-    assert rows[0]["incomplete_groups"] == 0
+    rows = check(tmp_path, "", "", 0, 0, include_payload=True)
+    row = next(r for r in rows if r["type"] == "stock_hist")
+    # 300001.SZ lists after the range end, so it is not expected here.
+    assert row["universe_groups"] == 1
+    assert row["universe_expected"] == 2
+    assert row["universe_missing"] == 1
+    assert rows[0]["_payload"]["repair"]["missing_symbols"] == [{
+        "source": "baostock",
+        "type": "stock_hist",
+        "date_key": "20261101_20261130",
+        "symbol": "000002.SZ",
+        "date_args": "--start-date 20261101 --end-date 20261130",
+    }]
+
+
+def test_universe_coverage_filters_delisted_and_uses_day_args(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(check_fetch, "_universe_frame", lambda loop, region: (
+        ["000001.SZ", "000002.SZ", "000003.SZ"],
+        ["", "", ""],
+        ["", "20260101", "20270101"],
+    ))
+    base = tmp_path / "data/done/fetch/baostock/stock_hist/20261127"
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "_complete.json").write_text("{}", encoding="utf-8")
+
+    rows = check(tmp_path, "", "", 0, 0, include_payload=True)
+    row = next(r for r in rows if r["type"] == "stock_hist")
+    # 000002.SZ delisted before 20261127; 000001.SZ and 000003.SZ are missing.
+    assert row["universe_expected"] == 2
+    assert row["universe_missing"] == 2
+    missing = rows[0]["_payload"]["repair"]["missing_symbols"]
+    assert [m["symbol"] for m in missing] == ["000001.SZ", "000003.SZ"]
+    assert missing[0]["date_args"] == "--date 20261127"
+
+
+def test_universe_coverage_ignores_incomplete_groups_and_expect_file(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(check_fetch, "_universe_frame", lambda loop, region: (
+        ["000001.SZ"], ["", ""], ["", ""],
+    ))
+    base = tmp_path / "data/done/fetch/baostock/stock_hist/20241204_20241204"
+    base.mkdir(parents=True, exist_ok=True)
+    _write(tmp_path / "data/done/fetch/baostock/stock_hist/.expect",
+           {"symbols": {"expected": 300}})
+
+    rows = check(tmp_path, "", "", 0, 0, include_payload=True)
+    assert not rows  # incomplete group + stale .expect create no coverage row
+
+    # A fail.* record is already handled by retry_fail, not missing_symbols.
+    (base / "_complete.json").write_text("{}", encoding="utf-8")
+    _write(base / "fail.000001.SZ.json", {"data_path": "", "manifest_path": ""})
+    rows = check(tmp_path, "", "", 0, 0, include_payload=True)
+    assert not any(r["universe_missing"] for r in rows)
+    assert len(rows[0]["_payload"]["repair"]["retry_fail"]) == 1
 
 
 def test_backfill_payload_has_full_manifest_fields(tmp_path: Path, capsys):

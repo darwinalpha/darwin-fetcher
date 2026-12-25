@@ -16,6 +16,10 @@
 #              which replays the recorded argv, injects --overwrite and really
 #              downloads. A resident fetch worker is started once for all such
 #              units so the SDK login / config load is paid only once.
+#   missing_symbols symbol in the current live universe (resolved from the
+#              configured loop handler, filtered by list_date/delist_date)
+#              with no checkpoint in a loop-complete group -> fresh download
+#              via fetch_wrapper.sh, reusing the same resident worker.
 #
 # --apply is required for any write. Without it the script is a pure report:
 # it still runs the checker and prints the full summary + what would be done.
@@ -26,7 +30,7 @@
 #                 state into DIR (mutually exclusive with --root)
 #   --debug           enable DEBUG log level
 #                                 [--source SRC] [--type TYPE]
-#                                 [--max-backfill N] [--max-retry N]
+#                                 [--max-backfill N] [--max-retry N] [--max-missing N]
 #                                 [--no-worker] [--dry-run]
 #
 # Options:
@@ -37,6 +41,7 @@
 #   --type TYPE         restrict to one type (passed to the checker)
 #   --max-backfill N    cap backfill units (default: unlimited)
 #   --max-retry N       cap fail.* replay units (default: unlimited)
+#   --max-missing N     cap missing-symbol fetch units (default: unlimited)
 #   --no-worker         force one-shot fetch for fail replays
 #   --dry-run           synonym of the default report-only mode (explicit)
 #
@@ -56,7 +61,7 @@ LIB_DIR="$SCRIPT_DIR/../lib"
 . "$LIB_DIR/worker.sh"
 
 ROOT=""; APPLY_FLAG=""; JOBS="4"; SOURCE=""; FTYPE=""; TEST_DIR=""
-MAX_BACKFILL=""; MAX_RETRY=""; NO_WORKER_FLAG=""; DRY_RUN_FLAG=""
+MAX_BACKFILL=""; MAX_RETRY=""; MAX_MISSING=""; NO_WORKER_FLAG=""; DRY_RUN_FLAG=""
 APPLY=0; NO_WORKER=0
 
 usage() {
@@ -69,6 +74,7 @@ dfx::cli::value repair_fetch source --into SOURCE --help 'Restrict to source'
 dfx::cli::value repair_fetch type --into FTYPE --help 'Restrict to type'
 dfx::cli::value repair_fetch max-backfill --into MAX_BACKFILL --help 'Cap backfill units'
 dfx::cli::value repair_fetch max-retry --into MAX_RETRY --help 'Cap fail replay units'
+dfx::cli::value repair_fetch max-missing --into MAX_MISSING --help 'Cap missing-symbol fetch units'
 dfx::cli::flag  repair_fetch apply --into APPLY_FLAG --help 'Apply repairs (default: report only)'
 dfx::cli::finish repair_fetch usage -- "$@" || exit $?
 
@@ -132,13 +138,17 @@ printf '%s\n' "$REPORT" | jq -r '
     "\(.source)/\(.type): done=\($r["done."]) empty=\($r["empty."]) " +
     "fail=\($r["fail."]) skip=\(($r["skip."] // 0) + ($r["processed."] // 0)) " +
     "done_no_raw=\(.done_no_raw) raw_no_done=\(.raw_no_done) " +
-    "empty_with_raw=\(.empty_with_raw) suspicious_empty=\(.suspicious_empty)"
+    "empty_with_raw=\(.empty_with_raw) suspicious_empty=\(.suspicious_empty) " +
+    "universe_groups=\(.universe_groups // 0) universe_expected=\(.universe_expected // 0) " +
+    "universe_missing=\(.universe_missing // 0)"
 ' >&2
 backfill_total="$(printf '%s' "$REPORT" | jq '.repair.backfill | length')"
 retry_total="$(printf '%s' "$REPORT" | jq '.repair.retry_fail | length')"
-printf 'REPAIR backfill=%s retry_fail=%s\n' "$backfill_total" "$retry_total" >&2
+missing_total="$(printf '%s' "$REPORT" | jq '.repair.missing_symbols | length')"
+printf 'REPAIR backfill=%s retry_fail=%s missing_symbols=%s\n' \
+  "$backfill_total" "$retry_total" "$missing_total" >&2
 if [ "$APPLY" -eq 0 ]; then
-  dfx::log "report-only (pass --apply to write): backfill=$backfill_total retry_fail=$retry_total"
+  dfx::log "report-only (pass --apply to write): backfill=$backfill_total retry_fail=$retry_total missing_symbols=$missing_total"
   exit 0
 fi
 
@@ -179,9 +189,10 @@ done < <(printf '%s' "$REPORT" | jq -j '.repair.backfill[] |
   [.source,.type,.date_key,.filename,.data_path,.manifest_path,.status,(.rows|tostring)] | @tsv, "\u0000"')
 dfx::log "BACKFILL done=$backfill_done skip=$backfill_skip fail=$backfill_fail"
 
-# ---- 4. retry_fail: one resident worker, then wrapper --run per unit ------
+# ---- 4/5. retry_fail + missing_symbols: one resident worker for both ------
 retry_done=0; retry_fail_count=0
-if [ "$retry_total" -gt 0 ]; then
+missing_done=0; missing_fail_count=0
+if [ "$retry_total" -gt 0 ] || [ "$missing_total" -gt 0 ]; then
   if [ "$NO_WORKER" -eq 0 ]; then
     WORKER_DIR="${DFX_WORKER_DIR:-${DFX_RUN_DIR:-$ROOT/run}/worker}"
     if dfx::worker::start_stage "repair_fetch" "$WORKER_DIR" \
@@ -194,28 +205,57 @@ if [ "$retry_total" -gt 0 ]; then
       [ -f "$WORKER_DIR/repair_fetch.err" ] && tail -n 5 "$WORKER_DIR/repair_fetch.err" >&2
     fi
   fi
-  while IFS= read -r -d '' rec; do
-    IFS=$'\t' read -r src typ date_key filename done_rel <<< "$rec"
-    [ -n "$done_rel" ] || continue
-    if [ -n "$MAX_RETRY" ] && [ "$retry_done" -ge "$MAX_RETRY" ]; then
-      break
-    fi
-    result="$(bash "$WRAPPER" --run "$ROOT/$done_rel" --root "$ROOT" 2>&1)"
-    rc=$?
-    if [ "$rc" -eq 0 ] || [ "$rc" -eq 6 ]; then
-      retry_done=$((retry_done + 1))
-    else
-      retry_fail_count=$((retry_fail_count + 1))
-      dfx::log::warn "RETRY FAIL $src/$typ@$date_key/$filename rc=$rc"
-      printf '%s\n' "$result" >&2
-    fi
-  done < <(printf '%s' "$REPORT" | jq -j '.repair.retry_fail[] |
-    [.source,.type,.date_key,.filename,.done_path] | @tsv, "\u0000"')
+  if [ "$retry_total" -gt 0 ]; then
+    while IFS= read -r -d '' rec; do
+      IFS=$'\t' read -r src typ date_key filename done_rel <<< "$rec"
+      [ -n "$done_rel" ] || continue
+      if [ -n "$MAX_RETRY" ] && [ "$retry_done" -ge "$MAX_RETRY" ]; then
+        break
+      fi
+      result="$(bash "$WRAPPER" --run "$ROOT/$done_rel" --root "$ROOT" 2>&1)"
+      rc=$?
+      if [ "$rc" -eq 0 ] || [ "$rc" -eq 6 ]; then
+        retry_done=$((retry_done + 1))
+      else
+        retry_fail_count=$((retry_fail_count + 1))
+        # One failure line only: the wrapper's own FAIL line and WRAPPER_RESULT
+        # stay at debug so cron logs do not echo the same failure three times.
+        dfx::log::warn "RETRY FAIL $src/$typ@$date_key/$filename rc=$rc"
+        dfx::log::debug "$result"
+      fi
+    done < <(printf '%s' "$REPORT" | jq -j '.repair.retry_fail[] |
+      [.source,.type,.date_key,.filename,.done_path] | @tsv, "\u0000"')
+  fi
+  dfx::log "RETRY ok=$retry_done fail=$retry_fail_count"
+
+  if [ "$missing_total" -gt 0 ]; then
+    while IFS= read -r -d '' rec; do
+      IFS=$'\t' read -r src typ date_key symbol date_args <<< "$rec"
+      [ -n "$symbol" ] || continue
+      if [ -n "$MAX_MISSING" ] && [ "$missing_done" -ge "$MAX_MISSING" ]; then
+        break
+      fi
+      # date_args is a controlled word list from check_fetch ("--date D" or
+      # "--start-date S --end-date E"), so it must not be quoted as one word.
+      # shellcheck disable=SC2086
+      result="$(bash "$WRAPPER" --source "$src" --type "$typ" $date_args \
+          --symbol "$symbol" --root "$ROOT" 2>&1)"
+      rc=$?
+      if [ "$rc" -eq 0 ] || [ "$rc" -eq 6 ]; then
+        missing_done=$((missing_done + 1))
+      else
+        missing_fail_count=$((missing_fail_count + 1))
+        dfx::log::warn "MISSING FAIL $src/$typ@$date_key/$symbol rc=$rc"
+        dfx::log::debug "$result"
+      fi
+    done < <(printf '%s' "$REPORT" | jq -j '.repair.missing_symbols[] |
+      [.source,.type,.date_key,.symbol,.date_args] | @tsv, "\u0000"')
+  fi
+  dfx::log "MISSING ok=$missing_done fail=$missing_fail_count"
   dfx::worker::stop_stage
 fi
-dfx::log "RETRY ok=$retry_done fail=$retry_fail_count"
 
-if [ "$backfill_fail" -gt 0 ] || [ "$retry_fail_count" -gt 0 ]; then
+if [ "$backfill_fail" -gt 0 ] || [ "$retry_fail_count" -gt 0 ] || [ "$missing_fail_count" -gt 0 ]; then
   exit 1
 fi
 exit 0
