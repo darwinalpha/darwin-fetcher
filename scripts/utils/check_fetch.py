@@ -27,7 +27,9 @@ cost on a network drive). This replaces the old O(raw x done) nested scan.
 
 Repair payload: --json includes a "repair" object with fully enumerated
   backfill:        raw exists, done record missing -> write done from the manifest
-  retry_fail:      fail.* record -> replay via fetch_wrapper --run + resident worker
+  retry_fail:      fail.* record within the cumulative attempt budget -> replay via
+                   fetch_wrapper --run + resident worker (exhausted units stay
+                   in the report but are not replayed; --overwrite forces)
   missing_symbols: symbol in current universe with no checkpoint -> fresh fetch
 The text report only prints counts; --max-examples caps the example labels.
 
@@ -41,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -50,6 +53,8 @@ from pathlib import Path
 from typing import Any
 
 PREFIXES = ("done.", "empty.", "fail.", "skip.", "processed.")
+# Mirror DFX_DONE_MAX_ATTEMPTS in scripts/lib/done.sh (shared fail/empty budget).
+MAX_ATTEMPTS = int(os.environ.get("DFX_DONE_MAX_ATTEMPTS", "3"))
 _RANGE_KEY = re.compile(r"^(\d{8})_(\d{8})$")
 _DAY_KEY = re.compile(r"^(\d{8})$")
 
@@ -236,6 +241,15 @@ def check(
                 attempts = int(params.get("attempts") or 1)
             except (TypeError, ValueError):
                 attempts = 1
+        # Shell-owned checkpoint attempts (distinct from SDK params.attempts):
+        # shared fail/empty retry budget for the current UTC day.
+        try:
+            done_attempts = int(record.get("attempts") or 1)
+        except (TypeError, ValueError):
+            done_attempts = 1
+        finished_day = str(
+            record.get("finished_at_utc") or record.get("finished_at") or ""
+        )[:10]
         return {
             "path": path,
             "source": src,
@@ -251,6 +265,8 @@ def check(
             "status": str(meta.get("status") or ""),
             "rows": int(meta.get("rows") or 0),
             "attempts": attempts,
+            "done_attempts": done_attempts,
+            "finished_day": finished_day,
             "cmd": record.get("cmd") or [],
             "error": str(record.get("error") or ""),
             "done_path": path.relative_to(root).as_posix(),
@@ -304,6 +320,11 @@ def check(
             buckets[key]["empty_with_raw"] += 1
             details[key]["empty_with_raw"].append(row["label"])
         elif row["prefix"] == "fail.":
+            # Full-chain retry budget: once the cumulative shared fail/empty
+            # budget is exhausted, repair_fetch must not replay the unit
+            # either, matching dfx::done::is_processed.
+            if row["done_attempts"] >= MAX_ATTEMPTS:
+                continue
             retry_fail.append({
                 "source": row["source"],
                 "type": row["type"],

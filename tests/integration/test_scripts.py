@@ -253,6 +253,82 @@ class TestDoneLib:
         assert "old=0" in r.stdout  # terminal
         assert "new=1" in r.stdout  # today's empty: retriable
 
+    def test_attempt_budget_shared_by_fail_and_empty(self, tmp_path, env):
+        """fail. and empty. share one cumulative budget (3 attempts), then turn terminal."""
+        base = tmp_path / "budget"
+        base.mkdir()
+        script = (
+            'now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; '
+            f'base="{base.as_posix()}"; '
+            'for spec in "empty. 0" "fail. 1" "empty. 0"; do '
+            '  set -- $spec; '
+            '  dfx::done::write "$base" U "$1" fetch s t m.json m.json '
+            '    "$2" "$now" "$now" "[]" "" 0 1 >/dev/null; '
+            '  a="$(dfx::done::record_field "$base/$1"U.json attempts)"; '
+            '  dfx::done::is_processed "$base" U; g=$?; '
+            '  dfx::done::is_processed_fast "$base" U; f=$?; '
+            '  echo "$1 attempts=$a gate=$g fast=$f"; '
+            'done'
+        )
+        r = run_bash_inline(script, env)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == [
+            "empty. attempts=1 gate=1 fast=1",
+            "fail. attempts=2 gate=1 fast=1",
+            "empty. attempts=3 gate=0 fast=0",
+        ]
+
+    def test_attempt_budget_is_cumulative_and_overwrite_resets(self, tmp_path, env):
+        """Attempts accumulate across UTC days; only explicit --overwrite resets."""
+        import datetime as _dt
+
+        today = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+        old_base = tmp_path / "old"
+        fresh_base = tmp_path / "fresh"
+        old_base.mkdir(); fresh_base.mkdir()
+        (old_base / "empty.U.json").write_text(
+            json.dumps({"finished_at_utc": "2020-01-01T00:00:00Z", "attempts": 9}),
+            encoding="utf-8",
+        )
+        (old_base / "fail.V.json").write_text(
+            json.dumps({"finished_at_utc": "2020-01-01T00:00:00Z", "attempts": 9}),
+            encoding="utf-8",
+        )
+        # An old fail. with budget left still inherits its count on a new day.
+        (old_base / "fail.W.json").write_text(
+            json.dumps({"finished_at_utc": "2020-01-01T00:00:00Z", "attempts": 2}),
+            encoding="utf-8",
+        )
+        script = (
+            f'old="{old_base.as_posix()}"; fresh="{fresh_base.as_posix()}"; '
+            f'now="{today}T00:00:00Z"; '
+            'dfx::done::is_processed "$old" U; echo "old_empty=$?"; '
+            'dfx::done::is_processed "$old" V; echo "old_fail=$?"; '
+            'dfx::done::is_processed "$old" W; echo "old_budget_left=$?"; '
+            'dfx::done::write "$old" W "fail." fetch s t m.json m.json '
+            '  1 "$now" "$now" "[]" "" 0 1 >/dev/null; '
+            'echo "cross_day=$(dfx::done::record_field "$old/fail.W.json" attempts)"; '
+            'dfx::done::is_processed "$old" W; echo "cross_day_gate=$?"; '
+            'dfx::done::write "$fresh" W "fail." fetch s t m.json m.json '
+            '  1 "$now" "$now" "[]" "" 0 1 >/dev/null; '
+            'dfx::done::write "$fresh" W "fail." fetch s t m.json m.json '
+            '  1 "$now" "$now" "[]" "" 0 1 >/dev/null; '
+            'echo "two=$(dfx::done::record_field "$fresh/fail.W.json" attempts)"; '
+            'dfx::done::clear "$fresh" W; '
+            'dfx::done::write "$fresh" W "fail." fetch s t m.json m.json '
+            '  1 "$now" "$now" "[]" "" 0 1 >/dev/null; '
+            'echo "overwrite=$(dfx::done::record_field "$fresh/fail.W.json" attempts)"; '
+            'DFX_REPLAY_ATTEMPTS=2 dfx::done::write "$fresh" W "fail." fetch s t '
+            '  m.json m.json 1 "$now" "$now" "[]" "" 0 1 >/dev/null; '
+            'echo "replay=$(dfx::done::record_field "$fresh/fail.W.json" attempts)"'
+        )
+        r = run_bash_inline(script, env)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == [
+            "old_empty=0", "old_fail=0", "old_budget_left=1",
+            "cross_day=3", "cross_day_gate=0", "two=2", "overwrite=1", "replay=3",
+        ]
+
     def test_checkpoint_scoped_to_filename(self, tmp_path, env):
         # Hist/loop units share one date_key directory; a sibling's checkpoint
         # must never gate (or be wiped by) another unit.
@@ -310,7 +386,7 @@ class TestDoneLib:
         )
         assert r.returncode == 0, r.stderr
         assert "done=0" in r.stdout and "skip=0" in r.stdout
-        assert "fail=1" in r.stdout  # fail. is always retriable
+        assert "fail=1" in r.stdout  # an older fail. stays retriable while budget remains
 
     def test_write_reads_manifest_and_is_mutex(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"
@@ -521,6 +597,17 @@ class TestWrapper:
         env["STUB_ROWS"] = "0"; env["STUB_STATUS"] = "empty"
         r = run(self.WRAPPER, *self.wrapper_args(root, "2026-11-27"), env=env)
         assert r.returncode == 0 and "WRAPPER_RESULT\t0\tempty." in r.stdout
+
+    def test_retry_budget_caps_wrapper_and_overwrite_resets(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        env["STUB_ROWS"] = "0"; env["STUB_STATUS"] = "empty"
+        args = self.wrapper_args(root, "2026-11-27")
+        codes = [run(self.WRAPPER, *args, env=env).returncode for _ in range(4)]
+        assert codes == [0, 0, 0, 6]
+        record = root / "data/done/fetch/baostock/stock_daily/20261127/empty.20261127.json"
+        assert json.loads(record.read_text(encoding="utf-8"))["attempts"] == 3
+        assert run(self.WRAPPER, *args, "--overwrite", env=env).returncode == 0
+        assert json.loads(record.read_text(encoding="utf-8"))["attempts"] == 1
 
     def test_failure_writes_fail(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -2524,6 +2611,18 @@ class TestRunReplay:
         # The replay really re-fetched (--overwrite injected), not a gate hit.
         calls = (tmp_path / ".stub_calls").read_text(encoding="utf-8").splitlines()
         assert len(calls) == 2
+
+    def test_run_preserves_attempt_budget(self, tmp_path, env):
+        """--run injects --overwrite, but must not reset the cumulative retry budget."""
+        record = self._done_record(tmp_path, env)
+        data = json.loads(record.read_text(encoding="utf-8"))
+        data["attempts"] = 2
+        record.write_text(json.dumps(data), encoding="utf-8", newline="\n")
+        r = run(self.WRAPPER, "--run", record.as_posix(),
+                "--root", tmp_path.as_posix(), env=env)
+        assert r.returncode == 0, r.stderr
+        after = json.loads(record.read_text(encoding="utf-8"))
+        assert after["attempts"] == 3
 
     def test_run_replays_legacy_done_record_with_plan_args(self, tmp_path, env):
         """Checkpoints written before B1 removal still replay despite --plan/--plan-item."""

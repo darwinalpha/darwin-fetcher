@@ -9,7 +9,8 @@
 #   - 交易日历按 type 的 exchange 自动推导（SSE / HKEX / NYSE / COMEX）
 #
 # 调度策略：daily 抓两次——第一抓尽早拿数据，第二抓（+2h）补全。
-# 第二抓依赖断点协议：done./skip. 跳过；fail. 与当日 empty. 自动重试。
+# 第二抓依赖断点协议：done./skip. 跳过；fail. 与 empty. 跨日累计共享 3 次总尝试
+# 预算，未满自动重试，耗尽后永久不再重抓（全链路一致，--overwrite 才强制）。
 # 美股按 23/5 新规只在次日 10:00 抓一次（volume 到 ET 20:00 才完整），日期取昨天。
 #
 # 使用：crontab -e 后粘贴，按需修改路径与时刻。% 在 crontab 中必须转义为 \%
@@ -18,7 +19,7 @@
 # ---------- 维护（每日 / 每周） ----------
 # 00:05 日志轮转：昨日 *.log 移到 run/logs/old/<date>/，目录已存在则跳过
 #5 0 * * * cd /opt/darwin && scripts/utils/rotate_logs.sh >> run/cron/rotate.log 2>&1
-# 02:30 对账修复（默认只读汇总；--apply 才补 backfill / 重放 fail.）
+# 02:30 对账修复（默认只读汇总；--apply 才补 backfill / 重放预算内的 fail.）
 #30 2 * * * cd /opt/darwin && scripts/utils/repair_fetch.sh --apply >> run/cron/repair.log 2>&1
 # 每周六 03:10 元数据全量（meta 类，低频）
 #10 3 * * 6 cd /opt/darwin && scripts/fetch_batch.sh --cat meta >> run/cron/fetch_meta.log 2>&1

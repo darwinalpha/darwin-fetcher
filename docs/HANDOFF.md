@@ -3763,3 +3763,32 @@ or directory`。
   与其它 404 仍为数据错误；`TestInterruptCleanup` 新增 reparented 孙进程清理测试
   （仅 Linux `/proc` 环境启用）。
 
+## 25. fail / empty 跨日累计共享 3 次总尝试预算（2026-12-25，用户拍板）
+
+- **问题**：生产 `fetch_batch.sh --source baostock --types stock_hist_5m --last-month
+  --limit 10` 多次运行都出现 `301639.SZ empty` 重抓。根因非重抓 bug：D22 规定
+  `empty.` 同 UTC 日可重试、隔日终态，而每次重抓都会互斥覆盖旧记录并刷新
+  `finished_at_utc` 为当天；`fail.` 更是无任何次数上限。用户决定：`fail.` 与
+  `empty.` 均按**跨日累计、总尝试 3 次、到顶后永久终态**封顶，全链路统一生效；
+  数据源抖动可由备用源和每月历史抓取弥补。不跟踪当日、不按 UTC 日重置计数。
+- **实现**：
+  - `scripts/lib/done.sh`：断点记录新增 `attempts`（同 unit 跨所有 UTC 日 `fail.`/
+    `empty.` 共享的累计次数，与 manifest `params.attempts` 的 SDK 内部重试次数区分）。
+    `dfx::done::write` 在互斥清理前无条件继承同 unit 旧记录的 `attempts` 并 `+1`，
+    新增第 15 参数 `count_attempt`（默认 1；exit 6 幂等补录与 `repair_fetch` backfill
+    传 0）。`dfx::done::attempts_from` 单次 jq 读累计次数；
+    `is_processed` 与 `is_processed_fast` 同步按 `attempts >= DFX_DONE_MAX_ATTEMPTS`
+    （默认 3，env 可覆盖）判终态，保留原 `fail.`/`empty.` 前缀供排查；`empty.`
+    另按 D22 隔日终态，`fail.` 跨日不重置；`done.`/`skip.` 恒终态。同时修正 stamp
+    回填的 jq 空字符串判断（`"" // $f` 在 jq 中为空字符串真值，导致无 manifest 的
+    早期失败缺少 UTC 时间戳，D22 无法判定）。
+  - `scripts/fetch_wrapper.sh --run`：注入 `--overwrite` 会清断点，故从原记录读
+    `attempts` 导出 `DFX_REPLAY_ATTEMPTS`，让 `repair_fetch` 的 replay 消耗同一预算；
+    用户显式 `--overwrite` 不设该变量，计数重置为 1。
+  - `scripts/utils/check_fetch.py`：`retry_fail` 过滤掉累计 `attempts >= MAX_ATTEMPTS`
+    （默认 3，env `DFX_DONE_MAX_ATTEMPTS`）的 `fail.` 记录，但仍计入报告统计；
+    `missing_symbols` 不受影响（任何前缀均算 seen）。
+- **验证**：`tests/integration/test_scripts.py` 新增共享预算/跨日累计与 `--overwrite`/
+  `--run` 保留计数/wrapper 到顶 exit 6 五项；`tests/unit/test_check_fetch.py` 新增
+  `retry_fail` 上限过滤测试；离线单测全绿。
+

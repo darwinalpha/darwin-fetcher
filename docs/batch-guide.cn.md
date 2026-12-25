@@ -119,8 +119,9 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
 
 1. **路径解析**：wrapper 调 `darwin-fetch --resolve-paths`（TSV：data_path、
    manifest_path、date_key、filename）——路径模板只在 python 一处定义；
-2. **入口门**：`done./empty./skip.` 任一存在 → 直接返回 exit 6（`processed`）；
-   `--overwrite` 先清单元全部断点再抓；
+2. **入口门**：`done./skip.` 任一存在，或 `empty./fail.` 累计共享尝试预算
+   已满 3 次（或当日 `empty.` 隔日）→ 直接返回 exit 6（`processed`）；
+   `--overwrite` 先清单元全部断点再抓，计数重置为 1；
 3. **调用 python**：透传退出码；`started_at/finished_at` 由 wrapper 记录；
 4. **写断点 = (退出码, manifest) 的纯函数**：
    - 0 + rows>0 → `done.`；0 + rows=0 → `empty.`（rows 读 manifest）；
@@ -128,20 +129,23 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
    - **exit 6**：校验 manifest `status` 为 success/empty → 补录 `done.`
      （幂等重建），否则告警不写；
    - 记录字段：`stage/unit/source/type/exit_code/status/rows/error/started_at/
-     finished_at/manifest`——rows/status/error 取自 manifest，`manifest`
-     存相对路径引用；
+     finished_at/attempts/manifest`——rows/status/error 取自 manifest，`manifest`
+     存相对路径引用；`attempts` 为跨日累计、`fail.`/`empty.` 共享的尝试次数；
 5. **最后一行 stdout** 是机器可读汇总：`WRAPPER_RESULT\t<exit>\t<prefix>\t<unit>`。
 
-## 6. 定时调度（D16 双抓 + D22 空结果重试）
+## 6. 定时调度（D16 双抓 + D22 空结果重试 + 累计预算）
 
 见 `cron/fetch.cron.example`：daily/snapshot 每天两抓——闭市后尽早一次，
-一小时后复核一次。第二抓依赖断点协议：`done.`/`skip.` 跳过、`fail.` 与当日 `empty.`
-自动重试（D22：`empty.` 隔日转终态）。日历按 type 区域自动推导，
+一小时后复核一次。第二抓依赖断点协议：`done.`/`skip.` 跳过，`fail.` 与 `empty.`
+共享 **3 次总尝试预算**（默认 `DFX_DONE_MAX_ATTEMPTS=3`，跨日累计不重置），
+未耗尽自动重试，耗尽后永久不再重抓（batch、prefilter、`repair_fetch` 全链路一致）；
+`empty.` 另按 D22 隔日转终态。日历按 type 区域自动推导，
 `DARWIN_FETCHER_CALENDAR` 可覆盖。
 
 ## 7. 故障排查
 
-- **重跑失败单元**：直接重跑 batch 即可，`fail.` 单元自动重试；要强制重抓加 `--overwrite`；
+- **重跑失败单元**：直接重跑 batch 即可，预算内的 `fail.`/`empty.` 单元自动重试；
+  累计已尝试 3 次仍要强制重抓加 `--overwrite`；
 - **重建 done 目录**：删掉 `data/done/fetch` 后重跑一遍 batch——所有单元经
   exit 6 幂等补录按 manifest 重建抓取事实；`cmd` 与调用时刻属于批次场景，
   重建时记为 `cmd: []` / `rebuilt: true`，不承诺逐字节一致；

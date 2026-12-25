@@ -119,8 +119,10 @@ the type as manual-only explicitly.
 1. **Path resolution**: the wrapper calls `darwin-fetch --resolve-paths`
    (TSV: data_path, manifest_path, date_key, filename) - path templates are
    defined in python only;
-2. **Gate**: any of `done./empty./skip.` present -> return exit 6
-   (`processed`); `--overwrite` clears every variant of the unit first;
+2. **Gate**: any of `done./skip.` present, or `empty./fail.` with their
+   cumulative shared 3-attempt budget exhausted (or an `empty.` from an
+   earlier UTC day) -> return exit 6 (`processed`); `--overwrite` clears every
+   variant of the unit first and resets attempts to 1;
 3. **Invoke python**: exit code passes through; `started_at/finished_at`
    recorded by the wrapper;
 4. **Checkpoint = pure function of (exit code, manifest)**:
@@ -129,23 +131,28 @@ the type as manual-only explicitly.
    - **exit 6**: verify the manifest `status` is success/empty -> backfill
      `done.` (idempotent rebuild), otherwise warn and skip;
    - record fields: `stage/unit/source/type/exit_code/status/rows/error/
-     started_at/finished_at/manifest` - rows/status/error come from the
-     manifest, `manifest` stores a root-relative reference;
+     started_at/finished_at/attempts/manifest` - rows/status/error come from
+     the manifest, `manifest` stores a root-relative reference, and `attempts`
+     is the cumulative shared count of `fail.`/`empty.` for this unit across
+     all UTC days;
 5. **Last stdout line** is machine-readable: `WRAPPER_RESULT\t<exit>\t<prefix>\t<unit>`.
 
-## 6. Scheduling (D16 twice-a-day + D22 empty retry)
+## 6. Scheduling (D16 twice-a-day + D22 empty retry + cumulative budget)
 
 See `cron/fetch.cron.example`: daily/snapshot types run twice per trading
 day - as early as possible after the close, then again one hour later. The
 second pass relies on the checkpoint protocol: `done.`/`skip.` skip; `fail.`
-and same-day `empty.` retry automatically (D22: `empty.` becomes terminal the
-next day). Calendars derive from the type region; `DARWIN_FETCHER_CALENDAR`
-overrides.
+and `empty.` share a **3-attempt cumulative budget** (default
+`DFX_DONE_MAX_ATTEMPTS=3`, never reset by a new UTC day) and retry while it
+is not exhausted. Once exhausted, no automatic retry ever happens again (batch,
+prefilter and `repair_fetch` enforce the same cap). `empty.` also becomes
+terminal the next day (D22). Calendars derive from the type region;
+`DARWIN_FETCHER_CALENDAR` overrides.
 
 ## 7. Troubleshooting
 
-- **Retry failed units**: rerun the batch; `fail.` units retry automatically;
-  force a refetch with `--overwrite`;
+- **Retry failed units**: rerun the batch; `fail.`/`empty.` units within the
+  cumulative budget retry automatically; force a refetch with `--overwrite`;
 - **Rebuild the done tree**: delete `data/done/fetch` and rerun the batch -
   every unit is backfilled via exit 6 and fetch facts are rebuilt from the
   manifests; `cmd` and invocation timestamps are batch context and come back

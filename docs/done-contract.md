@@ -44,24 +44,35 @@ the four prefixes are mutually exclusive:
 | Prefix | Meaning | Processed | Retryable |
 | --- | --- | --- | --- |
 | `done.` | success with data | ✓ | |
-| `empty.` | success with an empty result (0 rows); **retriable within the same UTC day** (D22) | from the next day ✓ | same day ✓ |
+| `empty.` | success with an empty result (0 rows); **retriable within the cumulative budget** (D22) | next day ✓ / budget exhausted ✓ | under 3 attempts ✓ |
 | `skip.` | permanent skip (below mindate, unsupported) | ✓ | |
-| `fail.` | failure | ✗ | ✓ |
+| `fail.` | failure; **shares the same cumulative budget with `empty.` across all days** | budget exhausted ✓ | under 3 attempts ✓ |
 
 Decision rule (the wrapper matches the unit's **exact filename** — units of a
 hist/loop type share one date_key directory, so a directory-wide scan would
 mistake a sibling unit's checkpoint for this unit's):
 
 - `done.` / `skip.` present → the unit is processed; skip it;
-- `empty.` present with `finished_at` **before today (UTC)** → processed;
-  skip it. `finished_at` is today → retriable (D22: the second scheduled
-  fetch of the day re-runs units whose upstream data was not published
-  yet); it becomes terminal automatically the next day;
-- `fail.` present (or no checkpoint) → pending / to be retried;
+- For `empty.` / `fail.`, read the record's `attempts` (cumulative shared
+  attempts of this unit's `fail.` and `empty.` across all UTC days;
+  legacy records without the field count as 1) and the UTC calendar date of
+  `finished_at_utc` (fallback `finished_at`):
+  - `attempts < DFX_DONE_MAX_ATTEMPTS` (default 3) and `empty.` written today
+    → retriable;
+  - `attempts >= 3` → processed; skip it **permanently**. The original prefix
+    is kept for diagnosis, and batch / prefilter / `repair_fetch` enforce the
+    same cap; no daily reset; only an explicit `--overwrite` resets it;
+  - `empty.` written before today → processed (D22). `fail.` never resets its
+    budget on a new UTC day;
+- `--overwrite` clears all variants of this unit and resets attempts to 1;
+  `fetch_wrapper.sh --run` injects `--overwrite` but carries the original
+  count in `DFX_REPLAY_ATTEMPTS`;
 - A successful retry writes `done.`/`empty.` and **deletes** the old
   variants of the same filename (mutual exclusion is guaranteed by the
   writer: the wrapper clears every variant of **this unit** before writing
-  the new prefix, never touching sibling units).
+  the new prefix, never touching sibling units). Idempotent backfills
+  (exit 6 backfill and `repair_fetch`'s backfill) pass `count_attempt=0`
+  and do not consume the budget.
 
 ## 3. Exit code → prefix mapping
 
@@ -156,6 +167,7 @@ projections or wrapper coordinates):
   "data_hash": "sha256:...",
   "started_at": "2026-12-01T08:00:00+00:00",
   "finished_at": "2026-12-01T08:00:12+00:00",
+  "attempts": 1,
   "manifest_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json",
   "data_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet",
   "cmd": [
@@ -173,7 +185,8 @@ clean / select / derive / load reuse the same four-prefix protocol with the
 same mutual-exclusion and decision rules; `{date_key}` stays isomorphic to
 each stage's own rendered path_dir (the clean segment mirrors `data/clean/...`,
 and so on). Each stage defines its own `done_dir` setting (e.g.
-`data/done/clean`); prefix semantics do not change.
+`data/done/clean`); prefix semantics do not change. The `attempts` cumulative budget
+is fetch-specific (clean / select / derive wrappers own their retry rules).
 
 ## 7. Wrapper exit events (D25, producer only)
 

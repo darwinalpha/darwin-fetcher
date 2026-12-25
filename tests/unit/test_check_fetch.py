@@ -178,6 +178,28 @@ def test_retry_fail_payload_carries_replayable_cmd(tmp_path: Path, capsys):
     assert retry[0]["cmd"][-1] == "2025-09-30"
 
 
+def test_retry_fail_respects_cumulative_attempt_budget(tmp_path: Path, capsys, monkeypatch):
+    """Exhausted fail.* records stay reported, but repair_fetch must not replay them."""
+    monkeypatch.setattr(check_fetch, "MAX_ATTEMPTS", 3)
+    d = tmp_path / "data/done/fetch/baostock/stock_daily"
+    for name, attempts, day in [
+        ("fail.FRESH.json", 2, "2026-12-25"),      # budget left
+        ("fail.EXHAUSTED.json", 3, "2026-12-25"),  # capped permanently
+        ("fail.OLD.json", 9, "2020-01-01"),        # capped across days
+    ]:
+        _write(d / name, {
+            "data_path": "", "manifest_path": "", "error": "boom",
+            "finished_at_utc": f"{day}T00:00:00Z", "attempts": attempts,
+        })
+    rc = main(["--root", str(tmp_path), "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    names = {r["filename"] for r in payload["repair"]["retry_fail"]}
+    assert names == {"FRESH"}
+    # exhausted fail records are still visible in the report for diagnosis
+    assert payload["summary"][0]["records"]["fail."] == 3
+
+
 def test_short_symbol_siblings_are_not_collapsed(tmp_path: Path):
     """Regression: C and AAC share a suffix; both must be reported independently."""
     base = "data/raw/tickflow/stock_us_hist/20261001_20261031"

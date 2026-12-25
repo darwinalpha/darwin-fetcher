@@ -175,9 +175,11 @@ while IFS= read -r -d '' rec; do
   base="$ROOT/data/done/fetch/$src/$typ/$date_key"
   manifest_abs="$ROOT/$manifest_rel"
   started="$(dfx::now_iso)"
+  # backfill is an idempotent record rebuild, not a fetch attempt: pass
+  # count_attempt=0 so it does not consume the daily retry budget.
   if record_path="$(dfx::done::write "$base" "$filename" "done." "fetch" \
       "$src" "$typ" "$manifest_rel" "$manifest_abs" 0 "$started" "$started" \
-      "[]" "$data_rel" 1)"; then
+      "[]" "$data_rel" 1 0)"; then
     backfill_done=$((backfill_done + 1))
     # Feed the clean queue exactly as a normal fetch backfill would.
     dfx::event::emit_done "$src/$typ@$date_key/$filename" "backfill" \

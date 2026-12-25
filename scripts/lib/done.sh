@@ -18,10 +18,16 @@
 # Exit 130 (interrupted) writes nothing. Exit 6 is resolved by the caller
 # (idempotent done. backfill after verifying the manifest).
 #
-# Terminal-vs-retriable (D22): done./skip. are always terminal. fail. is
-# always retriable. empty. is retriable on the SAME UTC day it was written
-# (the twice-a-day schedule re-fetches units whose upstream data had not
-# been published yet) and terminal from the next day on.
+# Terminal-vs-retriable (D22 + retry budget): done./skip. are always terminal.
+# fail. and empty. share one cumulative per-unit attempt budget of
+# DFX_DONE_MAX_ATTEMPTS (default 3) across all days -- attempts is carried in
+# the checkpoint record across mutually exclusive replacements, so alternating
+# fail/empty or waiting for a new UTC day cannot bypass the cap. Once the
+# budget is exhausted the unit is terminal permanently (the record keeps its
+# fail./empty. prefix for diagnosis); an explicit --overwrite resets the
+# budget. empty. is also terminal from the next UTC day on (D22).
+DFX_DONE_MAX_ATTEMPTS="${DFX_DONE_MAX_ATTEMPTS:-3}"
+export DFX_DONE_MAX_ATTEMPTS
 
 # Guard against double-sourcing.
 if [ -n "${_DFX_DONE_LOADED:-}" ]; then
@@ -188,11 +194,21 @@ dfx::done::record_field() {
   dsh::json::get "$record" ".${field} // empty" --default '' 2>/dev/null || printf ''
 }
 
+# Read the cumulative attempts count from one done record in a single jq fork.
+# Legacy records without `attempts` count as 1.
+dfx::done::attempts_from() {  # <record>
+  local jq out
+  jq="$(dfx::done::jq_bin)"
+  out="$("$jq" -r '((.attempts // 1) | tonumber? // 1)' "$1" 2>/dev/null)"
+  [ -n "$out" ] || out=1
+  printf '%s' "$out"
+}
+
 # 0 if a processed marker exists for the unit and must not be re-fetched:
 #   - done./skip.: always terminal
-#   - empty.: terminal only when written before today (UTC); today's empty
-#     is retriable so the second scheduled fetch of the day re-runs it (D22)
-#   - fail.: never a processed marker (always retried)
+#   - empty.: terminal when written before today (UTC, D22), or when the
+#     cumulative shared fail/empty attempt budget is exhausted
+#   - fail.: retriable while the cumulative shared budget is not exhausted
 #
 # Units of a hist/loop type share one date_key directory, so every operation
 # must be scoped to the unit's filename — a bare directory scan would treat
@@ -201,10 +217,14 @@ dfx::done::record_field() {
 dfx::done::is_processed() {
   local base="$1" filename="${2:-}" manifest="${3:-}" p
   local patterns=()
+  local today finished attempts
+  today="$(date -u +%Y-%m-%d)"
   if [ -n "$filename" ]; then
-    patterns=("$base/done.$filename.json" "$base/empty.$filename.json" "$base/skip.$filename.json")
+    patterns=("$base/done.$filename.json" "$base/empty.$filename.json" \
+              "$base/skip.$filename.json" "$base/fail.$filename.json")
   else
-    patterns=("$base"/done.*.json "$base"/empty.*.json "$base"/skip.*.json)
+    patterns=("$base"/done.*.json "$base"/empty.*.json \
+              "$base"/skip.*.json "$base"/fail.*.json)
   fi
   for p in "${patterns[@]}"; do
     [ -e "$p" ] || continue
@@ -216,17 +236,18 @@ dfx::done::is_processed() {
         return 0
         ;;
       skip.*) return 0 ;;
-      empty.*)
+      empty.*|fail.*)
         if dfx::done::hash_mismatch "$p" "$manifest"; then continue; fi
-        local today finished
-        today="$(date -u +%Y-%m-%d)"
-        # D26: prefer the canonical UTC stamp; legacy records fall back to
-        # finished_at (which was UTC "Z" before localization).
-        finished="$(dfx::done::record_field "$p" finished_at_utc)"
-        [ -n "$finished" ] || finished="$(dfx::done::record_field "$p" finished_at)"
-        case "$finished" in
-          "$today"*) ;;      # today's empty: retriable
-          *) return 0 ;;     # older empty: terminal
+        attempts="$(dfx::done::attempts_from "$p")"
+        [ "${attempts:-1}" -ge "$DFX_DONE_MAX_ATTEMPTS" ] && return 0
+        # D22: an empty. from an earlier UTC day is terminal regardless of
+        # the attempt count.
+        case "${p##*/}" in
+          empty.*)
+            finished="$(dfx::done::record_field "$p" finished_at_utc)"
+            [ -n "$finished" ] || finished="$(dfx::done::record_field "$p" finished_at)"
+            case "$finished" in "$today"*) ;; *) return 0 ;; esac
+            ;;
         esac
         ;;
     esac
@@ -260,7 +281,7 @@ dfx::done::commit_unit() {
   local root="$1" source="$2" ftype="$3" unit_tag="$4" base="$5" filename="$6"
   local manifest_rel="$7" manifest_abs="$8" data_rel="$9" exit_code="${10}"
   local started_at="${11}" finished_at="${12}" cmd_json="${13}" dry_run="${14:-0}"
-  local prefix="" rebuilt=0 rows="" status="" record_path=""
+  local prefix="" rebuilt=0 count_attempt=1 rows="" status="" record_path=""
 
   case "$exit_code" in
     0)
@@ -277,7 +298,9 @@ dfx::done::commit_unit() {
         dfx::log::debug "BACKFILL ${unit_tag}: manifest verified, writing ${prefix}"
         # The original batch invocation is unknowable from raw/manifest; mark
         # this as a rebuild instead of attributing a stale cmd to the unit.
+        # Idempotent backfill is not a new attempt: leave the budget untouched.
         rebuilt=1
+        count_attempt=0
         cmd_json="[]"
         exit_code=0
       else
@@ -292,7 +315,8 @@ dfx::done::commit_unit() {
   if [ -n "$prefix" ] && [ "$dry_run" -eq 0 ]; then
     record_path="$(dfx::done::write "$base" "$filename" "$prefix" "fetch" \
       "$source" "$ftype" "$manifest_rel" "$manifest_abs" "$exit_code" \
-      "$started_at" "$finished_at" "$cmd_json" "$data_rel" "$rebuilt")"
+      "$started_at" "$finished_at" "$cmd_json" "$data_rel" "$rebuilt" \
+      "$count_attempt")"
     # A failed unit is reported here (WARNING) and only here: the batch tier
     # aggregates the WRAPPER_RESULT rows into counts without re-echoing them.
     if [ "$prefix" = "fail." ]; then
@@ -320,25 +344,33 @@ dfx::done::commit_unit() {
 
 # Fast, hash-free variant of is_processed for the batch pre-filter.
 #
-# Terminal rules match is_processed (skip. always; empty. only outside the run
-# day; today's empty stays retriable), EXCEPT the manifest hash snapshot check:
-# that would mean reading every manifest for every item, which is exactly the
-# per-unit cost the pre-filter exists to avoid. The trade-off only matters when
-# a parquet is rewritten out of band while its record survives -- the wrapper
-# still runs the full is_processed for every unit it does execute, and
+# Terminal rules match is_processed (done./skip. always; empty./fail. terminal
+# once the cumulative shared attempt budget is exhausted; older empty.
+# terminal), EXCEPT the manifest hash snapshot check: that would mean reading
+# every manifest for every item, which is exactly the per-unit cost the
+# pre-filter exists to avoid. The trade-off only matters when a parquet is
+# rewritten out of band while its record survives -- the wrapper still runs
+# the full is_processed for every unit it executes, and
 # `fetch_batch.sh --no-prefilter` gives the strict path when in doubt.
 dfx::done::is_processed_fast() {  # <base> <filename> -> 0 when terminal
-  local base="$1" filename="$2" record today finished
+  local base="$1" filename="$2" record today finished attempts
   [ -e "$base/skip.$filename.json" ] && return 0
   [ -e "$base/done.$filename.json" ] && return 0
-  record="$base/empty.$filename.json"
-  [ -e "$record" ] || return 1
   today="$(date -u +%Y-%m-%d)"
-  finished="$(dfx::done::record_field "$record" finished_at)"
-  case "$finished" in
-    "$today"*) return 1 ;;   # today's empty may still fill in: retry
-  esac
-  return 0
+  record="$base/empty.$filename.json"
+  if [ -e "$record" ]; then
+    attempts="$(dfx::done::attempts_from "$record")"
+    [ "${attempts:-1}" -ge "$DFX_DONE_MAX_ATTEMPTS" ] && return 0
+    finished="$(dfx::done::record_field "$record" finished_at_utc)"
+    [ -n "$finished" ] || finished="$(dfx::done::record_field "$record" finished_at)"
+    case "$finished" in "$today"*) ;; *) return 0 ;; esac
+  fi
+  record="$base/fail.$filename.json"
+  if [ -e "$record" ]; then
+    attempts="$(dfx::done::attempts_from "$record")"
+    [ "${attempts:-1}" -ge "$DFX_DONE_MAX_ATTEMPTS" ] && return 0
+  fi
+  return 1
 }
 
 dfx::done::clear() {
@@ -524,13 +556,15 @@ dfx::done::command_json() {  # <script> [args...]
 #
 # usage: dfx::done::write <base> <filename> <prefix> <stage> <source> <type> \
 #            <manifest_rel> <manifest_abs> <exit_code> <started_at> <finished_at> \
-#            [cmd_json] [data_rel] [rebuilt]
+#            [cmd_json] [data_rel] [rebuilt] [count_attempt]
 #
 # rows/status/error/data_hash are projected from <manifest_abs>; the record
 # stores root-relative <manifest_rel> and <data_rel>, a data_hash snapshot,
 # and the wrapper's own argv as <cmd_json>. Replaces any sibling variant
 # first (mutual exclusion). A failure with no manifest yet still records with
 # rows=0 / status="unknown".
+# count_attempt defaults to 1 (a real fetch attempt); idempotent backfills pass
+# 0 so a rebuilt record does not consume the retry budget.
 dfx::done::write() {
   # Record = pure function of (exit code, manifest) + wrapper context.
   # jq instead of python: one fork (~25 ms) instead of an interpreter start
@@ -538,10 +572,11 @@ dfx::done::write() {
   # what the python writer produced, so existing readers are unaffected.
   #
   # <base> <filename> <prefix> <stage> <source> <type> <manifest_rel>
-  #   <manifest_abs> <exit_code> <started_at> <finished_at> [cmd_json] [data_rel] [rebuilt]
+  #   <manifest_abs> <exit_code> <started_at> <finished_at>
+  #   [cmd_json] [data_rel] [rebuilt] [count_attempt]
   local base="$1" filename="$2" prefix="$3" stage="$4" source="$5" ftype="$6"
   local manifest_rel="$7" manifest_abs="$8" exit_code="$9" started_at="${10}" finished_at="${11}"
-  local cmd_json="${12:-[]}" data_rel="${13:-}" rebuilt="${14:-0}"
+  local cmd_json="${12:-[]}" data_rel="${13:-}" rebuilt="${14:-0}" count_attempt="${15:-1}"
 
   [ -n "$prefix" ] || return 0
   local jq; jq="$(dfx::done::jq_bin)"
@@ -560,21 +595,43 @@ dfx::done::write() {
         duration_seconds:(.duration_seconds // 0)}' \
       "$manifest_abs" 2>/dev/null)" && [ -n "$parsed" ] && facts="$parsed"
   fi
-  # A manifest may predate the stamp contract (only status/rows/hash): fill any
-  # missing stamp fields from the wrapper's UTC clock via the shared helper.
+  # A manifest may predate the stamp contract (only status/rows/hash) or be
+  # absent altogether: fill any blank stamp field from the wrapper's UTC clock.
+  # `//` treats "" as truthy in jq, so test explicitly for empty strings --
+  # otherwise an early failure with no manifest would have no UTC stamp (D22).
   facts="$(printf '%s' "$facts" | "$jq" -c \
     --arg s "$started_at" --arg f "$finished_at" \
-    '.timezone=(.timezone // "UTC") | .started_at=(.started_at // $s) |
-     .finished_at=(.finished_at // $f) | .started_at_utc=(.started_at_utc // $s) |
-     .finished_at_utc=(.finished_at_utc // $f) | .duration_seconds=(.duration_seconds // 0)')"
+    '.timezone=(if .timezone == "" then "UTC" else .timezone end) |
+     .started_at=(if .started_at == "" then $s else .started_at end) |
+     .finished_at=(if .finished_at == "" then $f else .finished_at end) |
+     .started_at_utc=(if .started_at_utc == "" then $s else .started_at_utc end) |
+     .finished_at_utc=(if .finished_at_utc == "" then $f else .finished_at_utc end) |
+     .duration_seconds=(.duration_seconds // 0)')"
 
   local target="$base/${prefix}${filename}.json"
   mkdir -p "$base" || return 1
 
+  # Attempt budget: inherit the cumulative attempts for THIS unit BEFORE the
+  # mutual exclusion clear, then add count_attempt. --run replay injects
+  # --overwrite (which clears every variant), so the original count travels
+  # in DFX_REPLAY_ATTEMPTS instead. Explicit --overwrite omits both and resets
+  # the budget to count_attempt.
+  local prev=0 attempts prev_attempts stale=""
+  case "${DFX_REPLAY_ATTEMPTS:-}" in
+    ''|*[!0-9]*)
+      for stale in "$base/empty.$filename.json" "$base/fail.$filename.json"; do
+        [ -e "$stale" ] || continue
+        prev_attempts="$(dfx::done::attempts_from "$stale")"
+        [ "${prev_attempts:-1}" -gt "$prev" ] && prev="$prev_attempts"
+      done
+      ;;
+    *) prev="$DFX_REPLAY_ATTEMPTS" ;;
+  esac
+  attempts=$((prev + count_attempt))
+
   # Mutual exclusion: clear every variant of THIS unit before writing.
   # Enumerate the four prefixes explicitly rather than `*"$filename".json`,
   # which would delete sibling units sharing a suffix (e.g. `C` vs `AAC`).
-  local stale=""
   for stale in "$base/done.$filename.json" "$base/empty.$filename.json" \
                "$base/fail.$filename.json" "$base/skip.$filename.json"; do
     [ -e "$stale" ] && rm -f "$stale"
@@ -586,6 +643,7 @@ dfx::done::write() {
       --arg ftype "$ftype" --arg code "$exit_code" --arg started "$started_at" \
       --arg finished "$finished_at" --arg manifest "$manifest_rel" \
       --arg data "$data_rel" --arg raw_cmd "$cmd_json" --arg rebuilt "$rebuilt" \
+      --argjson attempts "$attempts" \
       '{
          stage: $stage,
          unit: $unit,
@@ -601,6 +659,7 @@ dfx::done::write() {
          started_at_utc: .started_at_utc,
          finished_at_utc: .finished_at_utc,
          duration_seconds: .duration_seconds,
+         attempts: $attempts,
          manifest_path: $manifest,
          data_path: $data,
          data_hash: .data_hash,

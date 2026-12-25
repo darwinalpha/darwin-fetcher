@@ -79,6 +79,20 @@ for _dfx_arg in "$@"; do
   fi
 done
 if [ -n "$RUN_RECORD" ]; then
+  # --run injects --overwrite, which clears the checkpoint before the replay
+  # writes a new one. Carry the original attempts across that clear so a
+  # repair_fetch replay consumes the SAME cumulative retry budget as a batch
+  # run instead of silently resetting it to 1.
+  case "$(basename "$RUN_RECORD")" in
+    *.json)
+      _dfx_jq="$(dfx::done::jq_bin)"
+      _dfx_attempts="$("$_dfx_jq" -r '.attempts // empty' "$RUN_RECORD" 2>/dev/null || true)"
+      case "$_dfx_attempts" in
+        ''|*[!0-9]*) unset DFX_REPLAY_ATTEMPTS ;;
+        *) export DFX_REPLAY_ATTEMPTS="$_dfx_attempts" ;;
+      esac
+      ;;
+  esac
   # Extract --root from the original argv (replayed --root is overridden).
   _dfx_prev=""
   for _dfx_arg in "$@"; do

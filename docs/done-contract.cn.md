@@ -37,21 +37,29 @@ data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
 | 前缀 | 语义 | 视为已处理 | 可重试 |
 | --- | --- | --- | --- |
 | `done.` | 成功且有数据 | ✓ | |
-| `empty.` | 成功但空结果（0 行）；**当日 UTC 内可重试**（D22） | 隔日 ✓ | 当日 ✓ |
+| `empty.` | 成功但空结果（0 行）；**累计共享重试预算内可重试**（D22） | 隔日 ✓ / 累计预算耗尽 ✓ | 累计未满 3 次 ✓ |
 | `skip.` | 永久跳过（低于 mindate、源不支持） | ✓ | |
-| `fail.` | 失败 | ✗ | ✓ |
+| `fail.` | 失败；**跨日累计与 `empty.` 共享重试预算** | 累计预算耗尽 ✓ | 累计未满 3 次 ✓ |
 
 判定规则（wrapper 层，按 **单元 filename 精确匹配**——hist/loop 类型的
 多个单元共享同一 date_key 目录，目录级扫描会把兄弟单元的断点误当自己的）：
 
 - `done.` / `skip.` 存在 → 单元已处理，跳过；
-- `empty.` 存在且 `finished_at` 在**今日（UTC）之前** → 已处理，跳过；
-  `finished_at` 为今日 → 可重试（D22：单日双抓的第二抓会重新执行
-  上午空结果的单元，适配上游数据发布延迟）；隔日自动转为终态；
-- `fail.` 存在（或无断点）→ 待执行/待重试；
+- `empty.` / `fail.` 存在时，读断点记录的 `attempts`（同 unit 跨所有 UTC 日
+  `fail.` 与 `empty.` 共享的累计尝试次数；旧记录无该字段按 1 次）与
+  `finished_at_utc`（回退 `finished_at`）的 UTC 日期：
+  - `attempts < DFX_DONE_MAX_ATTEMPTS`（默认 3）且 `empty.` 为当日写入 → 可重试；
+  - `attempts >= 3` → 已处理，**永久**跳过（保留原前缀供排查，
+    batch、prefilter、`repair_fetch` 全链路一致封顶；不跨日重置，
+    显式 `--overwrite` 才重置）；
+  - `empty.` 的日期在今日之前 → 已处理（D22 隔日转终态）；
+    `fail.` 跨日不重置预算，仍按累计 `attempts` 判定；
+- `--overwrite` 先清本单元全部断点，计数重置为 1；`fetch_wrapper.sh --run`
+  虽注入 `--overwrite`，但通过 `DFX_REPLAY_ATTEMPTS` 继承原计数；
 - 重试成功后写入 `done.`/`empty.` 并**删除**同 filename 的旧变体
   （互斥由写入方保证：wrapper 写新前缀前先清**本单元**全部旧变体，
-  不触碰兄弟单元）。
+  不触碰兄弟单元）。幂等补录（exit 6 backfill、`repair_fetch` 的 backfill）
+  传 `count_attempt=0`，不消耗预算。
 
 ## 3. 退出码 → 前缀映射
 
@@ -108,7 +116,12 @@ wrapper 的推导规则：
    hash 或 manifest 缺失时按未知处理，不失效；
 5. **无 manifest 的早期失败**（配置错误、类型不支持等，manifest 路径还没
    解析出来）：wrapper 依据自身调用坐标（source/type/date）定位断点单元，
-   记录退出码即可，前缀恒为 `fail.`。
+   记录退出码即可，前缀恒为 `fail.`；`finished_at_utc` 由 wrapper 的 UTC
+   时钟回填（不依赖 manifest），确保 D22 当日 `empty.` 判定可用。
+
+断点记录另含 `attempts` 字段：同 unit 跨所有 UTC 日 `fail.`/`empty.` 共享的
+累计尝试次数，是永久重试上限的唯一计数源（与 manifest `params.attempts`
+的 SDK 内部重试次数不同）。
 
 幂等补录（exit 6）：parquet 已存在而断点缺失时，wrapper 校验 manifest 的
 `status` 后直接写 `done.`，不改写 manifest 本体。
@@ -128,6 +141,7 @@ wrapper 的推导规则：
   "data_hash": "sha256:...",
   "started_at": "2026-12-01T08:00:00+00:00",
   "finished_at": "2026-12-01T08:00:12+00:00",
+  "attempts": 1,
   "manifest_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet.meta.json",
   "data_path": "data/raw/massive/stock_us_daily/20261127/20261127.parquet",
   "cmd": [
@@ -144,7 +158,8 @@ wrapper 的推导规则：
 clean / select / derive / load 沿用同一四前缀协议与互斥/判定规则；
 `{date_key}` 与各阶段自身的 path_dir 渲染保持同构（clean 段镜像
 `data/clean/...`，依此类推）。各阶段的 `done_dir` 配置由其消费方定义
-（如 `data/done/clean`），前缀语义不变。
+（如 `data/done/clean`），前缀语义不变；`attempts` 累计重试预算为 fetch
+层专有（clean / select / derive 的 wrapper 各自维护重试规则）。
 
 ## 7. wrapper 出口事件（D25，仅生产者）
 
