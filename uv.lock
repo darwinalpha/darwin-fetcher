@@ -543,7 +543,7 @@ requires-dist = [
     { name = "darwin-logger", specifier = ">=0.1.4,<0.2" },
     { name = "darwin-merger", specifier = ">=0.1.3,<0.2" },
     { name = "darwin-shell", specifier = ">=0.2.0,<0.3" },
-    { name = "darwin-symbols", specifier = ">=0.1.3,<0.2" },
+    { name = "darwin-symbols", specifier = ">=0.1.4,<0.2" },
     { name = "duckdb", specifier = ">=1.1,<2" },
     { name = "finzdata", specifier = ">=0.1.19" },
     { name = "ftshare" },
@@ -602,7 +602,7 @@ wheels = [
 
 [[package]]
 name = "darwin-symbols"
-version = "0.1.3"
+version = "0.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pandas" },
@@ -610,9 +610,9 @@ dependencies = [
     { name = "pyarrow" },
     { name = "tickflow" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0c/e0/65faece90d3d44a834e970984dd5bc1676b0b51ac77dbe427a3bd8f71995/darwin_symbols-0.1.3.tar.gz", hash = "sha256:3e882d35683bfc6768c6a6dabdcc4b826d54dd08eecaef9c3b05450392167a75", size = 16164, upload-time = "2026-12-25T11:24:44.252Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7b/23/9d81537b7d4df6aaf9b85a5cae98e597fddc26a2ab69b1471243d4ab06f0/darwin_symbols-0.1.4.tar.gz", hash = "sha256:57c8567cdca3708f4027b5b261c369efd433b82795bd33fea6e4ac69034cca99", size = 16329, upload-time = "2026-12-25T11:46:10.817Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9c/a8/a07f137e23e0e5d724473b9f26aca5d263c16d32fffa9f2c36b957e3d87a/darwin_symbols-0.1.3-py3-none-any.whl", hash = "sha256:113fcbb2d665b8c0ab25cedf10eaa99ff63ff737a7f1debc3f96321699f3c014", size = 18967, upload-time = "2026-12-25T11:24:42.883Z" },
+    { url = "https://files.pythonhosted.org/packages/14/d1/8f5a017c90e67c7fbb317bd4b4d12fd262b6c7b9a7a8c1873ef24fae3b1e/darwin_symbols-0.1.4-py3-none-any.whl", hash = "sha256:b7cd90090c1e5d4abd5dde02842067c1490d4ae970360876eb09c95bdee202b6", size = 19134, upload-time = "2026-12-25T11:46:10.097Z" },
 ]
 
 [[package]]
