@@ -56,10 +56,17 @@ data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
     `fail.` 跨日不重置预算，仍按累计 `attempts` 判定；
 - `--overwrite` 先清本单元全部断点，计数重置为 1；`fetch_wrapper.sh --run`
   虽注入 `--overwrite`，但通过 `DFX_REPLAY_ATTEMPTS` 继承原计数；
+- **重试强制重抓**：门禁放行且同单元仍存在旧 `empty.`/`fail.` 断点时，
+  wrapper 对 python 注入 `--overwrite`。否则 python 会因数据文件已存在
+  抛 `ExistsError`（exit 6），重试永远不真正重查上游，`empty.` 记录被
+  原样重写（同一时间戳、同一 attempts），预算永远无法耗尽；
 - 重试成功后写入 `done.`/`empty.` 并**删除**同 filename 的旧变体
   （互斥由写入方保证：wrapper 写新前缀前先清**本单元**全部旧变体，
-  不触碰兄弟单元）。幂等补录（exit 6 backfill、`repair_fetch` 的 backfill）
-  传 `count_attempt=0`，不消耗预算。
+  不触碰兄弟单元）。补录的预算消耗分两种：exit 6 backfill 落为
+  `done.`（下轮门禁即终态）与 `repair_fetch` 的 backfill 传
+  `count_attempt=0`，不消耗预算；exit 6 backfill 落为 `empty.`（数据
+  文件已存在、python 拒绝重抓）**必须消耗 1 次**，否则该记录会无限
+  循环重写、永远到不了上限。
 
 ## 3. 退出码 → 前缀映射
 
@@ -68,7 +75,7 @@ data/done/fetch/{source}/{type}/{date_key}/{prefix}{filename}.json
 | 0 且 rows>0 | 成功 | `done.` |
 | 0 且 rows=0 | 成功空结果 | `empty.` |
 | 5 | mindate 跳过 | `skip.` |
-| 6 | 目标已存在（parquet 在而断点缺失） | `done.`（幂等补录） |
+| 6 | 目标已存在（parquet 在而断点缺失） | `done.`（幂等补录；补为 `empty.` 时消耗 1 次预算） |
 | 1 / 2 / 3 / 4 / 7 | 数据/配置/网络/认证/不支持 | `fail.` |
 | 130 | 键盘中断 | **不写**（中断既非成功也非可重试失败） |
 
@@ -124,7 +131,8 @@ wrapper 的推导规则：
 的 SDK 内部重试次数不同）。
 
 幂等补录（exit 6）：parquet 已存在而断点缺失时，wrapper 校验 manifest 的
-`status` 后直接写 `done.`，不改写 manifest 本体。
+`status` 后按 rows 落 `done.`（或 `empty.`），不改写 manifest 本体；
+补为 `empty.` 时消耗 1 次预算（见 §2），避免 exists 循环永不终止。
 
 断点 JSON 示例（`cmd` 为批次场景，其余字段来自 manifest 投影或 wrapper 坐标）：
 

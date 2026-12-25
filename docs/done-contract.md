@@ -67,12 +67,21 @@ mistake a sibling unit's checkpoint for this unit's):
 - `--overwrite` clears all variants of this unit and resets attempts to 1;
   `fetch_wrapper.sh --run` injects `--overwrite` but carries the original
   count in `DFX_REPLAY_ATTEMPTS`;
+- **Retries force a real re-download**: when the gate passes while a stale
+  `empty.`/`fail.` checkpoint survives, the wrapper injects `--overwrite`
+  into the python call. Otherwise python raises `ExistsError` (exit 6) on
+  the existing data file, the retry would never re-query the source, and
+  the same `empty.` record would be rewritten forever (same stamps, same
+  attempts) with the budget never exhausted;
 - A successful retry writes `done.`/`empty.` and **deletes** the old
   variants of the same filename (mutual exclusion is guaranteed by the
   writer: the wrapper clears every variant of **this unit** before writing
-  the new prefix, never touching sibling units). Idempotent backfills
-  (exit 6 backfill and `repair_fetch`'s backfill) pass `count_attempt=0`
-  and do not consume the budget.
+  the new prefix, never touching sibling units). Backfill budget rules:
+  an exit 6 backfill that lands as `done.` (terminal at the next gate) and
+  `repair_fetch`'s backfill pass `count_attempt=0` and do not consume the
+  budget; an exit 6 backfill that lands as `empty.` (data file exists,
+  python refused to re-fetch) **must consume one attempt**, or the record
+  loops forever and never reaches the cap.
 
 ## 3. Exit code → prefix mapping
 
@@ -81,7 +90,7 @@ mistake a sibling unit's checkpoint for this unit's):
 | 0 with rows>0 | success | `done.` |
 | 0 with rows=0 | success, empty result | `empty.` |
 | 5 | below mindate | `skip.` |
-| 6 | target exists (parquet present, checkpoint missing) | `done.` (idempotent backfill) |
+| 6 | target exists (parquet present, checkpoint missing) | `done.` (idempotent backfill; an `empty.` backfill consumes one attempt) |
 | 1 / 2 / 3 / 4 / 7 | data / config / network / auth / unsupported | `fail.` |
 | 8 | **locked**: a concurrent run owns this unit (wrapper-level, before the gate) | **none** (the other process owns the outcome; nothing is written) |
 | 130 | KeyboardInterrupt | **none** (neither success nor retryable failure) |
@@ -149,7 +158,9 @@ Derivation rules for the wrapper:
 
 Idempotent backfill (exit 6): when the parquet exists but the checkpoint is
 missing, the wrapper verifies the manifest's `status` and writes `done.`
-directly, leaving the manifest itself untouched.
+(or `empty.`, by rows) directly, leaving the manifest itself untouched. An
+`empty.` backfill consumes one attempt (see section 2) so the exists loop
+cannot run forever.
 
 Checkpoint JSON example (`cmd` is batch context; other fields are manifest
 projections or wrapper coordinates):

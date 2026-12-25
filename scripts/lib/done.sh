@@ -298,11 +298,19 @@ dfx::done::commit_unit() {
         dfx::log::debug "BACKFILL ${unit_tag}: manifest verified, writing ${prefix}"
         # The original batch invocation is unknowable from raw/manifest; mark
         # this as a rebuild instead of attributing a stale cmd to the unit.
-        # Idempotent backfill is not a new attempt: leave the budget untouched.
         rebuilt=1
-        count_attempt=0
         cmd_json="[]"
         exit_code=0
+        # A backfilled done. unit is terminal at the next gate, so the budget
+        # need not move. A backfilled empty. unit stays retriable, and the
+        # empty data file keeps python returning exit 6 on every retry -- the
+        # backfill MUST consume an attempt here, or the same empty. record is
+        # rewritten forever (same stamps, same attempts) and never terminates.
+        if [ "$prefix" = "empty." ]; then
+          count_attempt=1
+        else
+          count_attempt=0
+        fi
       else
         dfx::log::warn "${unit_tag}: exit 6 without a success manifest"
       fi

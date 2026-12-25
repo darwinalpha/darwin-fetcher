@@ -139,7 +139,9 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
 一小时后复核一次。第二抓依赖断点协议：`done.`/`skip.` 跳过，`fail.` 与 `empty.`
 共享 **3 次总尝试预算**（默认 `DFX_DONE_MAX_ATTEMPTS=3`，跨日累计不重置），
 未耗尽自动重试，耗尽后永久不再重抓（batch、prefilter、`repair_fetch` 全链路一致）；
-`empty.` 另按 D22 隔日转终态。日历按 type 区域自动推导，
+`empty.` 另按 D22 隔日转终态。重试时 wrapper 会强制注入 `--overwrite`
+（否则 python 因数据文件已存在 exit 6，重试永远不真正重查上游，
+见 `docs/done-contract` §2）。日历按 type 区域自动推导，
 `DARWIN_FETCHER_CALENDAR` 可覆盖。
 
 ## 7. 故障排查

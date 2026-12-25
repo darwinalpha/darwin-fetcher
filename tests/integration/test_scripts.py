@@ -27,7 +27,7 @@ STUB = r"""#!/usr/bin/env bash
 # The resolve-paths TSV mirrors the real contract: data_rel, manifest_rel,
 # date_key, filename, datex, resolved date.
 set -u
-MODE=""; DATE=""; ROOT="."; SYMBOL=""; ITEMS=0; START_D=""; END_D=""
+MODE=""; DATE=""; ROOT="."; SYMBOL=""; ITEMS=0; START_D=""; END_D=""; OW=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --resolve-paths) MODE="paths" ;;
@@ -37,6 +37,7 @@ while [ $# -gt 0 ]; do
     --start-date) START_D="$2" ;;
     --end-date) END_D="$2" ;;
     --items-stdin) ITEMS=1 ;;
+    --overwrite) OW=1 ;;
     --fetch-batch) MODE="batch" ;;
   esac
   shift
@@ -108,6 +109,7 @@ fi
 # fetch mode: count invocations, then honor the protocol
 mkdir -p "$ROOT"
 echo "fetch ${DATE_C} ${SYMBOL}" >> "$ROOT/.stub_calls"
+if [ "$OW" = "1" ]; then echo "ow ${DATE_C}" >> "$ROOT/.stub_ow"; fi
 if [ "${STUB_LOG_ENV:-0}" = "1" ]; then
   echo "proxy=${HTTPS_PROXY:-}" >> "$ROOT/.stub_env"
 fi
@@ -328,6 +330,39 @@ class TestDoneLib:
             "old_empty=0", "old_fail=0", "old_budget_left=1",
             "cross_day=3", "cross_day_gate=0", "two=2", "overwrite=1", "replay=3",
         ]
+
+    def test_exit6_empty_backfill_consumes_attempt(self, tmp_path, env):
+        """python exit 6 (data file exists) backfills from the manifest; an
+        empty. backfill must consume an attempt, or the same record is
+        rewritten forever (same stamps, same attempts) and never terminates.
+        A done. backfill is terminal at the next gate and must not consume."""
+        base = tmp_path / "bf"
+        base.mkdir()
+        manifest = tmp_path / "m.json"
+        manifest.write_text(json.dumps({"status": "empty", "rows": 0}), encoding="utf-8")
+        manifest_done = tmp_path / "md.json"
+        manifest_done.write_text(
+            json.dumps({"status": "success", "rows": 5}), encoding="utf-8"
+        )
+        script = (
+            f'base="{base.as_posix()}"; m="{manifest.as_posix()}"; '
+            f'md="{manifest_done.as_posix()}"; '
+            'now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; '
+            'dfx::done::commit_unit R baostock stock_hist_5m U "$base" U m "$m" '
+            '  "" 0 "$now" "$now" "[]" 0 >/dev/null; '
+            'a1="$(dfx::done::record_field "$base/empty.U.json" attempts)"; '
+            'dfx::done::commit_unit R baostock stock_hist_5m U "$base" U m "$m" '
+            '  "" 6 "$now" "$now" "[]" 0 >/dev/null; '
+            'a2="$(dfx::done::record_field "$base/empty.U.json" attempts)"; '
+            'rb="$(dfx::done::record_field "$base/empty.U.json" rebuilt)"; '
+            'dfx::done::commit_unit R baostock stock_hist_5m V "$base" V md "$md" '
+            '  "" 6 "$now" "$now" "[]" 0 >/dev/null; '
+            'ad="$(dfx::done::record_field "$base/done.V.json" attempts)"; '
+            'echo "a1=$a1 a2=$a2 rebuilt=$rb done_attempts=$ad"'
+        )
+        r = run_bash_inline(script, env, libs=("common.sh", "done.sh", "events.sh"))
+        assert r.returncode == 0, r.stderr
+        assert "a1=1 a2=2 rebuilt=true done_attempts=0" in r.stdout
 
     def test_checkpoint_scoped_to_filename(self, tmp_path, env):
         # Hist/loop units share one date_key directory; a sibling's checkpoint
@@ -608,6 +643,29 @@ class TestWrapper:
         assert json.loads(record.read_text(encoding="utf-8"))["attempts"] == 3
         assert run(self.WRAPPER, *args, "--overwrite", env=env).returncode == 0
         assert json.loads(record.read_text(encoding="utf-8"))["attempts"] == 1
+
+    def test_retry_forces_data_overwrite(self, tmp_path, stub_bin, env):
+        """A retry past a stale empty. checkpoint must carry --overwrite.
+
+        python raises ExistsError (exit 6) when the 0-row data file already
+        exists, which would rewrite the same empty. record forever without
+        consuming the attempt budget -- the D22 same-day retry would never
+        re-query the source at all.
+        """
+        root = tmp_path / "root"; root.mkdir()
+        env["STUB_ROWS"] = "0"; env["STUB_STATUS"] = "empty"
+        args = self.wrapper_args(root, "2026-11-27")
+        assert run(self.WRAPPER, *args, env=env).returncode == 0
+        record = root / "data/done/fetch/baostock/stock_daily/20261127/empty.20261127.json"
+        assert json.loads(record.read_text(encoding="utf-8"))["attempts"] == 1
+        # Simulate the production state: the 0-row parquet from the first
+        # fetch exists, so a plain re-run would hit python's exists gate.
+        (root / "data/raw/baostock/stock_daily/20261127/20261127.parquet").touch()
+        assert not (root / ".stub_ow").exists()
+        assert run(self.WRAPPER, *args, env=env).returncode == 0
+        # The retry really re-downloaded (overwrite injected, budget consumed).
+        assert (root / ".stub_ow").read_text(encoding="utf-8").splitlines() == ["ow 20261127"]
+        assert json.loads(record.read_text(encoding="utf-8"))["attempts"] == 2
 
     def test_failure_writes_fail(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()

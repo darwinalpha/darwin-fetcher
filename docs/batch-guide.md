@@ -146,8 +146,10 @@ and `empty.` share a **3-attempt cumulative budget** (default
 `DFX_DONE_MAX_ATTEMPTS=3`, never reset by a new UTC day) and retry while it
 is not exhausted. Once exhausted, no automatic retry ever happens again (batch,
 prefilter and `repair_fetch` enforce the same cap). `empty.` also becomes
-terminal the next day (D22). Calendars derive from the type region;
-`DARWIN_FETCHER_CALENDAR` overrides.
+terminal the next day (D22). On a retry the wrapper forces `--overwrite`
+(otherwise python exits 6 on the existing data file and the retry never
+re-queries the source - see `docs/done-contract` section 2). Calendars derive
+from the type region; `DARWIN_FETCHER_CALENDAR` overrides.
 
 ## 7. Troubleshooting
 

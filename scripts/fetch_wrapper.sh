@@ -293,6 +293,19 @@ elif dfx::done::is_processed "$DONE_BASE" "$FILENAME" "$MANIFEST_ABS"; then
   exit 6
 fi
 
+# A retry (the gate passed while a stale empty./fail. checkpoint survives) must
+# really re-download: python raises ExistsError (exit 6) when the target data
+# file already exists, which would rewrite the same empty. record forever
+# without consuming the attempt budget -- the D22 same-day empty retry would
+# never re-query the source at all. Clearing the checkpoint here would reset
+# the budget, so instead force the data overwrite and keep the record.
+if [ "$OVERWRITE" -eq 0 ] \
+    && { [ -e "$DONE_BASE/empty.$FILENAME.json" ] \
+         || [ -e "$DONE_BASE/fail.$FILENAME.json" ]; }; then
+  OVERWRITE=1
+  dfx::log::debug "RETRY ${UNIT_TAG}: stale checkpoint present, forcing data overwrite"
+fi
+
 # ---- 4. invoke the python tier ----
 fetch_args=(--source "$SOURCE" --type "$FTYPE" --root "$ROOT")
 [ -n "$DATE" ]   && fetch_args+=(--date "$DATE")

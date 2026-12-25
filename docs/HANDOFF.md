@@ -3792,3 +3792,27 @@ or directory`。
   `--run` 保留计数/wrapper 到顶 exit 6 五项；`tests/unit/test_check_fetch.py` 新增
   `retry_fail` 上限过滤测试；离线单测全绿。
 
+## 26. 修复 empty 重试的 exists 死循环（2026-12-25，§25 生产验证时发现）
+
+- **现象**：`72efe26` 部署后 `--limit 3` 连跑多次，301639 的 `empty.` 记录
+  `attempts` 冻结（0/1）、`finished_at_utc` 恒为首次抓取的 `12:07:30Z`，
+  batch 每次仍报 empty。
+- **根因链**（三处共同作用）：① `writer.py` 对 0 行结果**也写 parquet**；
+  ② `fetcher.py:340` 数据文件存在且无 `--overwrite` 时抛 `ExistsError`
+  （exit 6，不下载）；③ `commit_unit` 的 exit 6 幂等补录传 `count_attempt=0`
+  且时间戳取自旧 manifest。于是每次 batch：门禁放行（attempts<3）→ python
+  exit 6 拒绝 → 补录把 `empty.` 记录**原样重写**（attempts 不变、时间戳不变）
+  → 永远到不了 3。D22 的「当日重试」实际从未真正重查过上游——生产观察到的
+  「重复 empty」从来不是重复下载，而是这个补录循环。
+- **修复**：
+  - `scripts/fetch_wrapper.sh`：门禁放行且同单元存在旧 `empty.`/`fail.` 断点
+    （即处于重试）时，对 python 注入 `--overwrite`，让重试真正重抓；不清断点，
+    预算得以累计。
+  - `scripts/lib/done.sh` `commit_unit`：exit 6 补录落为 `empty.` 时
+    `count_attempt=1`（消耗预算），落为 `done.` 时仍为 0（下轮门禁即终态）。
+    兜底「断点缺失 + 数据文件存在」的场景（如 done 目录被清后首次重跑）。
+- **验证**：`tests/integration/test_scripts.py` 新增
+  `test_retry_forces_data_overwrite`（stub 记录 `--overwrite` 注入，
+  attempts 1→2）与 `test_exit6_empty_backfill_consumes_attempt`
+  （empty. 补录 +1、done. 补录不消耗）；全量离线单测通过。
+
