@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -1403,6 +1404,37 @@ class TestParallelSourceIsolation:
         assert "SUMMARY source=tushare total=1 done=1" in r.stderr
 
 
+class TestInterruptCleanup:
+    """SIGINT/TERM stop_bg must terminate the whole descendant tree before the
+    EXIT trap removes RESULTS_DIR, otherwise orphan wrappers/consumers flood
+    stderr with "No such file or directory"."""
+
+    def test_stop_bg_kills_descendant_tree_before_temp_cleanup(self, env):
+        script = f'''
+set -uo pipefail
+. "{SCRIPTS / "lib" / "common.sh"}"
+. "{SCRIPTS / "lib" / "batch.sh"}"
+results="$(mktemp -d)"
+trap 'rm -rf "$results"' EXIT
+bash -c '
+  d="$1"
+  while :; do echo x >> "$d/out"; sleep 0.05; done
+' _ "$results" &
+root=$!
+sleep 0.3
+dfx::batch::stop_bg
+if kill -0 "$root" 2>/dev/null; then echo "ROOT-ALIVE"; exit 1; fi
+rm -rf "$results"
+echo CLEAN
+'''
+        r = subprocess.run(
+            ["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60,
+        )
+        assert r.returncode == 0, r.stderr
+        assert "CLEAN" in r.stdout
+        assert "No such file or directory" not in r.stderr
+
+
 class TestExpandConfigValidation:
     """Types whose cli_args batch cannot supply are skipped at expansion with
     a SKIP-TYPE warning, instead of expanding into units that can only fail
@@ -1448,6 +1480,46 @@ class TestExpandConfigValidation:
         ]
         assert "SKIP-TYPE" not in r.stderr
         assert not (root / "data").exists()
+
+    def test_meta_defaults_to_today_single_date(self, tmp_path, stub_bin, env):
+        """meta is a current snapshot: no --date means ONE run for today, not
+        a full trading-calendar expansion from 1990-12-19."""
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh", "--cat", "meta",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        today = date.today().isoformat()
+        rows = [line.split("|") for line in r.stdout.splitlines()]
+        assert len(rows) == 3  # 3 config-supplyable meta types (3 others SKIP-TYPE)
+        assert all(row[1] == "meta" and row[3] == f"--date {today}" for row in rows)
+        assert r.stderr.count("SKIP-TYPE ") == 3
+
+    def test_meta_explicit_date_is_preserved(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh", "--cat", "meta", "--date", "2026-12-01",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 0, r.stderr
+        rows = [line.split("|") for line in r.stdout.splitlines()]
+        assert len(rows) == 3
+        assert all(row[3] == "--date 2026-12-01" for row in rows)
+
+    def test_meta_rejects_date_range(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        r = run(
+            SCRIPTS / "fetch_batch.sh", "--cat", "meta",
+            "--start-date", "2026-12-01", "--end-date", "2026-12-02",
+            "--root", root.as_posix(), "--print-tasks",
+            env=env,
+        )
+        assert r.returncode == 2
+        assert r.stdout == ""
+        assert "does not accept --start-date/--end-date/--month" in r.stderr
 
     def test_batch_summary_reports_config_skips(self, tmp_path, stub_bin, env):
         # Mixed run: stock_daily expands and runs; zzshare finance_pit needs a

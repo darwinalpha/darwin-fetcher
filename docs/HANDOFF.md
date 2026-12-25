@@ -3717,3 +3717,32 @@ Windows 默认 `%TEMP%` 会在清理阶段触发宿主 safe-delete 阈值；集�
 `tests/integration/test_scripts.py::TestRepairFetch` 新增 `missing_symbols` 补下载
 与 wrapper 参数断言；真实 `darwin_symbols` 冒烟：`baostock/stock_hist@20261101_20261130`
 展开 5227 个期望 symbol，与 1 条 done 记录差集得到 5226 条补下载清单。
+
+## 23. meta 单日快照与中断进程树清理（2026-12-25）
+
+**背景**：生产 `scripts/fetch_batch.sh --cat meta --test /tmp/cron` 日志同时暴露
+两个问题：(1) meta 被当成 daily 类按交易日历从 `1990-12-19` 展开（SSE 8792 天、
+NYSE 9069 天，且 finzdata 两个 meta 类型各带 13827 个美股 loop，理论约 2.5 亿单元），
+而 `adapter.json` 的 `defaults.meta` 定义为「当前快照存于运行日」；(2) `^C` 后
+`stop_bg` 只杀顶层 `run_group` PID，`dsh::process::parallel` 的孙进程成为孤儿，
+在 EXIT trap 删除 `$RESULTS_DIR` 后继续重定向，刷出 `line 417/448/688: No such file
+or directory`。
+
+**修复**：
+- `scripts/lib/batch.sh::dfx::batch::expand` 新增第 12 参数 `range_explicit`
+  （`fetch_batch.sh` 传入，标记 `--start-date/--end-date/--month` 是否显式给出）：
+  - `category=meta` 无显式 `--date` 时固定 `--date $(dsh::datetime::today)`，
+    不查交易日历（cron 周六 03:10 也跑）；显式 `--date` 尊重用户指定；
+    显式 range 返回 2 并报错，避免误拉数十年快照。
+  - 日历预取循环跳过 `meta`，避免无谓的 exchange_calendars 解释器启动。
+  - `fetch_batch.sh` 的 BATCH 日志把 `units` 改为 `tasks`（任务行数而非下载单元数），
+    meta 默认范围显示为 `<today>`。
+- `dfx::batch::descendants_of` / `stop_bg` 从 `fetch_batch.sh` 移入 `lib/batch.sh`：
+  中断前先按 `/proc/<pid>/stat` 的 PPID 递归快照整棵进程树（无 `/proc` 时回退
+  `ps -ef`），先 TERM、短等待后对存活者 KILL，确认退出后再让 EXIT trap 删除
+  `$RESULTS_DIR`；`fetch_unit_handler` 的 consumer 重定向补 `[ -d "$RESULTS_DIR" ]`。
+
+**验证**：`tests/integration/test_scripts.py` 新增 meta 单日/显式日期/拒绝 range
+3 项，以及 `TestInterruptCleanup::test_stop_bg_kills_descendant_tree_before_temp_cleanup`
+（后台子孙进程循环写临时目录，`stop_bg` 后删目录无 `No such file or directory`）。
+

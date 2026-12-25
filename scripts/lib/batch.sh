@@ -28,6 +28,85 @@ if [ -n "${_DFX_BATCH_LOADED:-}" ]; then
 fi
 _DFX_BATCH_LOADED=1
 
+# Enumerate all descendants of <pid...> before signalling them. Killing only
+# the top-level run_group PID leaves orphan grandchildren: dsh::process::parallel
+# forks a handler subshell per task, which in turn forks wrappers/consumers.
+# Those orphans keep redirecting into RESULTS_DIR after the EXIT trap deletes
+# it, flooding stderr with "No such file or directory".
+dfx::batch::descendants_of() {
+  local -a queue=("$@") children=()
+  local pid stat dir content rest state ppid
+  local -A seen=()
+  while [ "${#queue[@]}" -gt 0 ]; do
+    pid="${queue[0]}"; queue=("${queue[@]:1}")
+    [ -n "$pid" ] || continue
+    children=()
+    if [ -d /proc/self ]; then
+      for stat in /proc/[0-9]*/stat; do
+        [ -r "$stat" ] || continue
+        dir="${stat%/stat}"
+        content="$(<"$stat")"
+        rest="${content##*) }"   # after ')': "<state> <ppid> ..."
+        read -r state ppid _ <<< "$rest"
+        [ "$ppid" = "$pid" ] || continue
+        children+=("${dir##*/}")
+      done
+    elif command -v ps >/dev/null 2>&1; then
+      while read -r _child _ppid; do
+        [ "$_ppid" = "$pid" ] && children+=("$_child")
+      done < <(ps -ef | awk -v p="$pid" '$3 == p {print $2, $3}')
+    fi
+    for pid in "${children[@]:-}"; do
+      [ -n "$pid" ] || continue
+      [ -n "${seen[$pid]:-}" ] && continue
+      seen["$pid"]=1
+      printf '%s\n' "$pid"
+      queue+=("$pid")
+    done
+  done
+}
+
+# Interrupt/terminate must still reach the operator (a killed cron run that
+# says nothing is indistinguishable from a silent failure).
+# Stop the entire background process tree BEFORE the EXIT trap removes
+# RESULTS_DIR, so no surviving grandchild can write into a deleted temp dir.
+dfx::batch::stop_bg() {
+  local -a roots=() descendants=() pids=()
+  local pid i alive=0
+  while IFS= read -r pid; do
+    [ -n "$pid" ] && roots+=("$pid")
+  done < <(jobs -pr)
+  [ "${#roots[@]}" -gt 0 ] || return 0
+
+  # Snapshot first: once a root is killed its children are reparented and can
+  # no longer be discovered by PPID.
+  while IFS= read -r pid; do
+    [ -n "$pid" ] && descendants+=("$pid")
+  done < <(dfx::batch::descendants_of "${roots[@]}")
+  pids=("${descendants[@]:-}" "${roots[@]}")
+
+  for pid in "${pids[@]}"; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  for i in 1 2 3; do
+    alive=0
+    for pid in "${pids[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then
+        alive=1
+        break
+      fi
+    done
+    [ "$alive" -eq 0 ] && break
+    sleep 0.1
+  done
+  if [ "$alive" -ne 0 ]; then
+    for pid in "${pids[@]}"; do
+      kill -KILL "$pid" 2>/dev/null || true
+    done
+  fi
+  wait 2>/dev/null || true
+}
+
 # Membership tests. Pure bash on purpose: expansion asks these six times per
 # adapter row, and the previous `printf | tr | grep` pipeline forked three
 # processes each time (~1000 forks, ~10s for a 60-row matrix on Windows).
@@ -575,15 +654,21 @@ dfx::batch::pending_items() {
 # (§11.24): the executor expands them at run time.
 # Usage: dfx::batch::expand <source_spec> <no_source> <types_spec> <no_types> \
 #            <cat_spec> <no_cat> <start> <end> <calendar> <explicit_calendar> \
-#            <explicit_date_spec>
+#            <explicit_date_spec> [range_explicit]
 # <explicit_date_spec> is the raw --date argument (may be a comma list): when
 # non-empty it RIDES date_args verbatim (--date D1,D2,...) instead of being
 # re-derived from the range -- explicit user dates must never be passed to the
 # calendar (a comma list is not a parseable date).
+# <range_explicit> (0/1, default 0) marks --start-date/--end-date/--month as
+# user-supplied. meta rows are current snapshots: without an explicit --date
+# they always run once for today, never expanded over the exchange calendar, and
+# an explicit range is rejected instead of silently downloading decades of
+# snapshots.
 dfx::batch::expand() {
   local source_spec="$1" no_source="$2" types_spec="$3" no_types="$4"
   local cat_spec="$5" no_cat="$6" start="$7" end="$8"
   local calendar="$9" explicit="${10}" date_spec="${11:-}"
+  local range_explicit="${12:-0}"
   local src ftype category loop enabled cli_args exchange item_arg
   local date_args item_args bad
   local looped=0 cal days
@@ -606,6 +691,7 @@ dfx::batch::expand() {
       [ "$__e" = "1" ] || continue
       [ "$__src_enabled" = "1" ] || continue
       [ "$__c" = "hist" ] && continue
+      [ "$__c" = "meta" ] && continue
       dfx::batch::calendar_for_exchange_into __cal "$__ex" "$__t" "$explicit" "$calendar"
       __want["$__cal"]=1
     done
@@ -658,16 +744,29 @@ dfx::batch::expand() {
       continue
     fi
     # date_args: hist is a range (--start-date/--end-date, ONE outer that the
-    # wrapper takes per symbol); every other category is a date list
-    # (--date D1,D2,... newest first) that the executor turns into the outer
-    # loop. Dates are still NOT expanded into rows here (§11.24): the whole
-    # list rides one row's date_args. An explicit --date spec (single day or
-    # comma list) rides verbatim -- it was already resolved by the user and
+    # wrapper takes per symbol); meta is a current snapshot pinned to ONE date
+    # (today by default, or an explicit --date); every other category is a date
+    # list (--date D1,D2,... newest first) that the executor turns into the
+    # outer loop. Dates are still NOT expanded into rows here (§11.24): the
+    # whole list rides one row's date_args. An explicit --date spec (single day
+    # or comma list) rides verbatim -- it was already resolved by the user and
     # must not be handed to the calendar.
     # Resolve the calendar once per row and CARRY it in the task line so the
     # executor never has to guess it from the type name (§11.24).
     dfx::batch::calendar_for_exchange_into cal "$exchange" "$ftype" "$explicit" "$calendar"
-    if [ -n "$date_spec" ]; then
+    if [ "$category" = "meta" ]; then
+      if [ -n "$date_spec" ]; then
+        date_args="--date $date_spec"
+      elif [ "$range_explicit" -eq 1 ]; then
+        dfx::log::error "meta $src/$ftype does not accept --start-date/--end-date/--month (a snapshot runs once for the current date; use --date D to pin one day)"
+        return 2
+      else
+        dfx::dsh::use datetime >/dev/null 2>&1 || return 2
+        local meta_today
+        meta_today="$(dsh::datetime::today)" || return 2
+        date_args="--date $meta_today"
+      fi
+    elif [ -n "$date_spec" ]; then
       date_args="--date $date_spec"
     elif [ "$category" = "hist" ]; then
       local row_end="${end:-${_DFX_BATCH_END_CACHE[$cal]:-}}"

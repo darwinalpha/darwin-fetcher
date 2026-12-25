@@ -40,6 +40,8 @@
 #   --last-month       shorthand for the previous calendar month
 #   --limit N          cap per cat: daily/single/snapshot -> date count
 #                      (limit-outer), hist/meta -> item count (limit-inner)
+#   meta types are current snapshots: with no --date they run ONCE for today
+#   (never expanded over the trading calendar); use --date D to pin a day.
 #   --limit-outer N    max dates that actually ran an inner unit
 #   --limit-inner N    max items per date that actually ran
 #   --calendar EX      trading calendar for cross-section types
@@ -105,18 +107,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/stats.sh
 . "$SCRIPT_DIR/lib/stats.sh"
 # Interrupt/terminate must still reach the operator (a killed cron run that
-# says nothing is indistinguishable from a silent failure).
-# Stop background source groups BEFORE the EXIT trap removes RESULTS_DIR:
-# otherwise an in-flight fetch_unit_handler keeps writing into a deleted temp
-# dir and floods stderr with "No such file or directory".
-dfx::batch::stop_bg() {
-  local pid="" had=0
-  for pid in $(jobs -pr); do
-    had=1
-    kill "$pid" 2>/dev/null || true
-  done
-  [ "$had" -eq 1 ] && wait 2>/dev/null || true
-}
+# says nothing is indistinguishable from a silent failure). stop_bg lives in
+# lib/batch.sh so its process-tree cleanup is directly unit-testable.
 trap 'dfx::batch::stop_bg; dfx::worker::stop_stage; dfx::stats::on_signal INT' INT
 trap 'dfx::batch::stop_bg; dfx::worker::stop_stage; dfx::stats::on_signal TERM' TERM
 # shellcheck source=lib/notify.sh
@@ -257,6 +249,9 @@ fi
 # --date defaults to the last trading day; start defaults to 1990-12-19 (SSE
 # first session); end defaults to the previous trading day. Dates are carried
 # to expansion as a range; per-type calendars are resolved at execution time.
+# meta is exempt: a snapshot always runs once for today unless --date pins it.
+RANGE_EXPLICIT=0
+[ -z "$START" ] && [ -z "$END" ] || RANGE_EXPLICIT=1
 if [ -n "$DATE_SPEC" ]; then
   if [ -n "$START" ] || [ -n "$END" ]; then
     dfx::log::error "--date is mutually exclusive with --start-date/--end-date"
@@ -312,7 +307,7 @@ trap 'dfx::batch::stop_bg; dfx::worker::stop_stage; rm -f "$TASKS_FILE"; rm -rf 
 dfx::batch::expand \
   "$SOURCE_SPEC" "$NO_SOURCE" "$TYPES_SPEC" "$NO_TYPES" \
   "$CAT_SPEC" "$NO_CAT" "$START" "$END" "$CALENDAR" "$EXPLICIT_CALENDAR" \
-  "$DATE_SPEC" \
+  "$DATE_SPEC" "$RANGE_EXPLICIT" \
   > "$TASKS_FILE" || exit 2
 
 CONFIG_SKIPS="${DFX_CONFIG_SKIPS:-0}"
@@ -334,7 +329,11 @@ GROUP_COUNT=${#SOURCES[@]}
 # Report the effective parallelism so a single-source run does not imply 4 workers.
 ACTIVE_JOBS=$JOBS
 [ "$ACTIVE_JOBS" -gt "$GROUP_COUNT" ] && ACTIVE_JOBS=$GROUP_COUNT
-dfx::log "BATCH sources=[${SOURCES[*]}] $START..${END:-<per-calendar>}: $UNITS units in $GROUP_COUNT group(s), jobs=$ACTIVE_JOBS (max=$JOBS), config_skips=$CONFIG_SKIPS"
+RANGE_LABEL="$START..${END:-<per-calendar>}"
+if [ "$CAT_SPEC" = "meta" ] && [ -z "$DATE_SPEC" ] && [ "$RANGE_EXPLICIT" -eq 0 ]; then
+  RANGE_LABEL="<today>"
+fi
+dfx::log "BATCH sources=[${SOURCES[*]}] $RANGE_LABEL: $UNITS tasks in $GROUP_COUNT group(s), jobs=$ACTIVE_JOBS (max=$JOBS), config_skips=$CONFIG_SKIPS"
 [ "$UNITS" -eq 0 ] && { dfx::log "nothing to do"; exit 0; }
 
 # Pacing lives here, after each unit, so it works with AND without the worker.
@@ -684,7 +683,7 @@ fetch_unit_handler() {  # <task_id> <task_line>
 
     # One drain per date covers every unit that just emitted an event; --max
     # bounds it to this date's units plus the final sweep's leftovers.
-    if [ "$CLEAN" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && [ "$date_hit" -gt 0 ]; then
+    if [ "$CLEAN" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && [ "$date_hit" -gt 0 ] && [ -d "$RESULTS_DIR" ]; then
       bash "$CONSUMER" --queue "$DFX_EVENT_QUEUE_DIR" --root "$ROOT" \
         --max "$((inner_cnt + 1))" \
         >"$RESULTS_DIR/$src.clean.${unit_date_label//[^0-9A-Za-z]/_}.log" 2>&1 || true
