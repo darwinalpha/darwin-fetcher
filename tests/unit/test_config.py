@@ -77,7 +77,9 @@ def test_type_config_merges_meta_defaults():
 def test_type_specific_overrides():
     assert config.type_config("baostock", "etf_daily")["mindate"] == "2026-01-05"
     assert config.type_config("baostock", "stock_index_hist")["mindate"] == "2005-01-01"
-    assert config.type_config("baostock", "stock_hist_5m")["enabled"] is True
+    # stock_hist_5m is "manual, research use": disabled by default, resurrected
+    # by an explicit --source baostock --types stock_hist_5m (single gate).
+    assert config.type_config("baostock", "stock_hist_5m")["enabled"] is False
 
 
 def test_stock_calendar_not_migrated():
@@ -662,3 +664,32 @@ def test_validate_loop_names_accepts_empty_known_and_import_refs(monkeypatch):
     }
     monkeypatch.setattr(config, "type_config", lambda source, ftype: {"loop": loops[ftype]})
     config.validate_loop_names()
+
+
+def test_every_matrix_exchange_is_a_known_calendar():
+    """The adapter matrix's exchange field is a calendar-name contract.
+
+    yfinance/gold_us_hist used to carry "COMEX", which darwin_calendar cannot
+    resolve: is_trading_day raised UnknownExchangeError and exchange_timezone
+    silently fell back to UTC+08:00, stamping manifests with the wrong zone.
+    COMEX metals share NYSE's full-day holidays exactly (CME defers to
+    NYSE/SIFMA) and sit in America/New_York, so the config maps COMEX -> NYSE.
+    This contract test keeps any future exchange value honest.
+    """
+    from darwin_calendar import EXCHANGE_MAP, is_trading_day
+
+    for src in config.sources():
+        for ftype in config.list_types(src):
+            tc = config.type_config(src, ftype) or {}
+            exchange = (tc.get("exchange") or "").strip()
+            if not exchange:
+                continue
+            assert exchange in EXCHANGE_MAP, f"{src}/{ftype}: unknown calendar {exchange}"
+
+    # The mapping must actually resolve: NYSE timezone for the COMEX gold type.
+    from darwin_fetcher.dates import exchange_tz_for
+
+    tz = exchange_tz_for("yfinance", "gold_us_hist")
+    assert str(tz) == "America/New_York"
+    # Christmas 2026 is an NYSE (and therefore COMEX) full holiday.
+    assert not is_trading_day("20261225", "NYSE")

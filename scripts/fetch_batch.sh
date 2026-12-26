@@ -45,14 +45,16 @@
 #   --limit-outer N    max dates that actually ran an inner unit
 #   --limit-inner N    max items per date that actually ran
 #   --calendar EX      trading calendar for cross-section types
-#                      (default: derived per type region: cn->SSE hk->HKEX us->NYSE)
+#                      (default: derived per type region:
+#                       cn->SSE hk->HKEX us->NYSE global->weekends-only)
 #   --jobs N           max sources run in parallel (default 4; units inside a
 #                      source are always serial)
 #   --sleep SEC        pause between units (rate control; 0 = no pause)
 #   --max-failures N   stop the remaining items of a date once N of them failed
 #   --skip-non-trading-day
 #                      skip a requested --date that is not a trading day for that
-#                      row's calendar (default: run it and let the adapter decide)
+#                      row's calendar (default on);
+#                      --no-skip-non-trading-day runs it and lets the adapter decide
 #   --proxy URL        export HTTP(S)_PROXY / ALL_PROXY for the fetch processes
 #   --no-worker        do not start the resident python worker; every unit pays
 #                      a cold `darwin-fetch` start (the pre-worker behaviour)
@@ -153,7 +155,7 @@ CLEAN_ON=0; CLEAN_OFF=0; LAST_MONTH_FLAG=0
 PREFILTER_OFF=0; PREFILTER_OFF_FLAG=0
 # `set -u`: every value flag needs an initial value, and `PROXY` is read in the
 # export block even when the flag is absent.
-SKIP_NON_TD=0; SKIP_NON_TD_FLAG=0
+SKIP_NON_TD=1; SKIP_NON_TD_FLAG=0; SKIP_NON_TD_OFF=0; SKIP_NON_TD_OFF_FLAG=0
 # Resident worker: on by default (it only shortens the python call; the wrapper
 # keeps the checkpoint), off with --no-worker.
 WORKER=1; NO_WORKER=0; NO_WORKER_FLAG=0
@@ -189,7 +191,8 @@ dfx::cli::value fetch_batch proxy --into PROXY --help 'Proxy URL for fetch proce
 dfx::cli::flag  fetch_batch clean --into CLEAN_ON_FLAG --help 'Clean as you fetch (default)'
 dfx::cli::flag  fetch_batch no-clean --into CLEAN_OFF_FLAG --help 'Fetch only'
 dfx::cli::flag  fetch_batch no-prefilter --into PREFILTER_OFF_FLAG --help 'Do not skip finished symbols'
-dfx::cli::flag  fetch_batch skip-non-trading-day --into SKIP_NON_TD_FLAG --help 'Skip a --date that is not a trading day'
+dfx::cli::flag  fetch_batch skip-non-trading-day --into SKIP_NON_TD_FLAG --help 'Skip a --date that is not a trading day (default on)'
+dfx::cli::flag  fetch_batch no-skip-non-trading-day --into SKIP_NON_TD_OFF_FLAG --help 'Run a pinned --date even on a non-trading day'
 # --start-date/--end-date are one range (both together), so they must not be
 # mutually exclusive with each other -- only with point-date and month forms.
 dfx::cli::mutex fetch_batch date start-date
@@ -209,6 +212,7 @@ PREFILTER=1
 # same pitfall the notify flag hit: compare the FOLDED name, not the _FLAG one.
 [ "$PREFILTER_OFF" = 1 ] && PREFILTER=0
 [ "$SKIP_NON_TD_FLAG" = 1 ] && SKIP_NON_TD=1
+[ "$SKIP_NON_TD_OFF" = 1 ] && SKIP_NON_TD=0
 [ "$NO_WORKER" = 1 ] && WORKER=0
 
 # ---- operator switches -----------------------------------------------------
@@ -606,14 +610,19 @@ fetch_unit_handler() {  # <task_id> <task_line>
       unit_date_args="--date $spec"
       unit_date_label="$spec"
     fi
-    # --skip-non-trading-day: an explicit --date may point at a weekend/holiday.
-    # Dates that came from the calendar are trading days by construction, so
-    # this only costs a check when the caller pinned dates.
+    # --skip-non-trading-day (default on): an explicit --date may point at a
+    # weekend/holiday. Dates that came from the calendar are trading days by
+    # construction, so this only costs a check when the caller pinned dates.
+    # Resolve the calendar the same way the expander does (row exchange first,
+    # then the type's region calendar); a calendar the exchange-calendars
+    # package does not know must not silently skip every date, so only a
+    # decisive 0 answer skips. (COMEX was such a case; it now maps to NYSE in
+    # the yfinance config -- CME defers its full-day holidays to NYSE/SIFMA.)
     if [ "$SKIP_NON_TD" -eq 1 ] && [ -n "$DATE_SPEC" ] && [ "$cat" != "hist" ]; then
-      local is_td
-      dfx::batch::is_trading_day_into is_td "$spec" "$exchange"
-      if [ "$is_td" != "1" ]; then
-        dfx::log::debug "SKIP-DATE $src/$ftype@$spec: not a trading day on $exchange"
+      local is_td gate_cal
+      dfx::batch::calendar_for_exchange_into gate_cal "$exchange" "$ftype" "$EXPLICIT_CALENDAR" "$CALENDAR"
+      if dfx::batch::is_trading_day_into is_td "$spec" "$gate_cal" && [ "$is_td" != "1" ]; then
+        dfx::log::debug "SKIP-DATE $src/$ftype@$spec: not a trading day on $gate_cal"
         continue
       fi
     fi

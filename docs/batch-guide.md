@@ -83,10 +83,17 @@ back to `python -m darwin_fetcher.share.fetch`), `DARWIN_FETCHER_DONE_DIR` (defa
 | Cross-section (no `loop` key) | 1 type x 1 trading day | `trading_days_in_range(start, end, calendar)` | n/a |
 | Loop (`loop` key in config) | 1 type x 1 symbol (whole range in one call) | `--start-date/--end-date` passed through | `--symbols auto` (the `loop` value is a darwin-handler reference dispatched to a loop handler; region from the type-name prefix cn/hk/us; empty loop uses the default auto stock universe, `no_bj` and other handlers filter or switch universe) / file / comma list |
 
-Calendars derive from the type region: cn->SSE, hk->HKEX, us->NYSE
-(`--calendar` / `DARWIN_FETCHER_CALENDAR` override). Disabled types are
-skipped (`SKIP-TYPE`); weekend/holiday ranges produce no units
-(`nothing to do`).
+Calendars derive from the type region: cn->SSE, hk->HKEX, us->NYSE,
+global->WEEKEND (global index types span 13 markets with no single exchange
+calendar; they rest only on Sat/Sun, so expansion yields every weekday,
+`--calendar` / `DARWIN_FETCHER_CALENDAR` override). A pinned `--date` that is
+not a trading day is skipped by default (`--skip-non-trading-day` default on;
+`--no-skip-non-trading-day` opts out; a calendar unknown to exchange-calendars
+is never skipped: only a decisive non-trading answer skips. yfinance's
+`gold_us_hist` is COMEX gold, whose full-day holidays match NYSE's exactly
+(CME defers to NYSE/SIFMA), so the config maps its exchange to `NYSE`).
+Disabled types are skipped (`SKIP-TYPE`); weekend/holiday
+ranges produce no units (`nothing to do`).
 
 ### 4.1 cli_args pre-validation
 

@@ -87,8 +87,14 @@ bash scripts/fetch_batch.sh --source tushare --types stock_hist,stock_adj_hist \
 | 截面（配置无 `loop` 键） | 1 类型 × 1 交易日 | `trading_days_in_range(start, end, calendar)` | 不需要 |
 | loop 型（配置带 `loop` 键） | 1 类型 × 1 symbol × 1 区间（hist）/ 1 日（single） | hist：`--start-date/--end-date` **原样**作为一个 date_key（`S_E`），不按交易日拆；single：单日 | `--symbols auto`（loop 值作为 darwin-handler 引用分发到 loop handler，region 按 type 名前缀 cn/hk/us 推导；空 loop 用默认 auto 股票清单，`no_bj` 等函数过滤或切换 universe）/ 文件 / 逗号清单 |
 
-日历按 type 区域自动推导：cn→SSE、hk→HKEX、us→NYSE（`--calendar` 或
-`DARWIN_FETCHER_CALENDAR` 可覆盖）。disabled 类型自动跳过（`SKIP-TYPE`），
+日历按 type 区域自动推导：cn→SSE、hk→HKEX、us→NYSE、global→WEEKEND
+（全球指数横跨 13 个市场，无单一交易日历，只按周六周日休市展开每个工作日，
+`--calendar` 或 `DARWIN_FETCHER_CALENDAR` 可覆盖）。显式 `--date` 指到
+非交易日时默认跳过（`--skip-non-trading-day` 默认开启，
+`--no-skip-non-trading-day` 反向关闭；未知日历不会误判，只有日历明确
+回答非交易日才跳——yfinance 的 `gold_us_hist` 是 COMEX 黄金，其整日休市
+日与 NYSE 完全一致（CME 参照 NYSE/SIFMA），配置已映射为 `NYSE`）。disabled
+类型自动跳过（`SKIP-TYPE`），
 周末节假日无单元直接 `nothing to do`。
 
 ### 4.1 cli_args 前置校验

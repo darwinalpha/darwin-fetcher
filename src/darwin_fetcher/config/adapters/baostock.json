@@ -88,6 +88,7 @@
         "help": "One stock's 5-minute history (manual, research use)",
         "method": "query_history_k_data_plus",
         "loop": "loop_symbols_from_stock_code_no_bj",
+        "enabled": false,
         "kwargs": {
           "code": "{symbol}",
           "start_date": "{start_date}",

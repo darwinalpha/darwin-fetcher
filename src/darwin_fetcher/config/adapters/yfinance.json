@@ -30,7 +30,7 @@
         "merge": "${this.fetch.defaults.hist}",
         "help": "COMEX gold futures front-month continuous (GC=F) daily history; native USD/oz with real contract volume",
         "method": "history",
-        "exchange": "COMEX",
+        "exchange": "NYSE",
         "loop": "",
         "item_arg": "",
         "cli_args": ["start_date", "end_date"],

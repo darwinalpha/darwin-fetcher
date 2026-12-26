@@ -954,13 +954,31 @@ class TestBatch:
             "--date", "2026-11-28", "--symbols", "AAA",
             "--root", root.as_posix(), "--no-clean",
         ]
-        skipped = run(*args, "--skip-non-trading-day", env=env)
+        # Default on: a pinned non-trading date is skipped.
+        skipped = run(*args, env=env)
         assert skipped.returncode == 0, skipped.stderr
         assert "SKIP-DATE baostock/stock_index_single@2026-11-28" in skipped.stderr
         assert not (root / ".stub_calls").exists(), "no unit should run"
 
-        # The same date without the flag reaches the wrapper.
-        ran = run(*args, env=env)
+        # --no-skip-non-trading-day opts out and reaches the wrapper.
+        root2 = tmp_path / "root2"; root2.mkdir()
+        ran = run(*args, "--no-skip-non-trading-day",
+                  "--root", root2.as_posix(), env=env)
+        assert ran.returncode == 0, ran.stderr
+        assert (root2 / ".stub_calls").exists()
+
+    def test_comex_maps_to_nyse_calendar(self, tmp_path, stub_bin, env):
+        """gold_us_hist is hist-cat: the skip gate does not apply (its date is
+        a range). The COMEX -> NYSE mapping is asserted at the config level in
+        tests/unit/test_config.py (every matrix exchange must be a calendar
+        darwin_calendar knows) and via the type timezone there."""
+        # Smoke: the mapped exchange reaches the executor row.
+        root = tmp_path / "root"; root.mkdir()
+        ran = run(
+            self.BATCH, "--debug", "--source", "yfinance", "--types", "gold_us_hist",
+            "--date", "2026-12-24",
+            "--root", root.as_posix(), "--no-clean", env=env,
+        )
         assert ran.returncode == 0, ran.stderr
         assert (root / ".stub_calls").exists()
 
@@ -1449,6 +1467,29 @@ class TestExpansionHelpers:
         assert r.returncode == 0, r.stderr
         assert r.stdout.strip() == "2026-11-27,2026-11-30|2026-11-27"
         assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+
+    def test_global_types_expand_weekends_only(self, tmp_path):
+        """Global cross-section types rest only on Sat/Sun, not on the SSE calendar.
+
+        stock_index_global_single used to inherit SSE, which claimed Christmas
+        (2026-12-25, a NYSE/HKEX holiday) was a session and produced empty
+        units for every western index while Tokyo traded.
+        """
+        script = (
+            f'. "{SCRIPTS / "lib" / "common.sh"}"; '
+            f'. "{SCRIPTS / "lib" / "batch.sh"}"; '
+            'dfx::batch::calendar_for_type_into cal stock_index_global_single 0 ""; '
+            'echo "$cal"; '
+            'dfx::batch::trading_days_into days 2026-12-24 2026-12-28 WEEKEND; '
+            'printf "%s\\n" "${days//$\'\\n\'/ }"'
+        )
+        r = self._bash(script)
+        assert r.returncode == 0, r.stderr
+        lines = r.stdout.splitlines()
+        assert lines[0] == "WEEKEND"
+        # 12-24 Thu, 12-25 Fri (Christmas -- still a weekday), 12-26/27 weekend,
+        # 12-28 Mon; NEWEST FIRST like the exchange calendars.
+        assert lines[1].split() == ["2026-12-28", "2026-12-25", "2026-12-24"]
 
     def test_items_use_the_row_loop_without_reading_config(self, tmp_path):
         """The loop name rides the task row, so item expansion never re-reads config."""

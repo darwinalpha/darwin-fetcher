@@ -184,6 +184,13 @@ dfx::batch::calendar_for_type_into() {  # <var> <type> <explicit 0|1> <calendar>
   case "$region" in
     hk) printf -v "$__var" 'HKEX' ;;
     us) printf -v "$__var" 'NYSE' ;;
+    global)
+      # Global index types span 13 markets, so no single exchange calendar
+      # fits -- routing them to SSE claimed Christmas was a session while
+      # NYSE/HKEX were closed and produced holiday empties. By convention
+      # they only rest on Sat/Sun: expansion yields every weekday and the
+      # adapters answer per underlying market (2026-12-26 decision).
+      printf -v "$__var" 'WEEKEND' ;;
     *)  printf -v "$__var" 'SSE' ;;
   esac
 }
@@ -341,7 +348,8 @@ import sys
 
 sys.stdout.reconfigure(newline="\n")
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from darwin_calendar import exchange_timezone, normalize_date, previous_trading_days
 
@@ -349,11 +357,23 @@ cal = sys.argv[1]
 pinned = os.environ.get("DFX_DATEX", "").strip()
 if pinned:
     today = normalize_date(pinned)
+elif cal == "WEEKEND":
+    # Global types have no single exchange calendar; anchor "today" on the
+    # pipeline's home market (CST) and step back over weekends only.
+    today = datetime.now(timezone.utc).astimezone(
+        ZoneInfo("Asia/Shanghai")
+    ).date().isoformat()
 else:
     today = datetime.now(timezone.utc).astimezone(exchange_timezone(cal)).date().isoformat()
-days = previous_trading_days(today, 1, cal) or []
-# previous_trading_days answers in compact form; the row contract is ISO.
-print(normalize_date(days[0]) if days else "")
+if cal == "WEEKEND":
+    day = date.fromisoformat(today) - timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    print(day.isoformat())
+else:
+    days = previous_trading_days(today, 1, cal) or []
+    # previous_trading_days answers in compact form; the row contract is ISO.
+    print(normalize_date(days[0]) if days else "")
 PYEOF
 )" || return 2
   _DFX_BATCH_LAST_DAY_CACHE[$key]="$day"
@@ -376,9 +396,17 @@ import sys
 
 sys.stdout.reconfigure(newline="\n")
 
+from datetime import date
+
 from darwin_calendar import is_trading_day, normalize_date
 
-print("1" if is_trading_day(normalize_date(sys.argv[1]), sys.argv[2]) else "0")
+day, cal = sys.argv[1], sys.argv[2]
+if cal == "WEEKEND":
+    # Global types rest only on Sat/Sun (no single exchange calendar).
+    ok = date.fromisoformat(normalize_date(day)).weekday() < 5
+else:
+    ok = is_trading_day(normalize_date(day), cal)
+print("1" if ok else "0")
 PYEOF
 )" || return 2
   _DFX_BATCH_TRADING_DAY_CACHE[$key]="$answer"
@@ -420,11 +448,24 @@ import sys
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 
-from darwin_calendar import trading_days_in_range
+from datetime import date, timedelta
+
+from darwin_calendar import normalize_date, trading_days_in_range
 
 start, end, cal = sys.argv[1], sys.argv[2], sys.argv[3]
-for day in trading_days_in_range(start, end, cal):
-    print(f"{day[:4]}-{day[4:6]}-{day[6:8]}")
+if cal == "WEEKEND":
+    # Global types rest only on Sat/Sun (no single exchange calendar).
+    # NEWEST FIRST, matching the exchange-calendar contract that --limit-outer
+    # relies on.
+    d = date.fromisoformat(normalize_date(end))
+    first = date.fromisoformat(normalize_date(start))
+    while d >= first:
+        if d.weekday() < 5:
+            print(d.isoformat())
+        d -= timedelta(days=1)
+else:
+    for day in trading_days_in_range(start, end, cal):
+        print(f"{day[:4]}-{day[4:6]}-{day[6:8]}")
 PYEOF
 )" || return 2
   _DFX_BATCH_DAYS_CACHE[$key]="$__days"
@@ -454,10 +495,24 @@ import sys
 
 sys.stdout.reconfigure(newline="\n")  # Windows text stdout translates \n->\r\n
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from darwin_calendar import exchange_timezone, normalize_date, previous_trading_days
 from darwin_calendar import trading_days_in_range
+
+
+def weekend_days(a, b):
+    """Global types rest only on Sat/Sun; NEWEST FIRST like exchange calendars."""
+    out = []
+    d = date.fromisoformat(normalize_date(b))
+    first = date.fromisoformat(normalize_date(a))
+    while d >= first:
+        if d.weekday() < 5:
+            out.append(d.isoformat())
+        d -= timedelta(days=1)
+    return out
+
 
 start, end, *cals = sys.argv[1:]
 pinned = os.environ.get("DFX_DATEX", "").strip()
@@ -468,20 +523,29 @@ for cal in cals:
         # not trimmed to the Shanghai calendar (and vice versa).
         if pinned:
             today = normalize_date(pinned)
+        elif cal == "WEEKEND":
+            today = datetime.now(timezone.utc).astimezone(
+                ZoneInfo("Asia/Shanghai")
+            ).date().isoformat()
         else:
             today = datetime.now(timezone.utc).astimezone(
                 exchange_timezone(cal)
             ).date().isoformat()
-        days = previous_trading_days(today, 1, cal) or []
-        row_end = normalize_date(days[0]) if days else today
-    days = trading_days_in_range(start, row_end, cal)
-    print(
-        cal
-        + "\t"
-        + row_end
-        + "\t"
-        + ",".join(f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in days)
-    )
+        if cal == "WEEKEND":
+            day = date.fromisoformat(today) - timedelta(days=1)
+            while day.weekday() >= 5:
+                day -= timedelta(days=1)
+            row_end = day.isoformat()
+        else:
+            days = previous_trading_days(today, 1, cal) or []
+            row_end = normalize_date(days[0]) if days else today
+    if cal == "WEEKEND":
+        csv_days = ",".join(weekend_days(start, row_end))
+    else:
+        csv_days = ",".join(
+            f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in trading_days_in_range(start, row_end, cal)
+        )
+    print(cal + "\t" + row_end + "\t" + csv_days)
 PYEOF
 )" || return 2
   while IFS=$'\t' read -r cal row_end csv; do

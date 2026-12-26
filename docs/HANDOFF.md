@@ -3816,3 +3816,53 @@ or directory`。
   attempts 1→2）与 `test_exit6_empty_backfill_consumes_attempt`
   （empty. 补录 +1、done. 补录不消耗）；全量离线单测通过。
 
+
+## 27. global 类型周末日历 + skip-non-trading-day 默认开启（2026-12-26，用户拍板）
+
+- **现象**：`--start-date 1990-12-19 --limit 2` 下 `ftshare/stock_index_global_single`
+  在 2026-12-25（圣诞，NYSE/HKEX 休市）展开出 DJIA/HSI/SPX 三个 empty 单元，
+  而 N225（东京当日开市）done。展开确实走了交易日历，但日历选错。
+- **根因**：`calendar_for_type_into` 的 case 只有 hk/us 分支，region `global`
+  落入默认 SSE；圣诞对 SSE 是交易日，于是被展开。`--skip-non-trading-day`
+  也救不了：它只对显式 `--date` 生效（range 日期被假设"天然来自日历"），
+  且该假设被 global→SSE 的错映射打破。
+- **修复**（用户拍板两条）：
+  - global→WEEKEND 伪日历：全球指数横跨 13 个市场，无单一交易日历，
+    只按周六周日休市——展开输出区间内每个工作日（NEWEST FIRST，与
+    exchange 日历的 `--limit-outer` 取最新 N 日契约一致）。四个 python
+    日历块（`last_trading_day_into`/`is_trading_day_into`/`trading_days_into`/
+    `days_prefetch`）各自处理 WEEKEND 分支；"今天"锚定 Asia/Shanghai。
+  - `--skip-non-trading-day` 默认开启，新增 `--no-skip-non-trading-day` 反向
+    开关；gate 改为经 `calendar_for_exchange_into` 解析日历（原先直接传
+    矩阵原始 exchange），未知日历（如 yfinance `gold_us_hist` 的 `COMEX`）
+    不误杀——只有日历明确回答非交易日才跳过。
+- **验证**：新增 `test_global_types_expand_weekends_only`
+  （WEEKEND 排除周末、保留圣诞周五、最新在前）与
+  `test_unknown_calendar_never_skips`（COMEX 行不被 SKIP-DATE）；
+  `test_skip_non_trading_day` 更新为默认跳过 + `--no-` 放行。
+
+## 28. COMEX → NYSE 日历映射（2026-12-26，用户拍板）
+
+- **背景**：§27 处理 `global` 日历时发现 yfinance `gold_us_hist` 的
+  `exchange: "COMEX"` 是 darwin-calendar 不认识的日历名：`is_trading_day`
+  抛 `UnknownExchangeError`（§27 的 gate 兜底因此必要），而
+  `exchange_timezone("COMEX")` 静默回退 `UTC+08:00`——该类型的 manifest
+  时区一直是错的（应为 America/New_York）。
+- **调研**（CME Group 官方假日历 + oneTick COMEX 节假日表 + 国信香港
+  2026-12 公告）：COMEX 金属期货的**整日休市日与 NYSE 完全一致**——CME
+  Globex 2026 假日历（元旦/MLK/总统日/耶稣受难日/阵亡将士/六月节/独立日/
+  劳动节/感恩节/圣诞节）官方注明"假日安排参照 NYSE 与 SIFMA"；时区同为
+  America/New_York。差异仅在该所部分假日的**提前收盘时段**（日内级别），
+  不影响日级"是否交易日"判定。
+- **修复**：`config/adapters/yfinance.json` 的 `gold_us_hist`
+  `exchange: "COMEX"` → `"NYSE"`。`exchange` 字段的契约本来就是日历名
+  （batch.sh 注释：SSE/HKEX/NYSE are calendar names），三个消费点
+  （batch gate、`dates.py` 时区、`request.py` 默认日期）一次修复；
+  来源语义由 help 文本保留。未知日历的 gate 兜底保留（防将来新增配置
+  再犯同类错）。
+- **验证**：`test_unknown_calendar_never_skips` 更新为两处——
+  `test_comex_maps_to_nyse_calendar`（hist 类走 smoke：周四运行正常；gate 本就
+  不适用于 hist，日期是区间语义）与 `tests/unit/test_config.py` 新增
+  `test_every_matrix_exchange_is_a_known_calendar`（矩阵所有 `exchange` 必须是
+  darwin_calendar 已知日历的契约测试；并断言 `exchange_tz_for("yfinance",
+  "gold_us_hist") == "America/New_York"`、圣诞 2026 非 NYSE 交易日）。
