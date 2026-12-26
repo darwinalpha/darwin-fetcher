@@ -167,6 +167,7 @@
       "gold_daily": {
         "merge": "${this.fetch.defaults.daily}",
         "help": "Shanghai Gold Exchange spot contract daily bar for one date",
+        "enabled": false,
         "method": "sge_daily",
         "kwargs": {
           "trade_date": "{date_c}"

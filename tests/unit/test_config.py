@@ -78,7 +78,7 @@ def test_type_specific_overrides():
     assert config.type_config("baostock", "etf_daily")["mindate"] == "2026-01-05"
     assert config.type_config("baostock", "stock_index_hist")["mindate"] == "2005-01-01"
     # stock_hist_5m is "manual, research use": disabled by default, resurrected
-    # by an explicit --source baostock --types stock_hist_5m (single gate).
+    # by an explicit --types stock_hist_5m (--cat never picks it up).
     assert config.type_config("baostock", "stock_hist_5m")["enabled"] is False
 
 

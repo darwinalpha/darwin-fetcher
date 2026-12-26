@@ -1,6 +1,7 @@
 {
   "mount": "adapter.yfinance",
   "import": ["../adapter.json"],
+  "enabled": false,
   "auth": {
     "type": "none",
     "required": false,
@@ -14,6 +15,7 @@
       "stock_us_hist": {
         "merge": "${this.fetch.defaults.hist}",
         "help": "One US ticker's daily history (raw Close + Adj Close via auto_adjust=false)",
+        "enabled": false,
         "method": "history",
         "exchange": "NYSE",
         "loop": "loop_strip_region_suffix",
@@ -29,6 +31,7 @@
       "gold_us_hist": {
         "merge": "${this.fetch.defaults.hist}",
         "help": "COMEX gold futures front-month continuous (GC=F) daily history; native USD/oz with real contract volume",
+        "enabled": false,
         "method": "history",
         "exchange": "NYSE",
         "loop": "",
@@ -63,6 +66,7 @@
         "merge": "${this.fetch.defaults.single}",
         "help": "One US ticker's company profile (189 fields: sector, industry, country, IPO, market cap, ...); a monthly snapshot keyed by the explicit --date (path {date_c}), e.g. the first of each month",
         "method": "info",
+        "enabled": false,
         "exchange": "NYSE",
         "loop": "loop_strip_region_suffix",
         "kwargs": {
@@ -72,6 +76,7 @@
       "stock_us_actions": {
         "merge": "${this.fetch.defaults.hist}",
         "help": "One US ticker's dividends and stock splits (actions)",
+        "enabled": false,
         "method": "actions",
         "exchange": "NYSE",
         "loop": "loop_strip_region_suffix",
@@ -85,6 +90,7 @@
         "merge": "${this.fetch.defaults.single}",
         "help": "One US ticker's annual financial statements (income, balance sheet, cash flow); a monthly snapshot keyed by the explicit --date (path {date_c}), e.g. the first of each month",
         "method": "financials",
+        "enabled": false,
         "exchange": "NYSE",
         "loop": "loop_strip_region_suffix",
         "kwargs": {

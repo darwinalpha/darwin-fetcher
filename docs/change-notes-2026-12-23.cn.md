@@ -16,7 +16,7 @@
 
 ### 1. `enabled: false` 单层门控（重要）
 
-- **规则**：disabled 类型默认跳过；**仅当 `--source` 与 `--types` 同时显式点名**时才放行。只给其一、或走 `--cat`，仍然跳过。
+- **规则**（2026-12-26 起简化为仅 `--types` 显式点名即可放行，`--source` 只作源过滤）：disabled 类型默认跳过；仅当 `--source` 与 `--types` 同时显式点名时才放行。只给其一、或走 `--cat`，仍然跳过。
 - **实现**：`scripts/lib/batch.sh` 的 `dfx::batch::expand()` 是唯一门控；`src/darwin_fetcher/actions/load_type_params.py` 不再二次校验 `enabled`，也不再有 `DFX_ALLOW_DISABLED_TYPE` 环境变量或 `--allow-disabled` 参数。
 - **受影响调用方**：`scripts/utils/migrate_old_data.py` 去掉了环境变量注入（已无必要）。
 

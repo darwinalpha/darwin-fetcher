@@ -30,8 +30,7 @@
       },
       "stock_us_hist": {
         "merge": "${this.fetch.defaults.hist}",
-        "help": "One US instrument's daily history (old-layout tickflow/stock_hist_us). Historical replay only: enabled=false; kept so migrate_old_data.py can land legacy parquet",
-        "enabled": false,
+        "help": "One US instrument's daily history (old-layout tickflow/stock_hist_us). Enabled as the VPN-free US history fallback; also used by migrate_old_data.py to land legacy parquet",
         "exchange": "NYSE",
         "method": "klines.get",
         "kwargs": {

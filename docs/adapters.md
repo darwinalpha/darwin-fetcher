@@ -51,6 +51,7 @@ tar.gz 只读取命中的 member，不落盘解包其他文件。
 
 **tickflow** — 方法名可以是点号路径（`klines.get`），`symbol` 按位置参数传；框架翻页用
 `chunk_ms`（值是天数）/`chunk_days` + `start_time`/`end_time` 毫秒参数。
+`stock_us_hist` 已启用，作为 yfinance 无 VPN 时的美股历史替代源。
 
 **baostock** — 不需要 token，但 `login()` 会开一条进程级 TCP 连接：`ensure_ready()` 里建一次，
 `close()` 释放。SDK 会往 stdout 打日志，适配器内部把它屏蔽掉。
@@ -64,6 +65,9 @@ tar.gz 只读取命中的 member，不落盘解包其他文件。
 
 **yfinance** — 空 DataFrame 是正常结果而非异常；反向日期分页要用
 `options={"date_field": "Date"}`（yfinance 的日期列名是大写 `Date`）。
+当前生产环境无 VPN 无法访问 Yahoo：`enabled: false` 同时设在 source 级与全部 6 个
+type 上，通配 `--cat` 不会触发，待 VPN 就绪后再逐项激活（显式 `--source yfinance
+--types <type>` 仍可单点唤醒）。
 
 **massive** — 直接用标准库 `urllib` 调 REST，无 SDK 依赖（所以无 extra）。一次
 `collect_once` = 一次 HTTP 请求，`next_url` / `count` / `request_id` 放在 `DataFrame.attrs`

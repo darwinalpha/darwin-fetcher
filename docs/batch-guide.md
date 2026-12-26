@@ -147,7 +147,8 @@ the type as manual-only explicitly.
 ## 6. Scheduling (D16 twice-a-day + D22 empty retry + cumulative budget)
 
 See `cron/fetch.cron.example`: daily/snapshot types run twice per trading
-day - as early as possible after the close, then again one hour later. The
+day - as early as possible after the close, then again later (daily 15:45→17:45
++2h; snapshot 15:15→16:15 +1h). The
 second pass relies on the checkpoint protocol: `done.`/`skip.` skip; `fail.`
 and `empty.` share a **3-attempt cumulative budget** (default
 `DFX_DONE_MAX_ATTEMPTS=3`, never reset by a new UTC day) and retry while it
@@ -157,6 +158,18 @@ terminal the next day (D22). On a retry the wrapper forces `--overwrite`
 (otherwise python exits 6 on the existing data file and the retry never
 re-queries the source - see `docs/done-contract` section 2). Calendars derive
 from the type region; `DARWIN_FETCHER_CALENDAR` overrides.
+
+**`enabled` vs. crontab (2026-12-26)**: `enabled: true|false` means "should
+this type run under a `--cat` wildcard", not "is this type runnable". Cron
+lines use exactly one selector style, mutually exclusive: `--cat <category>`
+(wildcard, only `enabled: true`, no `--types`) or `--types <type>` (explicit
+pin; resurrects `enabled: false` types; no `--cat`). `--source` is only an
+extra source filter and does not affect the enabled gate; `--no-types` is no
+longer needed. Types on their own cron lines (`stock_snapshot`,
+`stock_hist_5m`, US/HK daily, global index/gold) are therefore `enabled:
+false`. `yfinance` is disabled at both source and type level until VPN access
+is configured. Cron needs neither `bash` (scripts are +x) nor `--root` (the
+`cd` sets the working directory and batch passes `--root` to inner wrappers).
 
 ## 7. Troubleshooting
 

@@ -41,6 +41,7 @@
         "merge": "${this.fetch.defaults.daily}",
         "help": "Full-market A-share intraday/close snapshot for one date (D16/D20: renamed from stock_realtime)",
         "method": "stock_daec_stocks",
+        "enabled": false,
         "kwargs": {
           "board": "all",
           "all_pages": true,
@@ -131,6 +132,7 @@
         "merge": "${this.fetch.defaults.single}",
         "loop": "loop_global_index_code",
         "help": "One global index's single-day K-line (D28; secid is the Eastmoney code, e.g. 100.NDX). Pairs with stock_index_global_hist: the daily job takes the latest trading day per index, hist covers backfill. limit=10 rather than 1 leaves room in case the endpoint reads it as 'latest N rows' instead of a range cap",
+        "enabled": false,
         "method": "global_index_daily_kline",
         "mindate": "2008-01-01",
         "rate_limit": {

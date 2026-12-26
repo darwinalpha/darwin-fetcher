@@ -1167,12 +1167,12 @@ class TestBatch:
             "|loop_global_index_code"
         )
 
-    def test_batch_resurrects_disabled_type_when_source_and_types_both_explicit(self, tmp_path, stub_bin, env):
-        """old-fetch semantics: --source + --types together opt a disabled type in."""
+    def test_batch_resurrects_disabled_type_when_types_explicit(self, tmp_path, stub_bin, env):
+        """An explicit --types opts a disabled type in; --source is only a filter."""
         root = tmp_path / "root"; root.mkdir()
         r = run(
             self.BATCH, "--debug",
-            "--source", "tickflow", "--types", "stock_hist_1m",
+            "--types", "stock_hist_1m",
             "--start-date", "2026-11-27", "--end-date", "2026-11-27",
             "--symbols", "00700.HK", "--print-tasks", "--root", root.as_posix(),
             env=env,
@@ -1180,19 +1180,6 @@ class TestBatch:
         assert r.returncode == 0, r.stderr
         assert "SKIP-TYPE stock_hist_1m: disabled" not in r.stderr
         assert any("tickflow|hist|stock_hist_1m|" in line for line in r.stdout.splitlines()), r.stdout
-
-    def test_batch_skips_disabled_type_without_explicit_source(self, tmp_path, stub_bin, env):
-        root = tmp_path / "root"; root.mkdir()
-        r = run(
-            self.BATCH, "--debug",
-            "--types", "stock_hist_1m",
-            "--start-date", "2026-11-27", "--end-date", "2026-11-27",
-            "--symbols", "00700.HK", "--root", root.as_posix(),
-            env=env,
-        )
-        assert r.returncode == 0, r.stderr
-        assert "SKIP-TYPE stock_hist_1m: disabled" in r.stderr
-        assert "nothing to do" in r.stderr
 
     def test_batch_skips_disabled_type_without_explicit_types(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -1341,8 +1328,7 @@ class TestExpansion:
         env["DFX_DATEX"] = "2026-10-05"
         r = run(
             SCRIPTS / "fetch_batch.sh",
-            # stock_us_daily is disabled in batch/cron; naming both --source
-            # and --types explicitly is required to resurrect it.
+            # stock_us_daily is disabled in batch/cron; --types opts it in.
             "--source", "baostock,massive",
             "--types", "stock_daily,stock_us_daily",
             "--start-date", "2026-09-28",
@@ -1363,7 +1349,7 @@ class TestExpansion:
         env["DFX_DATEX"] = "2026-10-05"
         r = run(
             SCRIPTS / "fetch_batch.sh",
-            "--source", "baostock,massive",  # mass. daily is disabled -> needs explicit source
+            "--source", "baostock,massive",  # mass. daily is disabled -> --types opts it in
             "--types", "stock_daily,stock_us_daily",
             "--start-date", "2026-09-28", "--end-date", "2026-09-30",
             "--root", root.as_posix(), "--print-tasks",

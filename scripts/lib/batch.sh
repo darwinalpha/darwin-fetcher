@@ -812,21 +812,20 @@ dfx::batch::expand() {
       fi
     fi
     if [ "$enabled" != "1" ]; then
-      # Single gate: an explicit --source TOGETHER WITH an explicit --types
-      # resurrects a disabled type (e.g. US/HK daily fetched on their own cron
-      # line, or monthly yfinance snapshots). Either filter alone still skips.
-      # The CLI trusts this decision and no longer re-checks `enabled`, so a
-      # wildcard --cat run can never pick disabled types but a named one can.
-      local explicit_source=0 explicit_type=0
+      # Explicit --types opts a disabled type in (e.g. US/HK daily fetched on
+      # their own cron line, or stock_hist_5m). --source is only a filter and
+      # never resurrects a disabled type; a wildcard --cat run never picks
+      # disabled types either. The CLI trusts this decision and no longer
+      # re-checks `enabled`.
+      local explicit_type=0
       # comma_has treats an empty spec as "matches all", so require a non-empty
-      # spec first -- only a *named* --source/--types counts as explicit.
-      [ -n "$source_spec" ] && dfx::batch::comma_has "$source_spec" "$src" && explicit_source=1
+      # spec first -- only a *named* --types counts as explicit.
       [ -n "$types_spec" ] && dfx::batch::comma_has "$types_spec" "$ftype" && explicit_type=1
-      if [ "$explicit_source" -ne 1 ] || [ "$explicit_type" -ne 1 ]; then
+      if [ "$explicit_type" -ne 1 ]; then
         dfx::log::debug "SKIP-TYPE $ftype: disabled"
         continue
       fi
-      dfx::log::debug "TYPE $src/$ftype: disabled but explicitly selected via --source + --types"
+      dfx::log::debug "TYPE $src/$ftype: disabled but explicitly selected via --types"
     fi
     local bad
     looped=0

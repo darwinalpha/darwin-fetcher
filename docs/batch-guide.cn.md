@@ -142,13 +142,24 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
 ## 6. 定时调度（D16 双抓 + D22 空结果重试 + 累计预算）
 
 见 `cron/fetch.cron.example`：daily/snapshot 每天两抓——闭市后尽早一次，
-一小时后复核一次。第二抓依赖断点协议：`done.`/`skip.` 跳过，`fail.` 与 `empty.`
+随后复核一次（daily 15:45→17:45 +2h，snapshot 15:15→16:15 +1h）。第二抓依赖断点协议：`done.`/`skip.` 跳过，`fail.` 与 `empty.`
 共享 **3 次总尝试预算**（默认 `DFX_DONE_MAX_ATTEMPTS=3`，跨日累计不重置），
 未耗尽自动重试，耗尽后永久不再重抓（batch、prefilter、`repair_fetch` 全链路一致）；
 `empty.` 另按 D22 隔日转终态。重试时 wrapper 会强制注入 `--overwrite`
 （否则 python 因数据文件已存在 exit 6，重试永远不真正重查上游，
 见 `docs/done-contract` §2）。日历按 type 区域自动推导，
 `DARWIN_FETCHER_CALENDAR` 可覆盖。
+
+**`enabled` 与 crontab 的分工（2026-12-26）**：`enabled: true|false` 的语义是
+"是否参与 `--cat` 通配抓取"，而不是"该类型能否运行"。cron 命令只用一种选择器，
+两类互斥：`--cat <category>`（通配，仅命中 `enabled: true`，不带 `--types`）
+与 `--types <type>`（显式点名，可唤醒 `enabled: false` 的类型，不带 `--cat`）。
+`--source` 只是额外的源过滤器，不参与 enabled 门控；`--no-types` 不再需要。
+因此单独 cron 调度的类型（如 `stock_snapshot`、`stock_hist_5m`、US/HK daily、
+global 指数与黄金）一律配 `enabled: false`，由各自的 `--types` 行负责；
+`yfinance` 因无 VPN 全源及全部类型禁用，待 VPN 就绪后再逐项激活。
+crontab 无需 `bash`（脚本均有 +x）与 `--root`（`cd /opt/darwin &&` 已设定
+工作目录，batch 会给内部 wrapper 自动传 `--root`）。
 
 ## 7. 故障排查
 

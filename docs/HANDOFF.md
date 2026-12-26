@@ -3866,3 +3866,35 @@ or directory`。
   `test_every_matrix_exchange_is_a_known_calendar`（矩阵所有 `exchange` 必须是
   darwin_calendar 已知日历的契约测试；并断言 `exchange_tz_for("yfinance",
   "gold_us_hist") == "America/New_York"`、圣诞 2026 非 NYSE 交易日）。
+
+## 29. enabled 语义对齐 crontab 与调度简化（2026-12-26，用户拍板）
+
+- **设计理念**：`enabled: true|false` 只回答"该 type 是否参与 `--cat` 通配抓取"，
+  不是"能不能跑"。cron 每条命令只使用一种选择器，二者互斥：
+  `--cat <category>`（纯通配，不带 `--types`，仅命中 enabled=true）或
+  `--types <type>`（显式点名，唤醒 enabled=false，不带 `--cat`）。
+  `--source` 只是额外的源过滤器，不参与 enabled 门控（原「`--source` + `--types`
+  双显式」门控在 `scripts/lib/batch.sh` 放宽为「`--types` 单显式」，使各 cron 行
+  无需重复写 `--source`）。单独 cron 调度的类型一律 `enabled: false`，避免被通配行
+  重复抓取；`--no-types`、长 `--source` 列表、`bash` 前缀与 `--root` 一并消除。
+- **配置改动**：
+  - `ftshare/stock_snapshot` → `false`（15:15 独立行）；
+  - `tushare/gold_daily`、`ftshare/stock_index_global_single` → `false`
+    （08:45 独立行，同时也是 15:45/17:45 能简化为纯 `--cat daily,single` 的前提）；
+  - `tickflow/stock_us_hist` → `true`（无 VPN 时的美股历史替代源，同步修正 help 文案）；
+  - `yfinance`：source 级 `enabled: false` + 全部 6 个 type `enabled: false`
+    （生产无 VPN 无法访问 Yahoo，待 VPN 就绪后再逐项激活；显式点名仍可唤醒）；
+  - `baostock/stock_hist_5m` → `false`（01:00 独立行，随上一批提交）。
+- **crontab 样本**（`cron/fetch.cron.example` 保留原有全部调度行，不删行）：
+  - 15:45/17:45 简化为 `--cat daily,single --date "$(date +\%F)"`，
+    去掉 5 个 source 与 `--no-types stock_snapshot`；
+  - `--cat hist` 从 02:30 移到 **10:30**（美股 10:00 之后数据就绪），
+    `--limit 50` → `--limit 300`；
+  - 不需要 `--root`：`cd /opt/darwin &&` 已设定工作目录，batch 自动给内部
+    wrapper 传 `--root`；
+  - 04:01 yfinance 月快照行按用户要求删除（VPN 就绪后再手工加回）；
+    新增 16:15 `stock_snapshot` 第二抓（15:15 首抓 +1h，与 daily 双抓对齐）。
+- **验证**：`--print-tasks` 核对所有改写行的实际 `(source, type)` 集合，
+  `--cat daily,single` 不再包含 snapshot/global/gold/US/HK/yfinance，
+  `--cat hist` 含 tickflow/stock_us_hist 且不含 yfinance；纯 `--types` 行
+  仍能唤醒对应 disabled 类型；单测全绿。
