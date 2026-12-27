@@ -80,6 +80,20 @@ def _register_adapters(manager: "AdapterManager") -> None:
         manager.register(source, adapter_class)
 
 
+def _auth_env_names(auth: Dict[str, Any]) -> list[str]:
+    """Normalise auth ``env`` to an ordered list of env names.
+
+    A single string stays a one-element list; a list gives an ordered fallback
+    chain (first non-empty wins), e.g. ftshare's key pool versus legacy key.
+    """
+    env = auth.get("env")
+    if isinstance(env, str):
+        return [env] if env else []
+    if isinstance(env, (list, tuple)):
+        return [name for name in env if isinstance(name, str) and name]
+    return []
+
+
 def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:
     """Read a source's API key from the environment at runtime.
 
@@ -91,13 +105,11 @@ def _resolve_credentials(source: str) -> Optional[Dict[str, Any]]:
     auth = config.auth_config(source)
     if not auth or str(auth.get("type", "none")) == "none":
         return None
-    env_name = auth.get("env")
-    if not isinstance(env_name, str) or not env_name:
-        return None
-    value = os.environ.get(env_name)
-    if not value:
-        return None
-    return {str(auth.get("cred_key", "api_key")): value}
+    for name in _auth_env_names(auth):
+        value = os.environ.get(name)
+        if value:
+            return {str(auth.get("cred_key", "api_key")): value}
+    return None
 
 
 def _fetch_error_label(exc: FetchError) -> str:
@@ -330,9 +342,10 @@ def run_fetch(
         credentials = _resolve_credentials(source)
         auth_cfg = config.auth_config(source)
         if auth_cfg.get("required") and not credentials:
+            env_names = _auth_env_names(auth_cfg)
             raise ConfigError(
                 f"Source {source} requires an API key from env "
-                f"{auth_cfg.get('env', '<unknown>')}"
+                f"{' or '.join(env_names) if env_names else '<unknown>'}"
             )
 
         request = build_request(

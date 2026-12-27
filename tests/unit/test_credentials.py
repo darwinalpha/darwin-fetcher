@@ -28,6 +28,20 @@ def test_resolve_credentials_multi_key_passthrough(monkeypatch):
     assert creds == {"api_key": "key-a,key-b,key-c"}
 
 
+def test_resolve_credentials_env_list_fallback_and_precedence(monkeypatch):
+    # auth.env accepts either a string or an ordered list of env names.
+    # ftshare .env carries FTSHARE_API_KEY (legacy single key) while the
+    # adapter prefers FTSHARE_API_KEYS (comma-separated key pool).
+    assert config.auth_config("ftshare")["env"] == ["FTSHARE_API_KEYS", "FTSHARE_API_KEY"]
+    monkeypatch.delenv("FTSHARE_API_KEYS", raising=False)
+    monkeypatch.setenv("FTSHARE_API_KEY", "legacy-key")
+    assert fetcher_module._resolve_credentials("ftshare") == {"api_key": "legacy-key"}
+    monkeypatch.setenv("FTSHARE_API_KEYS", "key-a,key-b")
+    assert fetcher_module._resolve_credentials("ftshare") == {"api_key": "key-a,key-b"}
+    monkeypatch.delenv("FTSHARE_API_KEYS")
+    assert fetcher_module._resolve_credentials("ftshare") == {"api_key": "legacy-key"}
+
+
 def test_resolve_credentials_missing_env(monkeypatch):
     monkeypatch.delenv("MASSIVE_API_KEY", raising=False)
     assert fetcher_module._resolve_credentials("massive") is None

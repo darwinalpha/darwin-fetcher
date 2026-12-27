@@ -4,7 +4,7 @@
   "auth": {
     "type": "token",
     "required": true,
-    "env": "FTSHARE_API_KEYS",
+    "env": ["FTSHARE_API_KEYS", "FTSHARE_API_KEY"],
     "cred_key": "api_key",
     "help": "FTShare key(s); comma-separated values feed the collector key pool"
   },
