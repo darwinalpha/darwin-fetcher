@@ -49,7 +49,8 @@
 #                       cn->SSE hk->HKEX us->NYSE global->weekends-only)
 #   --jobs N           max sources run in parallel (default 4; units inside a
 #                      source are always serial)
-#   --sleep SEC        pause between units (rate control; 0 = no pause)
+#   --sleep SEC        override rate_limit.interval between units (0 = no pause;
+#                      omitted = python reads config per unit)
 #   --max-failures N   stop the remaining items of a date once N of them failed
 #   --skip-non-trading-day
 #                      skip a requested --date that is not a trading day for that
@@ -163,7 +164,7 @@ WORKER_MAX_UNITS="${WORKER_MAX_UNITS:-500}"
 WORKER_MAX_AGE="${WORKER_MAX_AGE:-1800}"
 WORKER_HANDLER="${WORKER_HANDLER:-darwin_fetcher.worker:handle}"
 WORKER_DIR=""
-SLEEP_SEC=""     # empty = derive from the types' rate_limit.interval; explicit 0 disables
+SLEEP_SEC=""     # empty = python reads rate_limit.interval; explicit SEC overrides
 MAX_FAILURES=""
 PROXY=""
 OVERWRITE_FLAG=0; DRY_RUN_FLAG=0; CSV_FLAG=0; PRINT_TASKS_FLAG=0
@@ -344,39 +345,10 @@ fi
 dfx::log "BATCH sources=[${SOURCES[*]}] $RANGE_LABEL: $UNITS tasks in $GROUP_COUNT group(s), jobs=$ACTIVE_JOBS (max=$JOBS), config_skips=$CONFIG_SKIPS"
 [ "$UNITS" -eq 0 ] && { dfx::log "nothing to do"; exit 0; }
 
-# Pacing lives here, after each unit, so it works with AND without the worker.
-# The SDK tier no longer sleeps before calls. Resolve every (source,type)'s
-# interval ONCE into a file; each unit then uses its OWN type's value (a batch
-# can mix a 6 s source with a 0.5 s source). Explicit --sleep overrides all.
-TYPE_INTERVAL_FILE="$RESULTS_DIR/type_interval.tsv"
-: > "$TYPE_INTERVAL_FILE"
-if [ -z "$SLEEP_SEC" ]; then
-  dfx::py - "${SOURCES[*]}" "${TYPES_SPEC:-}" > "$TYPE_INTERVAL_FILE" <<'PYEOF' || : > "$TYPE_INTERVAL_FILE"
-import sys
-from darwin_fetcher import config
-
-# Windows python prints CRLF; sleep would then see "6\r" and fail.
-sys.stdout.reconfigure(newline="\n")
-config.load_config()
-# Accept both comma- and space-separated args: the shell passes SOURCES
-# space-joined via "${SOURCES[*]}", while TYPES_SPEC is comma-joined. Splitting
-# on commas alone turned "baostock tushare" into one bogus source name, which
-# yielded interval=0 and an unmatched lookup downstream (empty sleep).
-sources = [s for s in sys.argv[1].replace(",", " ").split() if s]
-types = [t for t in sys.argv[2].replace(",", " ").split() if t]
-for source in sources:
-    for ftype in types:
-        type_config = config.type_config(source, ftype) or {}
-        interval = float(config.rate_limit(source, type_config).get("interval") or 0)
-        print(f"{source}\t{ftype}\t{interval:g}")
-PYEOF
-  while IFS=$'\t' read -r _is _it _iv; do
-    _iv="${_iv%$'\r'}"
-    [ -n "${_iv:-}" ] || continue
-    dfx::log::debug "SLEEP ${_is}/${_it}: ${_iv}s from type interval"
-  done < "$TYPE_INTERVAL_FILE"
-fi
-export TYPE_INTERVAL_FILE
+# Pacing lives in the python tier (run_fetch): config rate_limit.interval
+# applies per unit unless an explicit --sleep overrides it. Passing --sleep
+# through the wrapper covers worker and non-worker paths alike, including
+# --cat runs where no --types whitelist was given.
 
 # ---- 2. one serial group per source, groups run through worker_run ----
 # fetch_wrapper.sh emits WRAPPER_RESULT as its last stdout line. The handler
@@ -407,6 +379,7 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
   [ "$OVERWRITE" -eq 1 ] && extra_args+=(--overwrite)
   [ "$CSV" -eq 1 ] && extra_args+=(--csv)
   [ "$DRY_RUN" -eq 1 ] && extra_args+=(--dry-run)
+  [ -n "$SLEEP_SEC" ] && extra_args+=(--sleep "$SLEEP_SEC")
   local symbol_val="" prev_a=""
   for a in "$@"; do
     [ "$prev_a" = "--symbol" ] && symbol_val="$a"
@@ -457,30 +430,6 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
     printf '%s\n' "$wres" >> "$RESULTS_DIR/$src.agg"
   else
     printf 'WRAPPER_RESULT\t-\t-\t%s\n' "$task_id" >> "$RESULTS_DIR/$src.agg"
-  fi
-
-  # Rate control: --sleep is the minimum gap between actual requests, so only
-  # units that really ran (5/6/8 are "not run") pay it.
-  # Per-unit gap: explicit --sleep wins; otherwise this unit's own
-  # (source,type) interval from the config-derived table.
-  local pause="$SLEEP_SEC"
-  if [ -z "$pause" ] && [ -f "$TYPE_INTERVAL_FILE" ]; then
-    while IFS=$'\t' read -r ps pt pv; do
-      pv="${pv%$'\r'}"
-      if [ "$ps" = "$src" ] && [ "$pt" = "$ftype" ]; then
-        pause="$pv"
-        break
-      fi
-    done < "$TYPE_INTERVAL_FILE"
-  fi
-  # Guard against an empty pause explicitly: `${pause:-0}` is "0" (non-empty)
-  # when $pause is unset, so the old test fell through to `sleep ""` and GNU
-  # sleep errored with "invalid time interval". Treat empty as "no pause".
-  if [ -n "${pause:-}" ] && [ "$pause" != "0" ]; then
-    case "$rc" in
-      5|6|8) ;;
-      *) sleep "$pause" ;;
-    esac
   fi
 
   # Cleaning is drained once per DATE (see fetch_unit_handler), not per unit:

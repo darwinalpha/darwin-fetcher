@@ -304,19 +304,21 @@ def build_request(
     # Retrying belongs in this tier, not in the shell: the policy can see the
     # exception type, back off, and re-authenticate once -- re-running the whole
     # unit from bash would multiply attempts and pay a fresh login each time.
-    rate_limit = type_config.get("rate_limit") or rate_limit or {}
-    interval = float(rate_limit.get("interval") or 0)
+    # run_fetch passes the already-resolved four-level rate_limit chain; do not
+    # let a type-level block shadow it (that would drop source-level knobs).
+    rate_limit = rate_limit or type_config.get("rate_limit") or {}
+    page_interval = float(rate_limit.get("page_interval") or 0)
     max_retries = int(rate_limit.get("max_retries") or 3)
     retry_interval = float(rate_limit.get("retry_interval") or 0.5)
     retry_backoff = float(rate_limit.get("retry_backoff") or 2.0)
-    # Pacing is owned by the batch: `fetch_batch --sleep SEC` runs after every
-    # unit (and therefore also in the non-worker path). Sleeping here as well
-    # would double the gap: interval (before each SDK call) + --sleep (after
-    # the wrapper). Keep the configured `interval` as the *source of truth* for
-    # the batch's default, but never sleep in the SDK tier. The reactive
-    # `on_rate_limit()` cooldown is different and stays enabled.
+    # Two distinct pacing layers, never stacked:
+    #   - unit-to-unit gap = config rate_limit.interval (or CLI --sleep),
+    #     applied once per unit by fetcher.run_fetch;
+    #   - within-unit pagination gap = config rate_limit.page_interval, mapped
+    #     to RateLimitPolicy.interval_ms here (default 0 = no extra sleep).
+    # The reactive on_rate_limit() cooldown stays enabled independently.
     policies = Policies(
-        rate_limit=RateLimitPolicy(interval_ms=0),
+        rate_limit=RateLimitPolicy(interval_ms=int(round(page_interval * 1000))),
         retry=RetryPolicy(
             # max_retries means retries AFTER the first call (see config.py),
             # while RetryPolicy counts total attempts -- hence +1.

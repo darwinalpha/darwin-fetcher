@@ -14,13 +14,15 @@ handler never touches ``data/done``.
 
 Payload (pipe separated, empty field = "not given")::
 
-    resolve|source|type|date|symbol|board|start|end|root|overwrite|csv|dryrun|marker
-    fetch|source|type|date|symbol|board|start|end|root|overwrite|csv|dryrun|marker
+    resolve|source|type|date|symbol|board|start|end|root|overwrite|csv|dryrun|marker|sleep
+    fetch|source|type|date|symbol|board|start|end|root|overwrite|csv|dryrun|marker|sleep
 
 ``marker`` (13th field) is populated only for ``fetch``; it carries the
 per-unit ``DFX_SUSPICIOUS_EMPTY_MARKER`` path, which cannot be inherited from
 the wrapper's environment because this handler runs in a resident process.
-The 13th field is optional so older callers stay compatible.
+``sleep`` (14th field, optional) carries an explicit --sleep override in
+seconds; when empty, run_fetch resolves rate_limit.interval from config.
+Both trailing fields are optional so older 12-field callers stay compatible.
 
 ``resolve`` answers with the same TSV shape as the CLI (data_rel, manifest_rel,
 date_key, filename, datex, date) and an empty string on failure, which the
@@ -35,6 +37,7 @@ import os
 from typing import Any, Dict, Iterator
 
 from . import config, fetcher
+from .constants import EXIT_CONFIG
 
 _CONFIG_READY = False
 _MANAGER = None
@@ -110,6 +113,15 @@ def handle(payload: str) -> str:
         fields.append("")
     args = _args_from(fields)
     marker = fields[len(_FIELDS) + 3].strip()
+    sleep_value = (
+        fields[len(_FIELDS) + 4].strip()
+        if len(fields) > len(_FIELDS) + 4 else ""
+    )
+    if sleep_value:
+        try:
+            args["sleep"] = float(sleep_value)
+        except ValueError:
+            return str(EXIT_CONFIG)
 
     if op == "resolve":
         args["resolve-paths"] = True

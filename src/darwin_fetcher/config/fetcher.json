@@ -52,6 +52,10 @@
         "type": "bool",
         "help": "Write CSV alongside parquet"
       },
+      "sleep": {
+        "type": "float",
+        "help": "Seconds between fetch units of this source (overrides rate_limit.interval; 0 disables)"
+      },
       "outfile": {
         "type": "str",
         "help": "Explicit parquet output path (overrides path templates)"

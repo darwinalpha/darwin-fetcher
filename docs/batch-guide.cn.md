@@ -163,6 +163,16 @@ global 指数与黄金）一律配 `enabled: false`，由各自的 `--types` 行
 crontab 无需 `bash`（脚本均有 +x）与 `--root`（`cd /opt/darwin &&` 已设定
 工作目录，batch 会给内部 wrapper 自动传 `--root`）。
 
+**节流归属（2026-12-27）**：两层节流互不叠加，均在 python 侧执行——
+`rate_limit.interval`（秒）控制**同一 source 两个抓取单元之间**的间隔，
+由 `fetcher.run_fetch` 按上次 collect 结束时间计时（常驻 worker 因此不受请求耗时
+叠加影响）；`rate_limit.page_interval`（秒，默认 0）控制**一个单元内分页调用之间**
+的间隔，映射到 `RateLimitPolicy.interval_ms`。`--sleep SEC` 显式覆盖 `interval`
+（`0` 关闭），由 batch 透传 wrapper 到 python（含 worker payload 第 14 字段），
+shell 不再自行 sleep。`finzdata` 配 `interval=2`：meta 行周一~周五 03:10 跑
+`--limit 300 --date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --no-skip-non-trading-day`，
+每 type 每天 600 次（2×300）与周六 hist 错开，单 key 1000 次/日留 400 额度。
+
 ## 7. 故障排查
 
 - **重跑失败单元**：直接重跑 batch 即可，预算内的 `fail.`/`empty.` 单元自动重试；

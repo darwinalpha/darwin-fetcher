@@ -160,15 +160,24 @@ def setting(path: str, default: Any = None) -> Any:
     return get_config(path, default)
 
 
-#: Throttling/retry knobs, in the shape darwin-collector consumes.
-#: ``interval`` and ``retry_interval`` are seconds; ``max_retries`` counts
-#: attempts after the first one; ``retry_backoff`` multiplies the delay.
-_RATE_LIMIT_KEYS = ("interval", "max_retries", "retry_interval", "retry_backoff")
+#: Throttling/retry knobs, in seconds (except ``max_retries``, which counts
+#: attempts after the first one; ``retry_backoff`` multiplies the delay).
+#: ``interval`` spaces consecutive fetch UNITS of one source (applied by
+#: fetcher.run_fetch, overridable by CLI --sleep); ``page_interval`` spaces
+#: SDK calls WITHIN one unit (pagination, mapped to RateLimitPolicy.interval_ms).
+_RATE_LIMIT_KEYS = (
+    "interval",
+    "page_interval",
+    "max_retries",
+    "retry_interval",
+    "retry_backoff",
+)
 
 #: Library-compatible fallback (matches darwin-collector's RetryPolicy /
 #: RateLimitPolicy defaults) so an unconfigured source behaves as before.
 _RATE_LIMIT_FALLBACK: Dict[str, Any] = {
     "interval": 0.0,
+    "page_interval": 0.0,
     "max_retries": 3,
     "retry_interval": 0.5,
     "retry_backoff": 2.0,

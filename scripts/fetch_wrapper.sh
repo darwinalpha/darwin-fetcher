@@ -14,14 +14,16 @@
 #
 # Usage:
 #   fetch_wrapper.sh --source baostock --type stock_daily --date 2026-11-27 \
-#                    [--root DIR] [--overwrite] [--dry-run] [--csv]
+#                    [--root DIR] [--overwrite] [--dry-run] [--csv] [--sleep SEC]
 #   --test DIR         isolated sandbox: redirect data, logs, queue, locks and worker
 #                 state into DIR (mutually exclusive with --root)
 #   --debug           enable DEBUG log level
 #   fetch_wrapper.sh --source tushare --type stock_hist --symbol 600000.SH \
 #                    --start-date 2026-01-01 --end-date 2026-01-31 [--root DIR]
 #   fetch_wrapper.sh --run data/done/fetch/{src}/{type}/{dk}/done.{fn}.json
-#                    [--root DIR] [--dry-run] [--csv]
+#                    [--root DIR] [--dry-run] [--csv] [--sleep SEC]
+# --sleep SEC overrides the configured rate_limit.interval in the python tier;
+# when omitted, python applies type -> source -> common -> default interval.
 #
 # Exit codes (python protocol passthrough):
 #   0 ok | 5 skipped | 6 already processed (checkpoint hit or idempotent
@@ -54,13 +56,13 @@ usage: fetch_wrapper.sh --source SRC --type TYPE [--date DATE |
          --symbol SY --start-date D1 --end-date D2 |
          --date DATE --symbol SY |
          --date DATE --board-code BK]
-         [--root DIR] [--overwrite] [--dry-run] [--csv]
-       fetch_wrapper.sh --run DONE_FILE [--root DIR] [--dry-run] [--csv]
+         [--root DIR] [--overwrite] [--dry-run] [--csv] [--sleep SEC]
+       fetch_wrapper.sh --run DONE_FILE [--root DIR] [--dry-run] [--csv] [--sleep SEC]
 EOF
 }
 
 SOURCE=""; FTYPE=""; DATE=""; SYMBOL=""; START=""; END=""; BOARD=""
-ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; TEST_DIR=""
+ROOT=""; OVERWRITE=0; DRY_RUN=0; CSV=0; TEST_DIR=""; SLEEP=""
 
 # --run <done-file>: replay the exact wrapper argv stored in the checkpoint.
 # Handled before dfx::cli so the replayed --source/--type/--date/... are parsed
@@ -133,6 +135,7 @@ if [ -n "$RUN_RECORD" ]; then
       --dry-run|--csv) EXTRA+=("$_dfx_arg") ;;
     esac
     if [ "$_dfx_prev" = "--root" ]; then EXTRA+=(--root "$_dfx_arg"); fi
+    if [ "$_dfx_prev" = "--sleep" ]; then EXTRA+=(--sleep "$_dfx_arg"); fi
     _dfx_prev="$_dfx_arg"
   done
   exec bash "$ORIG_SCRIPT" "${REPLAY[@]}" "${EXTRA[@]}"
@@ -149,6 +152,7 @@ dfx::cli::value fetch_wrapper symbol --into SYMBOL --help 'Instrument symbol'
 dfx::cli::value fetch_wrapper board-code --into BOARD --help 'Board code'
 dfx::cli::value fetch_wrapper start-date --into START --help 'Range start'
 dfx::cli::value fetch_wrapper end-date --into END --help 'Range end'
+dfx::cli::value fetch_wrapper sleep --into SLEEP --help 'Seconds between units (overrides rate_limit.interval)'
 dfx::cli::finish fetch_wrapper usage -- "$@" || exit $?
 
 if [ -z "$SOURCE" ] || [ -z "$FTYPE" ]; then
@@ -195,12 +199,13 @@ if [ -n "${DFX_WORKER_DIR:-}" ] && [ -n "${DFX_WORKER_NAME:-}" ]; then
 fi
 
 # One payload shape for both ops:
-#   op|source|type|date|symbol|board|start|end|root|ow|csv|dry|marker
+#   op|source|type|date|symbol|board|start|end|root|ow|csv|dry|marker|sleep
 # Root and marker in real Windows form, computed once per wrapper.
 # The payload is one string, so MSYS does NOT translate "/tmp/x" for a child
 # process the way it does for argv: python would read it as <current drive>:\tmp.
 # A resident worker does not inherit the wrapper's per-unit environment, so
-# DFX_SUSPICIOUS_EMPTY_MARKER travels in the payload (fetch op only).
+# DFX_SUSPICIOUS_EMPTY_MARKER (fetch op only) and the optional --sleep override
+# travel in the payload.
 _DFX_WORKER_ROOT=""
 worker_root_native() {
   if [ -z "$_DFX_WORKER_ROOT" ]; then
@@ -215,9 +220,9 @@ worker_payload() {  # <op>
   if [ "$1" = "fetch" ] && [ -n "${DFX_SUSPICIOUS_EMPTY_MARKER:-}" ]; then
     native_marker="$(dfx::worker::native_path "$DFX_SUSPICIOUS_EMPTY_MARKER")"
   fi
-  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$1" "$SOURCE" "$FTYPE" \
+  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$1" "$SOURCE" "$FTYPE" \
     "$DATE" "$SYMBOL" "$BOARD" "$START" "$END" "$native_root" \
-    "$OVERWRITE" "$CSV" "$DRY_RUN" "$native_marker"
+    "$OVERWRITE" "$CSV" "$DRY_RUN" "$native_marker" "$SLEEP"
 }
 
 resolved=""
@@ -316,6 +321,7 @@ fetch_args=(--source "$SOURCE" --type "$FTYPE" --root "$ROOT")
 [ "$OVERWRITE" -eq 1 ] && fetch_args+=(--overwrite)
 [ "$DRY_RUN" -eq 1 ]   && fetch_args+=(--dry-run)
 [ "$CSV" -eq 1 ]       && fetch_args+=(--csv)
+[ -n "$SLEEP" ]        && fetch_args+=(--sleep "$SLEEP")
 
 STARTED_AT="$(dfx::now_iso)"
 dfx::log::debug "RUN ${UNIT_TAG}"

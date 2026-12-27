@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -35,6 +36,25 @@ from .paths import resolve_paths
 from .request import build_request, normalize_params
 
 LOG = get_logger(__name__)
+
+# Resident-worker pacing state: monotonic end time of the last collect() per
+# source, so consecutive units keep the exact configured gap regardless of how
+# long the previous request took. A one-shot process has no prior entry, so it
+# honours the gap once before its (single) collect().
+_UNIT_LAST_END: Dict[str, float] = {}
+
+
+def _pace_unit(source: str, gap_s: float) -> None:
+    """Space two consecutive fetch units of ``source`` by at least ``gap_s``."""
+    if gap_s <= 0:
+        return
+    last = _UNIT_LAST_END.get(source)
+    if last is None:
+        time.sleep(gap_s)
+        return
+    wait = gap_s - (time.monotonic() - last)
+    if wait > 0:
+        time.sleep(wait)
 
 
 def _adapter_class_name(source: str) -> str:
@@ -284,7 +304,8 @@ def run_fetch(
         for key, value in args.items()
         if value is not None
         and key not in {
-            "root", "outfile", "manifest", "resolve-paths", "list-types", "help",
+            "root", "outfile", "manifest", "resolve-paths", "list-types",
+            "help", "sleep",
         }
     }
     owns_manager = manager is None
@@ -349,7 +370,25 @@ def run_fetch(
             if isinstance(end_date, str) and end_date.replace("-", "") < str(mindate).replace("-", ""):
                 raise SkipError(f"end_date {end_date} < mindate {mindate}")
 
-        result = manager.collect(request)
+        # Unit-level pacing (config rate_limit.interval, or CLI --sleep
+        # override). Placed past the exists/mindate gates so units that never
+        # call the source do not pay it. page_interval, if set, is handled
+        # separately inside the collector's pagination policy.
+        sleep_override = args.get("sleep")
+        try:
+            gap = (
+                float(rate_limit_cfg.get("interval") or 0)
+                if sleep_override in (None, "")
+                else float(sleep_override)
+            )
+        except (TypeError, ValueError):
+            LOG.error("invalid --sleep: %s", sleep_override)
+            return EXIT_CONFIG
+        _pace_unit(source, gap)
+        try:
+            result = manager.collect(request)
+        finally:
+            _UNIT_LAST_END[source] = time.monotonic()
         frame = result.to_dataframe()
 
         # Make retry visible: a `fail.` record used to be indistinguishable

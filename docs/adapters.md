@@ -61,7 +61,9 @@ tar.gz 只读取命中的 member，不落盘解包其他文件。
 字段映射属于 clean 层。
 
 **finzdata** — `403` 是「套餐不含该数据集」，按数据错误处理、不重试也**不禁用 key**（同一 key
-可能能访问别的数据集）；只有 `401` 才算认证失败。
+可能能访问别的数据集）；只有 `401` 才算认证失败。免费层每 key 每日 1000 次，
+配置 `rate_limit.interval=2`（同一 source 两个抓取单元之间至少 2 秒，由 python
+层执行，可被 `--sleep` 覆盖）；429 由 `KeyPool` 轮换多 key。
 
 **yfinance** — 空 DataFrame 是正常结果而非异常；反向日期分页要用
 `options={"date_field": "Date"}`（yfinance 的日期列名是大写 `Date`）。
@@ -72,7 +74,9 @@ type 上，通配 `--cat` 不会触发，待 VPN 就绪后再逐项激活（显�
 **massive** — 直接用标准库 `urllib` 调 REST，无 SDK 依赖（所以无 extra）。一次
 `collect_once` = 一次 HTTP 请求，`next_url` / `count` / `request_id` 放在 `DataFrame.attrs`
 里，把 `next_url` 当参数传回去翻下一页；`next_url` 的 host 走白名单，内嵌的 `apiKey`
-查询参数会被剥掉。免费层 5 请求/分钟，翻页时建议 `RateLimitPolicy(interval_ms=12000)`。
+查询参数会被剥掉。免费层 5 请求/分钟，翻页时建议配置
+`rate_limit.page_interval=12`（映射到 `RateLimitPolicy.interval_ms`，
+只间隔同一单元内的分页调用，不影响跨单元 `rate_limit.interval`）。
 
 **zzshare** — 空 token 合法，SDK 落到 `anonymous` 免费层（覆盖涨停池 / 龙虎榜 / 板块 / 情绪 /
 财务等端点）。方法名是 `DataApi` 的顶层快捷方式，点号路径回退到模块命名空间。SDK 自身

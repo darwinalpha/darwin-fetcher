@@ -10,7 +10,7 @@
   },
   "fetch": {
     "rate_limit": {
-      "interval": 0
+      "interval": 2
     },
     "types": {
       "stock_us_adj_hist": {

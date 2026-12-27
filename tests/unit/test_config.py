@@ -126,7 +126,7 @@ def test_finzdata_types():
     cfg = config.type_config("finzdata", "stock_us_adj_hist")
     assert cfg["method"] == "prices"
     assert cfg["kwargs"]["adjust"] == "all"
-    assert config.setting("adapter.finzdata.fetch.rate_limit.interval") == 0
+    assert config.setting("adapter.finzdata.fetch.rate_limit.interval") == 2
     assert "stock_us_daily" not in config.list_types("finzdata")
     # US snapshots are keyed by the explicit --date (path {date_c}) so a
     # monthly cron can accumulate them under the first-of-month directory.
@@ -611,12 +611,15 @@ def test_rate_limit_resolves_per_key_across_type_source_and_common(monkeypatch):
     precedence would drop every field the type does not repeat.
     """
     blocks = {
-        "adapter.baostock.fetch.rate_limit": {"interval": 6, "max_retries": 5},
+        "adapter.baostock.fetch.rate_limit": {
+            "interval": 6, "page_interval": 0.3, "max_retries": 5,
+        },
         "adapter.fetch.rate_limit": {"interval": 0, "retry_interval": 1.5},
     }
     monkeypatch.setattr(config, "get_config", lambda path, default=None: blocks.get(path, default))
     resolved = config.rate_limit("baostock", {"rate_limit": {"interval": 2}})
     assert resolved["interval"] == 2.0          # type wins
+    assert resolved["page_interval"] == 0.3     # from the source
     assert resolved["max_retries"] == 5         # from the source
     assert resolved["retry_interval"] == 1.5    # from the common block
     assert resolved["retry_backoff"] == 2.0     # fallback
@@ -627,6 +630,7 @@ def test_rate_limit_falls_back_when_nothing_is_configured(monkeypatch):
     resolved = config.rate_limit("unknown_source", None)
     assert resolved == {
         "interval": 0.0,
+        "page_interval": 0.0,
         "max_retries": 3,
         "retry_interval": 0.5,
         "retry_backoff": 2.0,

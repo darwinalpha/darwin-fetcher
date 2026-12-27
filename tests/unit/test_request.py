@@ -189,7 +189,7 @@ def test_build_request_method_and_params():
     assert request.source == "baostock"
     assert request.method == "query_daily_history_k_AStock"
     assert request.params == {"date": "2026-11-27"}
-    assert request.policies.rate_limit.interval_ms == 0  # pacing belongs to the batch
+    assert request.policies.rate_limit.interval_ms == 0  # page_interval defaults to 0
 
 
 def test_build_request_maps_retry_knobs_to_the_policy():
@@ -214,9 +214,22 @@ def test_build_request_maps_retry_knobs_to_the_policy():
     assert policy.max_attempts == 6
     assert policy.base_delay_ms == 2000
     assert policy.backoff == 1.5
-    # SDK-side pacing is off: the batch owns the gap (after the wrapper), so
-    # sleeping here too would double it. interval remains config metadata.
+    # Pagination pacing is off unless page_interval is configured; unit-level
+    # interval is applied once per unit by run_fetch.
     assert request.policies.rate_limit.interval_ms == 0
+
+
+def test_build_request_maps_page_interval_and_keeps_resolved_rate_limit():
+    """page_interval spaces calls within one unit; type block must not shadow
+    the already-resolved four-level rate_limit chain passed by run_fetch."""
+    request = build_request(
+        source="ftshare",
+        type_config={"method": "m", "kwargs": {}, "rate_limit": {"interval": 9}},
+        cli_args={"date": "2026-11-27"},
+        rate_limit={"interval": 0.3, "page_interval": 0.25, "max_retries": 4},
+    )
+    assert request.policies.rate_limit.interval_ms == 250
+    assert request.policies.retry.max_attempts == 5
 
 
 def test_build_request_renders_hist_params():

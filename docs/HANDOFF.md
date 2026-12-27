@@ -3909,3 +3909,43 @@ or directory`。
     契约测试 `test_every_enabled_type_is_batch_expandable` 收紧为**禁止
     enabled 类型含未供给的 cli_args**（移除 `MANUAL_ONLY_TYPES` 白名单豁免）；
     同步更新 `docs/batch-guide*.md` §4。
+
+## 30. 节流归属回归 python：unit interval + page_interval（2026-12-27，用户拍板）
+
+- **问题**：`rate_limit.interval` 在 `--cat` 行静默失效。`fetch_batch.sh` 原先把
+  每个 (source,type) 的 interval 预解析到 `type_interval.tsv`，但该表由
+  `SOURCES × TYPES_SPEC` 生成；`--cat` 不带 `--types` 时 `TYPES_SPEC` 为空，表为空，
+  于是 `--cat meta` / `--cat hist` 实际 0 间隔。根因是 `3b3f004` 为消除与
+  `--sleep` 双重 sleep 把 SDK 的 `RateLimitPolicy.interval_ms` 置 0，把节流
+  统一挪到 shell；但 shell 层遗漏了 `--cat` 路径。
+- **两层语义（互不叠加）**：
+  - **unit 之间**：配置 `rate_limit.interval`（秒，type→source→common→fallback
+    四级逐字段回落），由 `fetcher.run_fetch` 在 `manager.collect()` 前按
+    `source` 计时执行；常驻 worker 用 `_UNIT_LAST_END[source]`（monotonic）基于
+    上次 collect **结束**时间补足间隔，不受请求耗时影响；单次调用路径首个 unit
+    也遵守间隔，使 `--no-worker` / 手工直调同样受控。`--dry-run`、
+    `ExistsError`、`SkipError` 等未真正请求上游的单元不付费。
+  - **unit 内分页之间**：新增配置 `rate_limit.page_interval`（秒，默认 0），
+    由 `request.build_request` 映射为 `RateLimitPolicy.interval_ms`，
+    供 `darwin_collector.Executor.call_once()` 在每次 SDK 调用前节流；
+    默认关闭，仅给需要的源/类型配置。
+  - CLI `--sleep SEC` 显式覆盖 `rate_limit.interval`（`0` 关闭），
+    链路 `fetch_batch.sh --sleep` → `fetch_wrapper.sh --sleep` →
+    `darwin-fetch --sleep` / worker payload 第 14 字段 → `run_fetch`。
+    `fetch_params` 排除 `sleep`，不污染 manifest 审计字段。
+- **兼容与防回归**：`build_request` 不再让 type 级 `rate_limit` 块覆盖已合并的
+  四级回落结果；worker payload 第 14 字段可选，旧 12 字段 payload 保持兼容；
+  `--run` 回放从 done record 还原完整 wrapper argv，`--sleep` 自动保留。
+- **finzdata 与 crontab**：`finzdata.json` `rate_limit.interval` 0 → 2
+  （单 key 免费层 1000 次/日；2 个 meta type × `--limit 300` = 600/日，
+  与周六 hist 的 600/日错开，单日峰值留 400 额度给 `repair_fetch` 重放）。
+  `cron/fetch.cron.example` 的 meta 行改为周一~周五 03:10，
+  `--limit 300 --date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --no-skip-non-trading-day`：
+  每月切换「上月 1 日」目录，月内每天推进 300 个未完成 symbol，
+  5610/300 ≈ 19 个工作日抓满一轮；上月 1 日常非 NYSE 交易日，
+  故必须关闭 `--skip-non-trading-day`。
+- **测试**：`test_pace_unit_measures_gap_from_previous_collect_end`、
+  `test_sleep_override_and_config_interval_reach_pacing`、
+  `test_worker_sleep_field_reaches_pacing`、`test_build_request_maps_page_interval_and_keeps_resolved_rate_limit`；
+  `test_sleep_is_forwarded_to_python_only_when_explicit` 取代旧 shell sleep 断言；
+  `test_config` 的 rate_limit 四级回落与 finzdata interval 同步更新。

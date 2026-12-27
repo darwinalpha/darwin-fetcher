@@ -171,6 +171,18 @@ false`. `yfinance` is disabled at both source and type level until VPN access
 is configured. Cron needs neither `bash` (scripts are +x) nor `--root` (the
 `cd` sets the working directory and batch passes `--root` to inner wrappers).
 
+**Pacing ownership (2026-12-27)**: two non-overlapping layers, both in python —
+`rate_limit.interval` (seconds) spaces consecutive fetch **units** of one source
+(`fetcher.run_fetch` measures from the previous collect's end, so a resident
+worker does not add request latency on top), while `rate_limit.page_interval`
+(seconds, default 0) spaces SDK calls **within** one unit via
+`RateLimitPolicy.interval_ms`. `--sleep SEC` explicitly overrides `interval`
+(`0` disables) and flows batch → wrapper → python CLI / worker payload field 14;
+the shell never sleeps itself. `finzdata` uses `interval=2`: the meta cron runs
+Mon-Fri 03:10 with `--limit 300 --date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --no-skip-non-trading-day`,
+600 calls/day (2 types x 300) staggered from the Saturday hist run, leaving 400
+calls of headroom under the single-key 1000/day quota.
+
 ## 7. Troubleshooting
 
 - **Retry failed units**: rerun the batch; `fail.`/`empty.` units within the

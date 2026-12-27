@@ -8,7 +8,8 @@
 #   - enabled 的含义 = "是否参与 --cat 通配"；单独 cron 调度的类型一律 enabled: false，
 #     由各自的 --types 行负责。门控只在 batch 展开期，CLI 不再校验 enabled。
 #   - 无需 --root：cd /opt/darwin && 已设定工作目录，batch 自动给内部 wrapper 传 --root。
-#   - 按 source 分组并行（--jobs），同一 source 内单元严格串行，遵守 rate_limit.interval。
+#   - 按 source 分组并行（--jobs），同一 source 内单元严格串行，遵守 rate_limit.interval
+#     （python 层按 unit 执行，--sleep 可覆盖；rate_limit.page_interval 控单元内分页）。
 #   - 交易日历按 type 的 exchange 自动推导（SSE / HKEX / NYSE / WEEKEND）；
 #     global 类型用 WEEKEND 伪日历，--skip-non-trading-day 默认开启。
 #   - yfinance 全源及所有类型 disabled（无 VPN 无法访问 Yahoo），VPN 就绪后再逐项激活。
@@ -28,8 +29,11 @@
 #5 0 * * * cd /opt/darwin && scripts/utils/rotate_logs.sh >> run/cron/rotate.log 2>&1
 # 02:30 对账修复（默认只读汇总；--apply 才补 backfill / 重放预算内的 fail.）
 #30 2 * * * cd /opt/darwin && scripts/utils/repair_fetch.sh --apply >> run/cron/repair.log 2>&1
-# 每周六 03:10 元数据全量（meta 类，仅 finzdata 两个启用类型）
-#10 3 * * 6 cd /opt/darwin && scripts/fetch_batch.sh --cat meta >> run/cron/fetch_meta.log 2>&1
+# 03:10 元数据快照（周一~周五；按「上月 1 日」归档，仅 finzdata 两个启用类型）
+#   --limit 300 每 type 每天推进 300 个未完成 symbol（5610 个约 19 个工作日抓满一轮）
+#   --no-skip-non-trading-day：上月 1 日常非 NYSE 交易日，不能让默认 gate 整批跳过
+#   interval=2 由 finzdata 配置提供，python 层按 unit 执行（无需 --sleep）
+#10 3 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --cat meta --limit 300 --date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --no-skip-non-trading-day >> run/cron/fetch_meta.log 2>&1
 
 # ---------- 历史补全（低频，带 --limit 控制负担） ----------
 # 01:00 hist_5m（baostock 分钟线，单独 cron，故 enabled:false）

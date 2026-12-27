@@ -27,7 +27,7 @@ STUB = r"""#!/usr/bin/env bash
 # The resolve-paths TSV mirrors the real contract: data_rel, manifest_rel,
 # date_key, filename, datex, resolved date.
 set -u
-MODE=""; DATE=""; ROOT="."; SYMBOL=""; ITEMS=0; START_D=""; END_D=""; OW=0
+MODE=""; DATE=""; ROOT="."; SYMBOL=""; ITEMS=0; START_D=""; END_D=""; OW=0; SLEEP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --resolve-paths) MODE="paths" ;;
@@ -38,6 +38,7 @@ while [ $# -gt 0 ]; do
     --end-date) END_D="$2" ;;
     --items-stdin) ITEMS=1 ;;
     --overwrite) OW=1 ;;
+    --sleep) SLEEP="$2" ;;
     --fetch-batch) MODE="batch" ;;
   esac
   shift
@@ -109,6 +110,7 @@ fi
 # fetch mode: count invocations, then honor the protocol
 mkdir -p "$ROOT"
 echo "fetch ${DATE_C} ${SYMBOL}" >> "$ROOT/.stub_calls"
+if [ -n "$SLEEP" ]; then echo "$SLEEP" >> "$ROOT/.stub_sleep"; fi
 if [ "$OW" = "1" ]; then echo "ow ${DATE_C}" >> "$ROOT/.stub_ow"; fi
 if [ "${STUB_LOG_ENV:-0}" = "1" ]; then
   echo "proxy=${HTTPS_PROXY:-}" >> "$ROOT/.stub_env"
@@ -907,16 +909,27 @@ class TestBatch:
         assert len(calls) == 1, calls
         assert "PREFILTER" not in r.stderr
 
-    def test_sleep_defaults_from_the_type_interval(self, tmp_path, stub_bin, env):
-        """One pacing layer: SDK does not sleep, batch inherits interval=6s."""
+    def test_sleep_is_forwarded_to_python_only_when_explicit(self, tmp_path, stub_bin, env):
+        """Pacing belongs to python: batch forwards --sleep, never sleeps itself."""
         root = tmp_path / "root"; root.mkdir()
         r = run(
             self.BATCH, "--debug", "--source", "baostock", "--types", "stock_hist",
-            "--date", "2026-11-27", "--symbols", "AAA",
+            "--date", "2026-11-27", "--symbols", "AAA", "--sleep", "0.25",
             "--root", root.as_posix(), env=env, sleep_sec=None,
         )
         assert r.returncode == 0, r.stderr + r.stdout
-        assert "SLEEP baostock/stock_hist: 6s from type interval" in r.stderr
+        assert (root / ".stub_sleep").read_text(encoding="utf-8").splitlines() == ["0.25"]
+        assert "SLEEP baostock/stock_hist" not in r.stderr
+
+        # Without --sleep, python resolves rate_limit.interval from config.
+        root2 = tmp_path / "root2"; root2.mkdir()
+        r2 = run(
+            self.BATCH, "--debug", "--source", "baostock", "--types", "stock_hist",
+            "--date", "2026-11-27", "--symbols", "AAA",
+            "--root", root2.as_posix(), env=env, sleep_sec=None,
+        )
+        assert r2.returncode == 0, r2.stderr + r2.stdout
+        assert not (root2 / ".stub_sleep").exists()
 
     def test_sleep_between_units_and_validation(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()

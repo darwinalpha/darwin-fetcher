@@ -55,7 +55,7 @@
 ```cron
 #5 0 * * * cd /opt/darwin && scripts/utils/rotate_logs.sh >> run/cron/rotate.log 2>&1
 #30 2 * * * cd /opt/darwin && scripts/utils/repair_fetch.sh --apply >> run/cron/repair.log 2>&1
-#10 3 * * 6 cd /opt/darwin && scripts/fetch_batch.sh --cat meta >> run/cron/fetch_meta.log 2>&1
+#10 3 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --cat meta --limit 300 --date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --no-skip-non-trading-day >> run/cron/fetch_meta.log 2>&1
 #0 1 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_hist_5m --last-month --limit 300 >> run/cron/fetch_hist_5m.log 2>&1
 #30 10 * * * cd /opt/darwin && scripts/fetch_batch.sh --cat hist --last-month --limit 300 >> run/cron/fetch_hist.log 2>&1
 #45 8 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_index_global_single,gold_daily --date "$(date -d yesterday +\%F)" >> run/cron/fetch_global_gold.log 2>&1
@@ -73,7 +73,7 @@
 |---|---|---|
 | 00:05 | `rotate_logs.sh` | 日志轮转（维护行未变） |
 | 02:30 | `repair_fetch.sh --apply` | 对账补 backfill / 重放预算内 `fail.`（维护行未变） |
-| 周六 03:10 | `--cat meta` | 仅 finzdata 的 2 个启用 meta 类型 |
+| **周一~周五 03:10** | `--cat meta --limit 300 --date 上月1日 --no-skip-non-trading-day` | finzdata 的 2 个启用 meta 类型；每月换目录、月内每天推进 300/type，interval=2 控速 |
 | 01:00 | `--types stock_hist_5m --last-month --limit 300` | baostock 分钟线，`enabled:false` 靠显式点名 |
 | **10:30**（原 02:30） | `--cat hist --last-month --limit 300`（原 `--limit 50`） | 10:00 后美股数据就绪；覆盖 28 个启用 hist 类型，含 tickflow `stock_us_hist`、不含 yfinance |
 | 08:45 | `--types stock_index_global_single,gold_daily`（取昨天） | ftshare 全球指数 + tushare 上海金 |
@@ -110,3 +110,11 @@
 
 - **`tushare/stock_index_basic_daily` exit=1**：`index_dailybasic` 的 `kwargs` 为空导致无参调用（该接口要求 `trade_date` 或 `ts_code`），补为 `{"trade_date": "{date_c}"}`；新增回归测试 `test_tushare_index_dailybasic_renders_trade_date`。
 - **`zzshare/stock_finance_pit_daily`、`stock_plate_rank_daily` 的 `config_skip=2`**：需要 `--finance-table` / `--plate-type`，batch 无法供给，改为 `enabled: false`、仅经 `fetch_wrapper.sh` 显式带参运行。配置契约测试 `test_every_enabled_type_is_batch_expandable` 收紧为禁止 enabled 类型含未供给的 `cli_args`（取消 `MANUAL_ONLY_TYPES` 白名单豁免），`--cat` 不再产生 `config_skip`；`docs/batch-guide*.md` §4 同步。
+
+## 补充：节流归属回归 python 与 finzdata 配额（2026-12-27）
+
+- **修复的 bug**：`rate_limit.interval` 在 `--cat` 行静默失效。shell 原先把 interval 预解析到 `type_interval.tsv`，但输入只含显式 `--types`；`--cat meta` / `--cat hist` 不带 `--types`，得到空表、实际 0 间隔，导致 finzdata 单 key 每日 1000 次配额有被 11,220 次 meta 请求打爆的风险。
+- **两层节流（python 侧，互不叠加）**：
+  - `rate_limit.interval`（秒）：同一 source **两个抓取单元之间**的间隔，`fetcher.run_fetch` 按上次 collect 结束时间计时；常驻 worker 精确控间隔，单次调用与 `--no-worker` 同样受控；`--sleep SEC` 显式覆盖（`0` 关闭），链路 batch → wrapper → python CLI / worker payload 第 14 字段。
+  - `rate_limit.page_interval`（秒，默认 0）：**一个单元内分页调用之间**的间隔，映射到 `RateLimitPolicy.interval_ms`，默认关闭、按需给特定源配置。
+- **finzdata 与 cron**：`finzdata.json` `interval` 0 → 2；meta 行改为周一~周五 03:10，`--limit 300 --date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --no-skip-non-trading-day`。每月切换「上月 1 日」目录、月内渐进抓满（每 type 5610 个 ÷ 300 ≈ 19 个工作日）；每 type 每天 600 次，与周六 hist 的 600 次错开，单 key 1000 次/日留 400 次给 `repair_fetch` 重放。详见 `docs/HANDOFF.md` §30、`docs/batch-guide.cn.md` §6。
