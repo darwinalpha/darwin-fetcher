@@ -3977,3 +3977,10 @@ or directory`。
 - `YfinanceAdapter.ensure_ready` 在 `vpn` 为真时读环境变量 `VPN_PROXY_URL`（裸 `host:port` 补 `socks5://`，显式协议原样保留），写入 `yf.config.network.proxy`；因 curl_cffi 忽略 `HTTP_PROXY/HTTPS_PROXY`，这是 yfinance 保留 TLS 指纹伪装的唯一有效入口。缺 URL 或 SDK 无 config 时告警继续，日志不打印代理 URL。
 - 生产 `VPN_PROXY_URL` 由宿主机 `.env` 经 cron `BASH_ENV` 注入，无需改动 `build_run.sh` / Dockerfile / crontab；作用范围仅限 yfinance，不影响国内源与 webhook。
 - 单测新增 4 例（`tests/unit/test_adapter_yfinance.py`）：开关关闭、裸地址补协议、显式协议保留、缺 URL 告警不中断。
+
+## 33. 通知消息可读性改进（2026-12-27）
+
+- **命令行参数入消息**：4 个 batch 脚本在 `STARTED_AT` 旁导出 `DFX_NOTIFY_ARGS="$*"`；`dfx::notify::send_result` 将其拼到 `counter.script` 后，首行变为
+  `[OK] completed fetch_batch.sh --cat daily,single --date 2026-12-25 · ...`，可直接区分 11 条 cron 行，无需手填标签。
+- **去掉 `dsh::notify:` 前缀**：`dfx::notify::wecom_transport` 构造 JSON 时用 `gsub("dsh::notify: "; "")` 剥除 darwin-shell 的通用前缀，保留 `[OK]/[FAIL]/[STOP]` 与 `Status:/Duration:/Exit code:` 标签。
+- **通知日志进 cron stderr**：`send_result` 不再把 `dsh::notify::from_result` 的 stdout/stderr 丢进 `/dev/null`，发送成功/失败原因直接出现在 `run/cron/fetch_*.log`，不必再翻 `run/logs/fetch-batch.log`。

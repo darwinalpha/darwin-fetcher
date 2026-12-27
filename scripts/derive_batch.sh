@@ -38,6 +38,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
 STARTED_AT="$(date +%s)"; export STARTED_AT
+DFX_NOTIFY_ARGS="$*"; export DFX_NOTIFY_ARGS
 # shellcheck source=lib/worker.sh
 . "$SCRIPT_DIR/lib/worker.sh"
 # shellcheck source=lib/stats.sh

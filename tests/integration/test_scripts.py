@@ -2248,6 +2248,7 @@ class TestBatchNotify:
                 "--date", "2026-11-27", "--notify", "--root", root.as_posix(), env=e)
         assert r.returncode == 0, r.stderr
         assert "SUMMARY total=" in r.stderr
+        assert "notify: WeCom curl failed" in r.stderr
 
     def _payload_curl(self, tmp_path: Path) -> Path:
         stub = tmp_path / "payload_curl.sh"
@@ -2276,7 +2277,9 @@ class TestBatchNotify:
         assert "Status: success" in content
         assert "Duration: " in content and "s" in content
         assert "Exit code: 0" in content
-        assert "fetch_batch.sh" in content
+        assert "fetch_batch.sh --source baostock --types stock_daily" in content
+        assert "dsh::notify:" not in content
+        assert "notify: WeCom message sent" in r.stderr
 
     def test_notify_failure_reports_error_event_and_keeps_exit_code(self, tmp_path, stub_bin, env):
         root = tmp_path / "root"; root.mkdir()
@@ -2397,6 +2400,7 @@ class TestNotifyLib:
             'dfx::stats::record_only 4 3 0 0 1 0; '
             'STARTED_AT=$(( $(date +%s) - 42 )); '
             'DFX_NOTIFY_SCRIPT="fetch_batch.sh"; '
+            'DFX_NOTIFY_ARGS="--cat daily,single --date 2026-12-25"; '
             'dfx::notify::send_result "" 1 "$STARTED_AT"', e,
         )
         assert r.returncode == 0, r.stderr
@@ -2405,7 +2409,9 @@ class TestNotifyLib:
         assert "Status: partial" in content
         assert re.search(r"Duration: 4[23]s", content), content
         assert "Exit code: 1" in content
-        assert "fetch_batch.sh" in content
+        assert "fetch_batch.sh --cat daily,single --date 2026-12-25" in content
+        assert "dsh::notify:" not in content
+        assert "notify: WeCom message sent" in r.stderr
 
     def test_send_result_interrupt_without_prior_result(self, tmp_path, env):
         e = dict(env)

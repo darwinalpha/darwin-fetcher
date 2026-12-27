@@ -24,9 +24,9 @@
 # 使用：crontab -e 后粘贴，按需修改路径与时刻。% 在 crontab 中必须转义为 \%
 # 所有抓取命令均走 scripts/fetch_batch.sh；维护脚本在 scripts/utils/ 下。
 #   - 所有抓取行带 --notify：结束后经 WX_ROBOT_KEY 向企业微信推送本次统计
-#     （事件 done/error/interrupt、脚本名、状态 success/partial/failed/skipped/empty/
-#     interrupted、耗时、退出码、total/done/empty/skip/fail/other）；
-#     通知为 best-effort，发送失败不改退出码。
+#     （事件 done/error/interrupt、脚本名+完整命令行参数、状态 success/partial/
+#     failed/skipped/empty/interrupted、耗时、退出码、total/done/empty/skip/fail/other）；
+#     发送成功/失败原因均写入 stderr（cron 日志可见），但不改退出码。
 #
 # ---------- 维护（每日 / 每周） ----------
 # 00:05 日志轮转：昨日 *.log 移到 run/logs/old/<date>/，目录已存在则跳过

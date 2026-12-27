@@ -35,8 +35,10 @@ dfx::notify::wecom_transport() {
     dfx::log::error "notify: jq unavailable; cannot build WeCom payload"
     return 0
   }
+  # Strip darwin-shell's generic "dsh::notify: " prefix from every rendered line;
+  # the message already carries [OK]/[FAIL]/[STOP] and its own labels.
   payload="$(printf '%s' "$message" | "$jq_bin" -Rs \
-    '{msgtype:"text",text:{content:(sub("\n$";""))}}')" || {
+    '{msgtype:"text",text:{content:(sub("\n$";"") | gsub("dsh::notify: "; ""))}}')" || {
     dfx::log::error "notify: failed to build WeCom payload"
     return 0
   }
@@ -159,12 +161,18 @@ dfx::notify::send_result() {
   local status
   status="$(dfx::notify::derive_status "$event" "$result_name")"
 
-  _dfx_notify_result[counter.script]="${DFX_NOTIFY_SCRIPT:-$(basename "$0")}"
+  local label="${DFX_NOTIFY_SCRIPT:-$(basename "$0")}"
+  if [ -n "${DFX_NOTIFY_ARGS:-}" ]; then
+    label="$label $DFX_NOTIFY_ARGS"
+  fi
+  _dfx_notify_result[counter.script]="$label"
   _dfx_notify_result[counter.status]="$status"
   _dfx_notify_result[counter.duration]="$duration"
   _dfx_notify_result[counter.exit_code]="$exit_code"
 
-  dsh::notify::from_result "$result_name" --event "$event" --transport wecom >/dev/null 2>&1 || \
+  # Do not silence dsh::notify: transport success/failure lines go to stderr so
+  # cron logs (>> run/cron/fetch_*.log 2>&1) show why a notification failed.
+  dsh::notify::from_result "$result_name" --event "$event" --transport wecom || \
     dfx::log::error "notify: failed to send WeCom result ($event/$status)"
   return 0
 }
