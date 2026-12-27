@@ -2,7 +2,9 @@
 
 yfinance has no API key or login step. ``ensure_ready`` only imports the SDK
 and optionally keeps a caller-supplied ``session``; the adapter never reads
-credentials from the environment or from config files.
+credentials from the environment or from config files. When
+``adapter.yfinance.vpn`` is enabled, ``VPN_PROXY_URL`` is applied to
+``yf.config.network.proxy`` (curl_cffi ignores HTTP_PROXY/HTTPS_PROXY env vars).
 
 The SDK returns complete datasets for a request, so the default pagination mode
 is ``NONE``. Callers can opt into framework chunking with
@@ -11,6 +13,8 @@ is ``NONE``. Callers can opt into framework chunking with
 ``start`` / ``end`` parameters.
 """
 
+import logging
+import os
 from typing import Any, Dict, Optional
 
 import pandas as pd
@@ -24,10 +28,24 @@ from darwin_collector import (
 )
 from darwin_collector.adapters import BaseAdapter
 
+from .. import config
 from ..dates import date_window_kwargs
 from ._util import clean_kwargs
 
 __all__ = ["YfinanceAdapter"]
+
+logger = logging.getLogger(__name__)
+
+
+def _vpn_proxy_url() -> Optional[str]:
+    """Normalize ``VPN_PROXY_URL``; bare ``host:port`` defaults to SOCKS5."""
+    raw = os.environ.get("VPN_PROXY_URL", "").strip()
+    if not raw:
+        return None
+    if "://" in raw:
+        return raw
+    return "socks5://" + raw
+
 
 # Ticker methods / properties that return a DataFrame, Series, dict or list.
 # ``get_*`` aliases are accepted and normalized to the bare name.
@@ -124,8 +142,29 @@ class YfinanceAdapter(BaseAdapter):
         self._sdk = yf
         self._credentials = data
         self._session = data.get("session")
+        if config.setting("adapter.yfinance.vpn", False):
+            self._apply_vpn(yf)
         self._initialized = True
         self._available = True
+
+    @staticmethod
+    def _apply_vpn(yf: Any) -> None:
+        """Enable VPN for yfinance's curl_cffi session without leaking the URL.
+
+        ``curl_cffi`` ignores HTTP_PROXY/HTTPS_PROXY, while yfinance applies
+        ``yf.config.network.proxy`` to every session it creates. This keeps
+        browser TLS impersonation intact and scopes VPN to yfinance only.
+        """
+        yf_config = getattr(yf, "config", None)
+        if yf_config is None:
+            logger.warning("yfinance vpn enabled but SDK config unavailable; VPN not applied")
+            return
+        url = _vpn_proxy_url()
+        if not url:
+            logger.warning("yfinance vpn enabled but VPN_PROXY_URL is unset; VPN not applied")
+            return
+        yf_config.network.proxy = url
+        logger.info("yfinance VPN enabled")
 
     def reauth(self) -> None:
         credentials = dict(self._credentials)

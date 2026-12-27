@@ -67,9 +67,12 @@ tar.gz 只读取命中的 member，不落盘解包其他文件。
 
 **yfinance** — 空 DataFrame 是正常结果而非异常；反向日期分页要用
 `options={"date_field": "Date"}`（yfinance 的日期列名是大写 `Date`）。
-当前生产环境无 VPN 无法访问 Yahoo：`enabled: false` 同时设在 source 级与全部 6 个
-type 上，通配 `--cat` 不会触发，待 VPN 就绪后再逐项激活（显式 `--source yfinance
---types <type>` 仍可单点唤醒）。
+`adapter.yfinance.vpn` 控制是否走 VPN：为 `true` 时 `ensure_ready` 读取环境变量
+`VPN_PROXY_URL`（裸 `host:port` 自动补 `socks5://`，已有协议则原样保留）并设到
+`yf.config.network.proxy`，使 curl_cffi 会话走代理且保留 TLS 指纹伪装；未设
+`VPN_PROXY_URL` 只告警不中断，也不影响其他源与企业微信 webhook。
+`enabled: false` 同时设在 source 级与全部 6 个 type 上，通配 `--cat` 不会触发，
+待 VPN 验证通过后再逐项激活（显式 `--source yfinance --types <type>` 仍可单点唤醒）。
 
 **massive** — 直接用标准库 `urllib` 调 REST，无 SDK 依赖（所以无 extra）。一次
 `collect_once` = 一次 HTTP 请求，`next_url` / `count` / `request_id` 放在 `DataFrame.attrs`

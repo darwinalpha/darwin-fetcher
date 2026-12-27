@@ -21,6 +21,7 @@ from darwin_collector import (
     AdapterNetworkError,
     AdapterRateLimitError,
 )
+from darwin_fetcher import config
 from darwin_fetcher.adapters.yfinance import YfinanceAdapter
 
 
@@ -69,12 +70,21 @@ fake_download.calls = []
 fake_download.error = None
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _load_config():
+    config.load_config()
+
+
 def inject_fake_sdk(monkeypatch):
     FakeTicker.instances = []
     FakeTicker.error = None
     fake_download.calls = []
     fake_download.error = None
-    module = SimpleNamespace(Ticker=FakeTicker, download=fake_download)
+    module = SimpleNamespace(
+        Ticker=FakeTicker,
+        download=fake_download,
+        config=SimpleNamespace(network=SimpleNamespace(proxy=None)),
+    )
     monkeypatch.setitem(sys.modules, "yfinance", module)
     return module
 
@@ -113,6 +123,57 @@ def test_session_from_credentials_is_reused(monkeypatch):
     adapter.close()
     assert adapter._sdk is None
     assert adapter._session is None
+
+
+# ----------------------------------------------------------------------
+# VPN (adapter.yfinance.vpn + VPN_PROXY_URL)
+# ----------------------------------------------------------------------
+
+
+def test_vpn_disabled_leaves_proxy_unset(monkeypatch):
+    module = inject_fake_sdk(monkeypatch)
+    monkeypatch.setattr(config, "setting", lambda path, default=None: False)
+    monkeypatch.setenv("VPN_PROXY_URL", "10.188.188.105:12450")
+
+    adapter = YfinanceAdapter()
+    adapter.ensure_ready()
+
+    assert module.config.network.proxy is None
+
+
+def test_vpn_bare_host_port_defaults_to_socks5(monkeypatch):
+    module = inject_fake_sdk(monkeypatch)
+    monkeypatch.setenv("VPN_PROXY_URL", "10.188.188.105:12450")
+
+    adapter = YfinanceAdapter()
+    adapter.ensure_ready()
+
+    assert module.config.network.proxy == "socks5://10.188.188.105:12450"
+    assert config.setting("adapter.yfinance.vpn", False) is True
+
+
+def test_vpn_preserves_explicit_scheme(monkeypatch):
+    module = inject_fake_sdk(monkeypatch)
+    monkeypatch.setenv("VPN_PROXY_URL", "http://10.188.188.105:12450")
+
+    adapter = YfinanceAdapter()
+    adapter.ensure_ready()
+
+    assert module.config.network.proxy == "http://10.188.188.105:12450"
+
+
+def test_vpn_enabled_without_url_warns_and_continues(monkeypatch, caplog):
+    module = inject_fake_sdk(monkeypatch)
+    monkeypatch.delenv("VPN_PROXY_URL", raising=False)
+
+    adapter = YfinanceAdapter()
+    with caplog.at_level("WARNING"):
+        adapter.ensure_ready()
+
+    assert adapter.is_available()
+    assert module.config.network.proxy is None
+    assert "VPN_PROXY_URL" in caplog.text
+    assert "10.188.188.105" not in caplog.text
 
 
 # ----------------------------------------------------------------------

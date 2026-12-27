@@ -2,6 +2,7 @@
   "mount": "adapter.yfinance",
   "import": ["../adapter.json"],
   "enabled": false,
+  "vpn": true,
   "auth": {
     "type": "none",
     "required": false,

@@ -3970,3 +3970,10 @@ or directory`。
   新增 `derive_status`、成功/失败端到端 payload（`[OK]`/`[FAIL]`、状态、耗时、
   退出码、脚本名）、`interrupt` 无前置 RESULT 共 5 个用例；duration 断言允许 ±1s
   跨秒容差。
+
+## 32. yfinance VPN 开关（2026-12-27）
+
+- `adapters/yfinance.json` 顶层增 `"vpn": true`，由 `config.setting("adapter.yfinance.vpn", False)` 读取。
+- `YfinanceAdapter.ensure_ready` 在 `vpn` 为真时读环境变量 `VPN_PROXY_URL`（裸 `host:port` 补 `socks5://`，显式协议原样保留），写入 `yf.config.network.proxy`；因 curl_cffi 忽略 `HTTP_PROXY/HTTPS_PROXY`，这是 yfinance 保留 TLS 指纹伪装的唯一有效入口。缺 URL 或 SDK 无 config 时告警继续，日志不打印代理 URL。
+- 生产 `VPN_PROXY_URL` 由宿主机 `.env` 经 cron `BASH_ENV` 注入，无需改动 `build_run.sh` / Dockerfile / crontab；作用范围仅限 yfinance，不影响国内源与 webhook。
+- 单测新增 4 例（`tests/unit/test_adapter_yfinance.py`）：开关关闭、裸地址补协议、显式协议保留、缺 URL 告警不中断。
