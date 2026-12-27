@@ -39,7 +39,8 @@
       },
       "stock_plate_rank_daily": {
         "merge": "${this.fetch.defaults.daily}",
-        "help": "Hot-plate ranking for one date (one plate_type per run; cli --plate-type, e.g. 17=题材)",
+        "help": "Hot-plate ranking for one date (one plate_type per run; cli --plate-type, e.g. 17=题材). Batch executor cannot supply --plate-type; run via fetch_wrapper.sh with explicit args",
+        "enabled": false,
         "method": "plates_rank",
         "cli_args": ["date", "plate_type"],
         "kwargs": {
@@ -71,7 +72,8 @@
       },
       "stock_finance_pit_daily": {
         "merge": "${this.fetch.defaults.daily}",
-        "help": "Point-in-time financials for one trading date (cli --finance-table income|balance|cash_flow|indicator)",
+        "help": "Point-in-time financials for one trading date (cli --finance-table income|balance|cash_flow|indicator). Batch executor cannot supply --finance-table; run via fetch_wrapper.sh with explicit args",
+        "enabled": false,
         "method": "finance_pit",
         "cli_args": ["date", "finance_table"],
         "kwargs": {

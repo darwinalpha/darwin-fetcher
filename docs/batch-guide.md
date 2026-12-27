@@ -107,19 +107,19 @@ explicit args) and counts them as `config_skips` in the BATCH line and
 `config_skip=N` in the SUMMARY. This prevents such types from silently
 entering the batch and failing unit by unit with exit 2 at the wrapper tier.
 
-Types currently manual-only (registered in the config contract test
-`MANUAL_ONLY_TYPES`):
+Manual-only enum types are `enabled: false` (`enabled` = participates in
+`--cat` wildcard), so they never produce `config_skip` under `--cat`:
 
-- enum-parameter types (`zzshare` board/plate/finance-table feeds and
+- enum-parameter types (`zzshare/stock_plate_rank_daily`,
+  `stock_finance_pit_daily`, `stock_ths_*_meta` and
   `ftshare/stock_em_board_members_meta`): batch expansion cannot pick the
-  required enum value;
-- types whose `cli_args` include an enum or item argument that is not part
-  of the supply sets above are reported as `config_skips` instead of being
-  expanded.
+  required `--plate-type` / `--finance-table` / `--board-kind` /
+  `--board-code` value; run them via `fetch_wrapper.sh` with explicit args.
 
-New configs whose `cli_args` exceed the supply sets above are caught by a
-unit test (tests/unit/test_config.py): either adjust the config or register
-the type as manual-only explicitly.
+New configs whose `cli_args` exceed the supply sets above are caught by the
+config contract test `test_every_enabled_type_is_batch_expandable`
+(tests/unit/test_config.py): set `enabled: false` or adjust the config; no
+allowlist exemption for enabled types.
 
 ## 5. Wrapper checkpoint decisions and writes (D19 contract)
 

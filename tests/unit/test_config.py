@@ -384,22 +384,17 @@ def test_dump_config_export_honours_env():
     )
 
 
-# Types that can only be run via fetch_wrapper.sh with explicit args: batch
-# expansion has no shape that supplies their full cli_args. Every entry here
-# must be a conscious decision, documented in docs/batch-guide.cn.md.
+# Types that can only be run via fetch_wrapper.sh with explicit args. Since
+# 2026-12-26 such types are simply enabled: false (enabled means "participates
+# in --cat wildcard"), so no allowlist exception is needed for batch expansion
+# and the contract below requires every enabled type to be batch-expandable.
+# Keep this set only to assert that any future manual-only entry is disabled.
 MANUAL_ONLY_TYPES = frozenset({
-    # (loop types whose cli_args=[date, symbol] are batch-expandable: the
-    # outer loop supplies --date and each item supplies --symbol. They are
-    # intentionally NOT here -- see BATCH_SUPPLIED_ARGS[True].)
-    # zzshare enum-parameter types: one run per enum value (plate_type /
-    # finance_table / board_kind / board_code); batch expansion cannot pick
-    # the value, so these are invoked manually with the explicit flag.
-    ("zzshare", "stock_plate_rank_daily"),
-    ("zzshare", "stock_finance_pit_daily"),
-    # Board meta / member types are enabled=false (ad95176); they are not in
-    # this allowlist because the contract requires every entry to be enabled.
-    # They remain runnable via fetch_wrapper.sh with explicit --board-kind /
-    # --board-code, or by later adding a live-universe loop provider.
+    # zzshare enum-parameter types (stock_plate_rank_daily,
+    # stock_finance_pit_daily, stock_ths_boards_meta,
+    # stock_ths_board_members_meta) and ftshare/stock_em_board_members_meta
+    # are all enabled: false; run via fetch_wrapper.sh / darwin-fetch with
+    # explicit --plate-type / --finance-table / --board-kind / --board-code.
 })
 
 # What batch expansion can supply for each expansion shape.
@@ -413,11 +408,11 @@ BATCH_SUPPLIED_ARGS = {
 }
 
 
-def test_every_enabled_type_is_batch_expandable_or_manual_only():
-    """Config contract: a type's cli_args must be fully supplyable by one of
-    the two batch expansion shapes, or the type must be explicitly listed in
-    MANUAL_ONLY_TYPES. Guards against configs that silently expand into units
-    which can only fail at the wrapper tier (exit 2)."""
+def test_every_enabled_type_is_batch_expandable():
+    """Config contract: every enabled type's cli_args must be fully supplyable
+    by one of the two batch expansion shapes. Manual-only enum types must set
+    enabled: false rather than being exempted via an allowlist, otherwise every
+    --cat run emits SKIP-TYPE and config_skip>0."""
     config.load_config()
     problems = []
     for source in config.sources():
@@ -428,26 +423,26 @@ def test_every_enabled_type_is_batch_expandable_or_manual_only():
             supplied = BATCH_SUPPLIED_ARGS[bool(cfg.get("loop"))]
             cli_args = cfg.get("cli_args") or []
             unsatisfied = [a for a in cli_args if a not in supplied]
-            if unsatisfied and (source, ftype) not in MANUAL_ONLY_TYPES:
+            if unsatisfied:
                 problems.append(
                     f"{source}/{ftype}: cli_args={cli_args} "
                     f"unsatisfied={unsatisfied} (loop={bool(cfg.get('loop'))})"
                 )
     assert not problems, (
         "enabled types whose cli_args batch expansion cannot supply "
-        "(add to MANUAL_ONLY_TYPES only as a documented decision):\n"
+        "(set enabled: false and run via fetch_wrapper.sh with explicit args):\n"
         + "\n".join(problems)
     )
 
 
-def test_manual_only_types_exist_and_are_unsatisfiable():
-    """The allowlist must stay honest: every entry exists, is enabled, and
-    really cannot be supplied by batch expansion (no stale exceptions)."""
+def test_manual_only_types_exist_are_disabled_and_unsatisfiable():
+    """The manual-only allowlist must stay honest: every entry exists, is
+    disabled from --cat, and really cannot be supplied by batch expansion."""
     config.load_config()
     for source, ftype in MANUAL_ONLY_TYPES:
         cfg = config.type_config(source, ftype)
         assert cfg, f"MANUAL_ONLY_TYPES entry {source}/{ftype} does not exist"
-        assert cfg.get("enabled", True), f"{source}/{ftype} is disabled; remove from allowlist"
+        assert not cfg.get("enabled", True), f"{source}/{ftype} must be enabled: false"
         supplied = BATCH_SUPPLIED_ARGS[bool(cfg.get("loop"))]
         cli_args = cfg.get("cli_args") or []
         unsatisfied = [a for a in cli_args if a not in supplied]
@@ -693,3 +688,19 @@ def test_every_matrix_exchange_is_a_known_calendar():
     assert str(tz) == "America/New_York"
     # Christmas 2026 is an NYSE (and therefore COMEX) full holiday.
     assert not is_trading_day("20261225", "NYSE")
+
+
+def test_tushare_index_dailybasic_renders_trade_date():
+    """index_dailybasic requires trade_date or ts_code; an empty kwargs sends
+    no arguments and fails with exit 1 (AdapterDataError)."""
+    from darwin_fetcher.request import build_request
+
+    tc = config.type_config("tushare", "stock_index_basic_daily")
+    req = build_request(
+        source="tushare",
+        type_config=tc,
+        cli_args={"date": "2026-12-16"},
+        fetch_type="stock_index_basic_daily",
+    )
+    assert req.method == "index_dailybasic"
+    assert req.params.get("trade_date") == "20261216"

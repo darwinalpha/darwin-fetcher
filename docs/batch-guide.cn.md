@@ -107,19 +107,21 @@ supply it`（指引经 `fetch_wrapper.sh` 显式传参运行），并在 BATCH �
 SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型静默
 进入批量、到 wrapper 才逐单元 exit 2。
 
-当前已知只能手工运行的类型（配置契约测试 `MANUAL_ONLY_TYPES` 登记）：
+只能手工运行的枚举参数类型一律配 `enabled: false`（`enabled` = 是否参与 `--cat`
+通配），因此不会在 `--cat` 里产生 `config_skip`：
 
 - `zzshare/stock_plate_rank_daily`、`stock_finance_pit_daily`、
   `stock_ths_boards_meta`、`stock_ths_board_members_meta`、
-  `ftshare/stock_em_board_members_meta`：需要枚举参数（`--plate-type` /
-  `--finance-table` / `--board-kind` / `--board-code`），批量展开无法替调用方取值。
+  `ftshare/stock_em_board_members_meta`：需要 `--plate-type` /
+  `--finance-table` / `--board-kind` / `--board-code`，批量展开无法替调用方取值。
 
 枚举类类型的日常跑法是外层 for 循环逐值调 `fetch_wrapper.sh`；注意 wrapper 只透传
 `--symbol/--start-date/--end-date/--date`，`--board-code` 这类参数要走
 `darwin-fetch` 直跑（或扩展 wrapper 的透传白名单），否则无法写断点。
 
-新增配置时若 `cli_args` 超出上述供给集，单元测试会拦截（tests/unit/test_config.py），
-需显式登记为手工类型或调整配置。
+新增配置时若 `cli_args` 超出上述供给集，配置契约测试
+`test_every_enabled_type_is_batch_expandable`（tests/unit/test_config.py）会拦截：
+必须设 `enabled: false` 或调整配置，不再允许通过白名单豁免 enabled 类型。
 
 ## 5. wrapper 的断点判定与写入（D19 契约的实现）
 

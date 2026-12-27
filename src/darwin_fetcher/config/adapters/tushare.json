@@ -151,7 +151,9 @@
         "merge": "${this.fetch.defaults.daily}",
         "help": "CN key-index fundamentals for one date",
         "method": "index_dailybasic",
-        "kwargs": {}
+        "kwargs": {
+          "trade_date": "{date_c}"
+        }
       },
       "stock_index_basic_hist": {
         "merge": "${this.fetch.defaults.hist}",

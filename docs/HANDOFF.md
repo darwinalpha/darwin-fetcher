@@ -3898,3 +3898,14 @@ or directory`。
   `--cat daily,single` 不再包含 snapshot/global/gold/US/HK/yfinance，
   `--cat hist` 含 tickflow/stock_us_hist 且不含 yfinance；纯 `--types` 行
   仍能唤醒对应 disabled 类型；单测全绿。
+- **生产日志复查补充（2026-12-26 16:50 `--cat daily,single --date 2026-12-16 --test /tmp/cron`）**：
+  - `tushare/stock_index_basic_daily` exit=1 根因是 `index_dailybasic` 的
+    `kwargs: {}` 导致无参调用（该接口要求 `trade_date` 或 `ts_code`），
+    补为 `{"trade_date": "{date_c}"}`；新增回归测试
+    `test_tushare_index_dailybasic_renders_trade_date`。
+  - `zzshare/stock_finance_pit_daily`、`stock_plate_rank_daily` 因
+    `--finance-table` / `--plate-type` 无法由 batch 供给而连续 `config_skip=2`；
+    按新语义翻 `enabled: false`，仅经 `fetch_wrapper.sh` 显式带参运行。
+    契约测试 `test_every_enabled_type_is_batch_expandable` 收紧为**禁止
+    enabled 类型含未供给的 cli_args**（移除 `MANUAL_ONLY_TYPES` 白名单豁免）；
+    同步更新 `docs/batch-guide*.md` §4。
