@@ -3026,7 +3026,8 @@ worker 额外一条：handler 自身抛异常（非 SDK 错误）→ 服务器�
 （默认 3 → 共 4 次尝试，即 1 首发 + 3 重试）。
 
 **4. 重试可观测**：`CollectResult.attempts` 写进 `fetch_params` → manifest
-`params.attempts`，并打 `ATTEMPTS <src>/<type>: n (max_retries=...)` 日志。
+`params.attempts`，并打 `ATTEMPTS <src>/<type>: n (max_retries=...)` 日志
+（§34 起 `attempts=1` 为 DEBUG，`attempts>1` 为 INFO）。
 看到 `fail.` 时能区分"一次就失败"和"退避重试 N 次都失败"。
 
 **5. worker 退出时清理会话**：`worker_server` 新增通用 `--on-exit module:function`
@@ -3076,7 +3077,8 @@ worker 额外一条：handler 自身抛异常（非 SDK 错误）→ 服务器�
 （默认 3 → 共 4 次尝试，即 1 首发 + 3 重试）。
 
 **4. 重试可观测**：`CollectResult.attempts` 写进 `fetch_params` → manifest
-`params.attempts`，并打 `ATTEMPTS <src>/<type>: n (max_retries=...)` 日志。
+`params.attempts`，并打 `ATTEMPTS <src>/<type>: n (max_retries=...)` 日志
+（§34 起 `attempts=1` 为 DEBUG，`attempts>1` 为 INFO）。
 看到 `fail.` 时能区分"一次就失败"和"退避重试 N 次都失败"。
 
 **5. worker 退出时清理会话**：`worker_server` 新增通用 `--on-exit module:function`
@@ -3984,3 +3986,10 @@ or directory`。
   `[OK] completed fetch_batch.sh --cat daily,single --date 2026-12-25 · ...`，可直接区分 11 条 cron 行，无需手填标签。
 - **去掉 `dsh::notify:` 前缀**：`dfx::notify::wecom_transport` 构造 JSON 时用 `gsub("dsh::notify: "; "")` 剥除 darwin-shell 的通用前缀，保留 `[OK]/[FAIL]/[STOP]` 与 `Status:/Duration:/Exit code:` 标签。
 - **通知日志进 cron stderr**：`send_result` 不再把 `dsh::notify::from_result` 的 stdout/stderr 丢进 `/dev/null`，发送成功/失败原因直接出现在 `run/cron/fetch_*.log`，不必再翻 `run/logs/fetch-batch.log`。
+
+## 34. 抓取日志降噪（2026-12-27）
+
+- **保持 INFO**：`scripts/lib/done.sh` 的 `DONE <unit>: done./empty./skip.`（单元终态明细），以及 `FAIL` / `SUSPICIOUS-EMPTY` 告警与批次 `SUMMARY`。
+- **`ATTEMPTS` 分级**（`src/darwin_fetcher/fetcher.py`）：`attempts == 1` 降为 DEBUG，`attempts > 1` 仍为 INFO；一次成功的常规抓取不再打这行，真实重试仍可在默认 INFO 下看到。
+- **写盘明细降为 DEBUG**：`fetch <src>/<type>: rows=... empty=... -> <parquet>` 整行改为 DEBUG。行数/空/路径属于排查细节；单元终态由 wrapper `DONE` 覆盖，0 行结果仍由 `SUSPICIOUS-EMPTY` WARNING（含完整 params）与批次汇总告警兜底。
+- **测试**：`test_entry_point_persists_to_the_shared_log_file` 改用 `DFX_LOG_LEVEL=DEBUG` 断言共享日志文件；新增 `test_routine_fetch_details_are_debug_and_retries_stay_info` 锁定默认 INFO 静默与 `attempts>1` INFO 可见。

@@ -408,9 +408,11 @@ def run_fetch(
         # between "one clean network error" and "exhausted N attempts with
         # backoff", which is exactly what an operator needs to know before
         # deciding whether to raise the rate-limit budget or fix the request.
+        # One clean attempt is the common case, so keep it at DEBUG and only
+        # surface real retries at INFO.
         attempts = int(getattr(result, "attempts", 1) or 1)
         fetch_params["attempts"] = attempts
-        LOG.info(
+        (LOG.info if attempts > 1 else LOG.debug)(
             "ATTEMPTS %s/%s: %d (max_retries=%s)",
             source, fetch_type, attempts,
             (type_config.get("rate_limit") or {}).get("max_retries", "default"),
@@ -428,7 +430,11 @@ def run_fetch(
             source=source,
             fetch_type=fetch_type,
         )
-        LOG.info(
+        # Per-write details (row count, emptiness, target parquet path) are
+        # DEBUG: the unit's terminal state is already reported at INFO by
+        # fetch-wrapper, and a 0-row result still raises SUSPICIOUS-EMPTY at
+        # WARNING with its full params.
+        LOG.debug(
             "fetch %s/%s: rows=%d empty=%s -> %s",
             source,
             fetch_type,

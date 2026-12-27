@@ -283,15 +283,66 @@ def test_entry_point_persists_to_the_shared_log_file(
 
     shared = tmp_path / "logs" / "fetch-wrapper.log"
     monkeypatch.setenv("DFX_LOG_FILE", str(shared))
+    monkeypatch.setenv("DFX_LOG_LEVEL", "DEBUG")
 
     rc = main(["--source", "baostock", "--type", "stock_daily",
                "--date", "2026-11-27", "--root", str(tmp_path)])
     assert rc == EXIT_OK
 
     body = shared.read_text(encoding="utf-8")
-    assert "darwin_fetcher.fetcher: fetch baostock/stock_daily: rows=1" in body
+    assert "[DEBUG] darwin_fetcher.fetcher: ATTEMPTS baostock/stock_daily: 1" in body
+    assert "[DEBUG] darwin_fetcher.fetcher: fetch baostock/stock_daily: rows=1" in body
     # The machine-readable contract keeps stdout to itself.
     assert capsys.readouterr().out == ""
+
+
+def test_routine_fetch_details_are_debug_and_retries_stay_info(
+    tmp_path, offline_manager, monkeypatch
+):
+    """INFO stays quiet on clean runs but still surfaces real retries."""
+    from darwin_fetcher.share.fetch import main
+
+    monkeypatch.setenv("DFX_LOG_LEVEL", "INFO")
+
+    # 1) A clean single-attempt run writes no ATTEMPTS / parquet-path line.
+    clean_log = tmp_path / "logs" / "clean.log"
+    monkeypatch.setenv("DFX_LOG_FILE", str(clean_log))
+    clean_root = tmp_path / "clean"
+    assert main(["--source", "baostock", "--type", "stock_daily",
+                 "--date", "2026-11-27", "--root", str(clean_root)]) == EXIT_OK
+    body = clean_log.read_text(encoding="utf-8")
+    assert "ATTEMPTS" not in body
+    assert "rows=1" not in body
+    assert ".parquet" not in body
+
+    # 2) A retried collect is still visible at INFO, while the write stays DEBUG.
+    retry_log = tmp_path / "logs" / "retry.log"
+    monkeypatch.setenv("DFX_LOG_FILE", str(retry_log))
+    import darwin_collector
+    from tests.fakes.fake_adapter import FakeAdapter
+
+    class _RetryingManager:
+        def register(self, name, factory):
+            pass
+
+        def close(self):
+            pass
+
+        def collect(self, request):
+            return darwin_collector.CollectResult(
+                source="baostock",
+                method="query_daily_history_k_AStock",
+                frames=[FakeAdapter().frame],
+                attempts=3,
+            )
+
+    monkeypatch.setattr(darwin_collector, "AdapterManager", lambda: _RetryingManager())
+    retry_root = tmp_path / "retry"
+    assert main(["--source", "baostock", "--type", "stock_daily",
+                 "--date", "2026-11-27", "--root", str(retry_root)]) == EXIT_OK
+    body = retry_log.read_text(encoding="utf-8")
+    assert "[INFO] darwin_fetcher.fetcher: ATTEMPTS baostock/stock_daily: 3" in body
+    assert "rows=1" not in body
 
 
 def test_print_helpers_keep_stdout_clean(tmp_path, monkeypatch, capsys):
