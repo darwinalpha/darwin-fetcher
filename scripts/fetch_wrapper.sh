@@ -291,7 +291,9 @@ fi
 
 # ---- 3. checkpoint gate ----
 if [ "$OVERWRITE" -eq 1 ]; then
-  dfx::done::clear "$DONE_BASE" "$FILENAME"
+  if ! dfx::done::clear "$DONE_BASE" "$FILENAME"; then
+    dfx::die "${UNIT_TAG}: failed to clear checkpoints under ${DONE_BASE}" && exit 2
+  fi
 elif dfx::done::is_processed "$DONE_BASE" "$FILENAME" "$MANIFEST_ABS"; then
   dfx::log::debug "SKIP ${UNIT_TAG}: checkpoint exists"
   echo -e "WRAPPER_RESULT\t6\tprocessed\t${UNIT_TAG}"

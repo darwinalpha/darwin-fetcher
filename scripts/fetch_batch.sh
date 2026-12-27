@@ -73,8 +73,8 @@
 #                      it is fetched (default ON; see below)
 #   --no-clean         fetch only; leave cleaning to clean_batch.sh / a later
 #                      clean_consumer.sh sweep
-#   --no-prefilter     run every item even when its checkpoint is terminal
-#                      (default: skip finished symbols without spawning a wrapper)
+#   --no-prefilter     run every unit even when its done./skip. checkpoint exists
+#                      (default: skip finished date×item units without spawning a wrapper)
 #   --overwrite        clear checkpoints before each unit
 #   --notify          send WeCom notification (needs WX_ROBOT_KEY)
 #   --dry-run          pass through to the wrapper tier (implies --no-clean:
@@ -539,8 +539,63 @@ fetch_unit_handler() {  # <task_id> <task_line>
   mapfile -t items < "$items_tmp"
   rm -f "$items_tmp"
 
+  # Unified unit pre-filter over the whole date × item plane: ONE batched
+  # python resolve (date_key/filename stay python-owned) + ONE local done./
+  # skip. check. empty./fail. deliberately fall through to the wrapper so the
+  # shared cross-day 3-attempt budget is consumed there. The date loop below
+  # then needs zero python pre-filter starts.
+  local -A pending_map=() seen_dates=()
+  local -a active_dates=()
+  if [ "$PREFILTER" -eq 1 ] && [ "$OVERWRITE" -eq 0 ] && [ "${#date_specs[@]}" -gt 0 ]; then
+    local d_s item_s group_key date_col unit_rows="" date_spec_base="" filtered
+    for d_s in "${date_specs[@]}"; do
+      [ -n "$d_s" ] || continue
+      group_key="$d_s"
+      date_col="$d_s"
+      if [ "$cat" = "hist" ]; then
+        date_col=""
+        date_spec_base="$d_s"
+      fi
+      if [ "${#items[@]}" -eq 0 ]; then
+        unit_rows+="${date_col}"$'\t'$'\n'
+      else
+        for item_s in "${items[@]}"; do
+          unit_rows+="${date_col}"$'\t'"${item_s}"$'\n'
+        done
+      fi
+    done
+    if [ -n "$unit_rows" ]; then
+      filtered="$(printf '%s' "$unit_rows" | \
+        dfx::batch::pending_units "$ROOT" "$OVERWRITE" "$PREFILTER" "$src" "$ftype" "$date_spec_base")"
+      local row r_date r_item
+      while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        r_date="${row%%$'\t'*}"
+        r_item="${row#*$'\t'}"
+        # hist units have an empty date column; map them back to their range.
+        group_key="$r_date"
+        [ "$cat" = "hist" ] && group_key="$date_spec_base"
+        if [ -z "${seen_dates[$group_key]+x}" ]; then
+          seen_dates[$group_key]=1
+          active_dates+=("$group_key")
+        fi
+        if [ "${#items[@]}" -gt 0 ]; then
+          if [ -n "${pending_map[$group_key]+x}" ]; then
+            pending_map[$group_key]+=$'\n'"$r_item"
+          else
+            pending_map[$group_key]="$r_item"
+          fi
+        else
+          pending_map[$group_key]=""
+        fi
+      done <<< "$filtered"
+    fi
+  else
+    active_dates=("${date_specs[@]:-}")
+  fi
+
   local spec
-  for spec in "${date_specs[@]:-}"; do
+  for spec in "${active_dates[@]:-}"; do
     [ -n "$spec" ] || continue
     if [ "$cat" = "hist" ]; then
       unit_date_args="$spec"
@@ -587,14 +642,10 @@ fetch_unit_handler() {  # <task_id> <task_line>
         *) date_hit=1 ;;
       esac
     else
-      # B5: drop symbols whose checkpoint is already terminal so an incremental
-      # run does not spawn one wrapper per finished symbol just to get exit 6.
+      # The unified pre-filter already dropped this date's finished units.
       local -a run_items=("${items[@]}")
-      if [ "$PREFILTER" -eq 1 ]; then
-        mapfile -t run_items < <(
-          dfx::batch::pending_items "$ROOT" "$OVERWRITE" "$src" "$ftype" \
-            "$unit_date_args" "$unit_date_label" "${items[@]}"
-        )
+      if [ "$PREFILTER" -eq 1 ] && [ "$OVERWRITE" -eq 0 ]; then
+        mapfile -t run_items <<< "${pending_map[$spec]:-}"
       fi
       for item in "${run_items[@]:-}"; do
         [ -n "$item" ] || continue
@@ -742,8 +793,8 @@ for src in "${SOURCES[@]}"; do
       *) s_other=$((s_other + 1)); dfx::log::error "NO-RESULT $unit (exit=$code)" ;;
     esac
   done < "$agg"
-  # Pre-filtered (already terminal) symbols never became units, so they are
-  # reported separately instead of being folded into skip=.
+  # Pre-filtered units (done./skip. across date × item) never became wrapper
+  # calls, so they are reported separately instead of being folded into skip=.
   s_pre=0
   [ -f "$RESULTS_DIR/$src.prefilter" ] &&
     s_pre="$(awk '{sum += $1} END {print sum + 0}' "$RESULTS_DIR/$src.prefilter")"
@@ -765,7 +816,7 @@ fi
 dfx::stats::summary "" "$((DONE + EMPTY + SKIP + FAILS + OTHER))" \
   "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER" "$CONFIG_SKIPS"
 [ "$PREFILTERED" -gt 0 ] &&
-  dfx::log "PREFILTER skipped=$PREFILTERED symbol(s) with a terminal checkpoint (--no-prefilter to force)"
+  dfx::log "PREFILTER skipped=$PREFILTERED unit(s) with a done./skip. checkpoint (--no-prefilter to force)"
 FINAL_RC=0
 if [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
   FINAL_RC=1

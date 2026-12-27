@@ -3993,3 +3993,23 @@ or directory`。
 - **`ATTEMPTS` 分级**（`src/darwin_fetcher/fetcher.py`）：`attempts == 1` 降为 DEBUG，`attempts > 1` 仍为 INFO；一次成功的常规抓取不再打这行，真实重试仍可在默认 INFO 下看到。
 - **写盘明细降为 DEBUG**：`fetch <src>/<type>: rows=... empty=... -> <parquet>` 整行改为 DEBUG。行数/空/路径属于排查细节；单元终态由 wrapper `DONE` 覆盖，0 行结果仍由 `SUSPICIOUS-EMPTY` WARNING（含完整 params）与批次汇总告警兜底。
 - **测试**：`test_entry_point_persists_to_the_shared_log_file` 改用 `DFX_LOG_LEVEL=DEBUG` 断言共享日志文件；新增 `test_routine_fetch_details_are_debug_and_retries_stay_info` 锁定默认 INFO 静默与 `attempts>1` INFO 可见。
+
+## 35. 统一 unit 预过滤（2026-12-27）
+
+- **问题**：`--cat daily,single --start-date 2026-01-01 --limit 1` 中，编排层没有本地断点短路，逐日启动 `fetch_wrapper.sh` 只为了问一句「`done.` 在不在」。baostock 一轮 669 次 wrapper 调用里 656 次是 exit 6（`etf_daily` 238 + `stock_daily` 238 + `stock_adj_daily` 180），耗时约 3 分 34 秒；`--limit 1` 省的是上游请求，省不掉门禁回扫。old-fetch 曾在启动 wrapper 前直接做 `done./skip.` 存在性判断。
+- **统一模型**：无 item 行视作「1 个空 item」，hist 的 date 维是 1 个区间；任何任务行都可表示为 `units = dates × items`。编排时**每个任务行只做一次**批量路径解析与本地短路，日期循环内零预过滤 Python 冷启；`single` 两维不再拆成日期级 + symbol 级两套规则。
+- **`--resolve-paths --units-stdin`**（`src/darwin_fetcher/fetcher.py`、`config/fetcher.json`）：与 `--items-stdin` 互斥的批量模式，stdin 每行 `date<TAB>item`（item 可空、date 在 hist 区间模式下可空），**一次 Python 进程**输出 `date | item | data_rel | manifest_rel | date_key | filename | datex | date` 8 列（用 `|` 而非 TAB：空 item 时连续 TAB 会被 bash `read` 当作 IFS 空白折叠，导致后续字段错位；stdin 输入仍用 `date<TAB>item`）。路径模板仍由 Python 独占（延续 §18 决策：shell 不复制 `path_dir` / `filename`）。
+- **`dfx::batch::pending_units`**（`scripts/lib/batch.sh`，取代 `pending_items`）：整组 unit 一次批量解析、一次本地判定；**只查 `done.$filename.json` / `skip.$filename.json`**，命中即短路；**不查 `empty.` / `fail.`**，这两类仍交给 wrapper 以维持共享跨日 3 次预算。解析失败、回答行数不等或 date/item 错位时保守回退完整 unit 平面，绝不静默漏抓。
+- **统计口径**：本地短路的 unit 不计入 `total`（wrapper 次数），统一以 `prefilter=<N>` 出现在 per-source `SUMMARY`，并有全局 `PREFILTER skipped=<N> unit(s)`；`--no-prefilter` / `--overwrite` 关闭短路。`--limit`、`--max-failures`、`write_complete_marker`（按 FULL items）与每日一次 clean drain 语义不变。
+- **收益**（baostock `--limit 1`，238 交易日）：预过滤 Python 冷启从 240 次（3 daily 行 + 237 个 single 日期）降到 4 次（每任务行 1 次），656 + 3081 = 3737 个终态 unit 由本地 `stat` 短路，wrapper 仍只跑 13 次。
+- **测试**：`test_resolve_paths_units_stdin_resolves_date_item_plane`、`test_prefilter_unified_over_dates_and_symbols`、`test_prefilter_skips_done_and_skip_but_keeps_empty_and_fail`、`test_no_prefilter_and_overwrite_run_every_date`、`TestPrefilter` 全部改用真实 CLI 验证 `--units-stdin` 契约；集成测试桩同步支持 `--units-stdin`。
+
+## 36. `--overwrite` 断点清理失败导致 attempts 不重置（2026-12-28）
+
+- **症状**：`TestWrapper::test_retry_budget_caps_wrapper_and_overwrite_resets` 在 Windows/MSYS 宿主下失败：显式 `--overwrite` 后 `empty.20261127.json` 的 `attempts` 为 4（期望 1）。预算逻辑本身无误（显式 `--overwrite` 应重置为 `count_attempt`），失败来自断点没被真正删掉。
+- **根因**：`scripts/utils/dump_config.py --export` 导出 Windows 原生反斜杠路径，`dfx::done::base_path` 拼出 `C:\...\data\done\fetch/baostock/...` 混合路径；宿主 safe-delete 钩子对含反斜杠的盘符路径报 `SAFE_DELETE_INVALID_PATH: embedded drive prefix is not allowed` 并拒绝删除。而 `dfx::done::clear` 与 `dfx::done::write` 的互斥清除均用 `[ -e "$p" ] && rm -f "$p"` 且**不检查返回值**，于是旧 `empty./fail.` 记录残留，`dfx::done::write` 又从中继承 `attempts=3` 写回 4。
+- **修复**：
+  - `dfx::done::base_path` 统一把 `\` 规范化为 `/`（POSIX 上为 no-op），使所有下游断点路径都是单盘符正斜杠路径。
+  - 新增 `dfx::done::unlink`：删除前同样规范化路径，并传播 `rm -f` 失败；`dfx::done::clear` 与 `dfx::done::write` 的互斥清除改用它，不再静默吞掉删除失败。
+  - `scripts/fetch_wrapper.sh` 检查 `dfx::done::clear` 结果，失败时 `dfx::die` 并 exit 2，避免带着旧预算继续跑。
+- **测试**：新增 `TestDoneLib::test_clear_normalizes_native_windows_done_dir` 锁定原生 Windows `DFX_DONE_DIR` 下的路径规范化与清理成功；既有 `test_retry_budget_caps_wrapper_and_overwrite_resets` 恢复正常。

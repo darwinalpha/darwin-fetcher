@@ -688,57 +688,79 @@ dfx::batch::items() {
   dfx::batch::load_symbols "$ftype" "$loop" auto
 }
 
-# Drop loop items whose fetch checkpoint is already terminal (§11.24 决策 3:
-# "if item 已 done: continue"). An incremental run over a finished universe used
-# to spawn one wrapper per symbol just to have it answer exit 6 -- ~7.6s each.
+# Drop units whose done./skip. checkpoint already exists, across the WHOLE
+# date × item plane in ONE batched resolve (date-level and symbol-level short-
+# circuits unified). A finished unit must not start a wrapper just to answer
+# exit 6 -- ~7.6s each on a cold Python process.
 #
-# The date_key and filename are python-owned path facts, so one batched resolve
-# (`--resolve-paths --items-stdin`) serves the whole item list in a single
-# process; the record test itself stays in the shell tier (done./skip./empty.).
-# Any resolve failure falls back to the full list: losing work is not an option.
-# Usage: dfx::batch::pending_items <root> <overwrite 0|1> <source> <type> <date> <item...>
-dfx::batch::pending_items() {
-  # date_spec is the argv for the date dimension ("--date D" or the hist
-  # range); label is how it is spelled in paths/logs (D or S..E).
-  local root="$1" overwrite="$2" src="$3" ftype="$4" date_spec="$5" label="$6"; shift 6
-  [ "$#" -gt 0 ] || return 0
-  local -a names=("$@")
-  if [ "$overwrite" -eq 1 ]; then
-    printf '%s\n' "${names[@]}"
+# date_key and filename are python-owned path facts, so one batched resolve
+# (`--resolve-paths --units-stdin`) serves the whole plane in a single process;
+# path templates are never copied into bash (HANDOFF §18). Deliberately checks
+# ONLY done./skip.: empty./fail. still go to the wrapper, where the shared
+# cross-day 3-attempt budget is enforced. Any resolve failure falls back to
+# the full plane: losing work is not an option.
+#
+# stdin:  one `date<TAB>item` row per unit (item empty when the type has no
+#         inner dimension; date empty when $date_spec carries a hist range).
+# stdout: the surviving `date<TAB>item` rows, in input order.
+# Usage: dfx::batch::pending_units <root> <overwrite 0|1> <prefilter 0|1> \
+#            <source> <type> [date_spec_base]
+dfx::batch::pending_units() {
+  local root="$1" overwrite="$2" prefilter="$3" src="$4" ftype="$5" date_spec="${6:-}"
+  local units; units="$(cat)"
+  [ -n "$units" ] || return 0
+  local -a rows=()
+  mapfile -t rows <<< "$units"
+  if [ "$overwrite" -eq 1 ] || [ "$prefilter" -eq 0 ]; then
+    printf '%s\n' "${rows[@]}"
     return 0
   fi
   local out
-  # $DARWIN_FETCHER_BIN is a word list on purpose (it can be "uv run darwin-fetch").
-  # shellcheck disable=SC2086  # $DARWIN_FETCHER_BIN / $date_spec are word lists
-  if ! out="$(printf '%s\n' "${names[@]}" | $DARWIN_FETCHER_BIN \
+  # $DARWIN_FETCHER_BIN / $date_spec are word lists on purpose.
+  # shellcheck disable=SC2086
+  if ! out="$(printf '%s\n' "${rows[@]}" | $DARWIN_FETCHER_BIN \
         --source "$src" --type "$ftype" $date_spec --root "$root" \
-        --resolve-paths --items-stdin 2>/dev/null)"; then
-    dfx::log::warn "PREFILTER $src/$ftype@$label: resolve failed, keeping all ${#names[@]} items"
-    printf '%s\n' "${names[@]}"
+        --resolve-paths --units-stdin 2>/dev/null)"; then
+    dfx::log::warn "PREFILTER $src/$ftype: resolve failed, keeping all ${#rows[@]} units"
+    printf '%s\n' "${rows[@]}"
     return 0
   fi
-  local item drel mrel date_key filename rest hits=0 kept=0 base
-  while IFS=$'\t' read -r item drel mrel date_key filename rest; do
-    [ -n "$item" ] || continue
+  local -a out_rows=()
+  mapfile -t out_rows <<< "$out"
+  local row out_row out_date out_item drel mrel date_key filename rest
+  local hits=0 bad=0 i
+  local -a keep=()
+  for ((i = 0; i < ${#rows[@]}; i++)); do
+    row="${rows[$i]}"
+    out_row="${out_rows[$i]:-}"
+    # Pipe, not TAB: the item column may be empty and bash read collapses
+    # consecutive IFS-whitespace TABs, which would shift every later field.
+    IFS='|' read -r out_date out_item drel mrel date_key filename rest <<< "$out_row"
+    if [ -z "$date_key" ] || [ -z "$filename" ] || \
+       [ "$out_date" != "${row%%$'\t'*}" ] || [ "$out_item" != "${row#*$'\t'}" ]; then
+      bad=1
+      break
+    fi
+    local base
     base="$(dfx::done::base_path "$root" "$src" "$ftype" "$date_key")"
-    if dfx::done::is_processed_fast "$base" "$filename"; then
+    if [ -e "$base/done.$filename.json" ] || [ -e "$base/skip.$filename.json" ]; then
       hits=$((hits + 1))
       continue
     fi
-    kept=$((kept + 1))
-    printf '%s\n' "$item"
-  done <<< "$out"
-  # A resolver that answers for fewer items than it was given would silently
-  # drop work; treat that as a failure and keep the full list.
-  if [ "$((hits + kept))" -ne "${#names[@]}" ]; then
-    dfx::log::warn "PREFILTER $src/$ftype@$label: resolver answered for $((hits + kept))/${#names[@]} items, keeping all"
-    printf '%s\n' "${names[@]}"
+    keep+=("$row")
+  done
+  # A resolver that answered for fewer rows (or mismatched ones) would silently
+  # drop work; keep the whole plane instead. Emit only after validation.
+  if [ "$bad" -ne 0 ] || [ "${#out_rows[@]}" -ne "${#rows[@]}" ]; then
+    dfx::log::warn "PREFILTER $src/$ftype: resolver answered for ${#out_rows[@]}/${#rows[@]} units, keeping all"
+    printf '%s\n' "${rows[@]}"
     return 0
   fi
-  dfx::log::debug "PREFILTER $src/$ftype@$label total=${#names[@]} done=$hits pending=$kept"
+  [ "${#keep[@]}" -eq 0 ] || printf '%s\n' "${keep[@]}"
+  dfx::log::debug "PREFILTER $src/$ftype total=${#rows[@]} done=$hits pending=${#keep[@]}"
   # Per-source counter file: the group handler runs in a subshell, so the
   # summary reads these back from disk instead of shell variables.
-  if [ -n "${RESULTS_DIR:-}" ]; then
+  if [ -n "${RESULTS_DIR:-}" ] && [ "$hits" -gt 0 ]; then
     printf '%s\n' "$hits" >> "$RESULTS_DIR/$src.prefilter"
   fi
 }

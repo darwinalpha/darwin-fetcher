@@ -128,7 +128,13 @@ dfx::done::load_json() {
 # raw file stem (kept separate so callers can echo the exact record name).
 dfx::done::base_path() {
   # $1=root $2=source $3=type $4=date_key
-  printf '%s/%s/%s/%s' "$(dfx::path::join "$1" "$DFX_DONE_DIR")" "$2" "$3" "$4"
+  # dump_config.py exports native Windows paths with backslashes. Normalize to
+  # forward slashes here so every checkpoint path handed to `rm -f` is a clean
+  # single-drive path -- mixed Windows paths trip host deletion guards
+  # ("embedded drive prefix"), which otherwise silently leaves stale records.
+  local base
+  base="$(dfx::path::join "$1" "$DFX_DONE_DIR")/$2/$3/$4"
+  printf '%s' "${base//\\//}"
 }
 
 # ---- --run: replay a done record's original wrapper invocation ------------
@@ -381,6 +387,15 @@ dfx::done::is_processed_fast() {  # <base> <filename> -> 0 when terminal
   return 1
 }
 
+# Remove one checkpoint file, normalizing backslashes before calling rm.
+# Deletion failures must propagate: a stale empty./fail. record would leak its
+# cumulative attempts into the replacement record (or coexist with a new done.).
+dfx::done::unlink() {  # <path>
+  local p="${1//\\//}"
+  [ -e "$p" ] || [ -L "$p" ] || return 0
+  rm -f "$p" || return 1
+}
+
 dfx::done::clear() {
   local base="$1" filename="${2:-}" p
   if [ -n "$filename" ]; then
@@ -388,13 +403,13 @@ dfx::done::clear() {
     # units whose names share a suffix (e.g. ticker `C` deleting `done.AAC.json`).
     for p in "$base/done.$filename.json" "$base/empty.$filename.json" \
              "$base/fail.$filename.json" "$base/skip.$filename.json"; do
-      [ -e "$p" ] && rm -f "$p"
+      dfx::done::unlink "$p" || return 1
     done
     return 0
   fi
   [ -d "$base" ] || return 0
   for p in "$base"/done.*.json "$base"/empty.*.json "$base"/fail.*.json "$base"/skip.*.json; do
-    [ -e "$p" ] && rm -f "$p"
+    dfx::done::unlink "$p" || return 1
   done
   return 0
 }
@@ -642,7 +657,7 @@ dfx::done::write() {
   # which would delete sibling units sharing a suffix (e.g. `C` vs `AAC`).
   for stale in "$base/done.$filename.json" "$base/empty.$filename.json" \
                "$base/fail.$filename.json" "$base/skip.$filename.json"; do
-    [ -e "$stale" ] && rm -f "$stale"
+    dfx::done::unlink "$stale" || return 1
   done
 
   local tmp="$target.tmp.$$"
@@ -674,10 +689,10 @@ dfx::done::write() {
          cmd: (if $rebuilt == "1" then [] else ($raw_cmd | fromjson? // []) end),
          rebuilt: ($rebuilt == "1")
        }' > "$tmp" 2>/dev/null; then
-    rm -f "$tmp"
+    dfx::done::unlink "$tmp" || true
     return 1
   fi
-  mv -f "$tmp" "$target" || { rm -f "$tmp"; return 1; }
+  mv -f "$tmp" "$target" || { dfx::done::unlink "$tmp" || true; return 1; }
   printf '%s\n' "$target"
 }
 

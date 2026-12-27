@@ -232,19 +232,38 @@ def run_fetch(
         # before any auth/network work, so fetch_wrapper.sh can locate the
         # manifest and checkpoint coordinates without duplicating the path
         # templates in bash.
-        if args.get("items-stdin"):
-            # Batch helper (B5): the shell pre-filters loop items whose fetch
-            # checkpoint already exists, which needs the python-owned
-            # date_key/filename. Resolve the whole item list in ONE process --
-            # a process per item would cost more than the wrapper it saves.
-            # Output: item <TAB> data_rel <TAB> manifest_rel <TAB> date_key
-            #         <TAB> filename <TAB> datex <TAB> date
+        if args.get("items-stdin") or args.get("units-stdin"):
+            # Batch helpers for the shell pre-filter: path templates are
+            # python-owned (HANDOFF §18), so the shell resolves the whole unit
+            # plane (dates × items) in ONE process before checking done./skip.
+            # --units-stdin: stdin `date<TAB>item` -> 8 '|'-separated columns
+            #   date | item | data_rel | manifest_rel | date_key | filename
+            #   | datex | date   (pipe, not TAB: bash read collapses runs of
+            #   IFS-whitespace TAB and would shift fields when item is empty)
+            # --items-stdin: stdin `item` -> legacy 7 TAB-separated columns
+            units_mode = bool(args.get("units-stdin"))
             for raw in sys.stdin:
-                item = raw.strip()
-                if not item:
+                line = raw.rstrip("\r\n")
+                if not line.strip():
                     continue
+                if units_mode:
+                    parts = line.split("\t", 1)
+                    date_val = parts[0].strip()
+                    item_val = parts[1].strip() if len(parts) > 1 else ""
+                else:
+                    date_val = ""
+                    item_val = line.strip()
                 item_args = dict(args)
-                item_args["symbol"] = item
+                item_args.pop("items-stdin", None)
+                item_args.pop("units-stdin", None)
+                if date_val:
+                    item_args["date"] = date_val
+                    item_args.pop("start-date", None)
+                    item_args.pop("end-date", None)
+                if item_val:
+                    item_args["symbol"] = item_val
+                else:
+                    item_args.pop("symbol", None)
                 item_params = normalize_params(
                     item_args,
                     type_config=type_config,
@@ -258,19 +277,29 @@ def run_fetch(
                     outfile=args.get("outfile"),
                     manifest=args.get("manifest"),
                 )
-                print(
-                    "\t".join(
-                        [
-                            item,
-                            _rel(root, item_data),
-                            _rel(root, item_manifest),
-                            item_data.parent.name,
-                            item_data.stem,
-                            str(item_params.get("datex") or ""),
-                            str(item_params.get("date") or ""),
-                        ]
-                    )
+                columns = (
+                    [
+                        date_val,
+                        item_val,
+                        _rel(root, item_data),
+                        _rel(root, item_manifest),
+                        item_data.parent.name,
+                        item_data.stem,
+                        str(item_params.get("datex") or ""),
+                        str(item_params.get("date") or ""),
+                    ]
+                    if units_mode
+                    else [
+                        line.strip(),
+                        _rel(root, item_data),
+                        _rel(root, item_manifest),
+                        item_data.parent.name,
+                        item_data.stem,
+                        str(item_params.get("datex") or ""),
+                        str(item_params.get("date") or ""),
+                    ]
                 )
+                print("|".join(columns) if units_mode else "\t".join(columns))
             return EXIT_OK
 
         params_for_paths = normalize_params(

@@ -75,6 +75,10 @@
       "items-stdin": {
         "type": "bool",
         "help": "With --resolve-paths: read loop items from stdin (one per line) and print one TSV line per item, item first (shell batch helper)"
+      },
+      "units-stdin": {
+        "type": "bool",
+        "help": "With --resolve-paths: read date<TAB>item rows from stdin and print one TSV line per unit (shell batch pre-filter)"
       }
     },
     "other_args": {
@@ -115,6 +119,14 @@
           "resolve-paths"
         ],
         "message": "--list-types and --resolve-paths are mutually exclusive"
+      },
+      {
+        "rule": "mutually_exclusive",
+        "params": [
+          "items-stdin",
+          "units-stdin"
+        ],
+        "message": "--items-stdin and --units-stdin are mutually exclusive"
       },
       {
         "rule": "together",

@@ -394,6 +394,53 @@ def test_resolve_paths_items_stdin_resolves_each_item(tmp_path, monkeypatch, cap
     assert all(line.split("\t")[0] for line in lines)
 
 
+def test_resolve_paths_units_stdin_resolves_date_item_plane(tmp_path, monkeypatch, capsys):
+    """Unified pre-filter: one TSV line per (date, item) unit in ONE process."""
+    import io
+    import sys
+
+    monkeypatch.setenv("DFX_DATEX", "2026-12-04")
+    # single: both date and symbol vary
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO("2026-12-01\t000300.SH\n2026-12-04\t000905.SH\n")
+    )
+    args = _args(
+        tmp_path,
+        type="stock_index_single",
+        date=None,
+        symbol=None,
+        **{"resolve-paths": True, "units-stdin": True},
+    )
+    assert fetcher_module.run_fetch(args) == EXIT_OK
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert [(l.split("|")[0], l.split("|")[1]) for l in lines] == [
+        ("2026-12-01", "000300.SH"),
+        ("2026-12-04", "000905.SH"),
+    ]
+    first = lines[0].split("|")
+    # date, item, data_rel, manifest_rel, date_key, filename, datex, date
+    assert first[2] == "data/raw/baostock/stock_index_single/20261201/000300.SH.parquet"
+    assert first[4] == "20261201"
+    assert first[5] == "000300.SH"
+    assert first[7] == "2026-12-01"
+
+    # daily: date only, empty item column
+    monkeypatch.setattr(sys, "stdin", io.StringIO("2026-12-01\t\n"))
+    args = _args(
+        tmp_path,
+        type="stock_daily",
+        date=None,
+        symbol=None,
+        **{"resolve-paths": True, "units-stdin": True},
+    )
+    assert fetcher_module.run_fetch(args) == EXIT_OK
+    lines = capsys.readouterr().out.strip().splitlines()
+    first = lines[0].split("|")
+    assert first[:2] == ["2026-12-01", ""]
+    assert first[2] == "data/raw/baostock/stock_daily/20261201/20261201.parquet"
+    assert first[4:6] == ["20261201", "20261201"]
+
+
 # NOTE: the old --fetch-batch (one python process serving a date's symbols via
 # stdin/TSV) was removed in bb8036e when the resident worker took over that
 # role. `worker.py` + fetch_wrapper.sh now provide the same adapter-login reuse
