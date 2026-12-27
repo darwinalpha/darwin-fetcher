@@ -99,6 +99,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+STARTED_AT="$(date +%s)"; export STARTED_AT
 # shellcheck source=lib/batch.sh
 . "$SCRIPT_DIR/lib/batch.sh"
 # shellcheck source=lib/done.sh
@@ -764,8 +765,9 @@ dfx::stats::summary "" "$((DONE + EMPTY + SKIP + FAILS + OTHER))" \
   "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER" "$CONFIG_SKIPS"
 [ "$PREFILTERED" -gt 0 ] &&
   dfx::log "PREFILTER skipped=$PREFILTERED symbol(s) with a terminal checkpoint (--no-prefilter to force)"
-[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
+FINAL_RC=0
 if [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
-  exit 1
+  FINAL_RC=1
 fi
-exit 0
+[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result "" "$FINAL_RC" "$STARTED_AT" || true
+exit "$FINAL_RC"

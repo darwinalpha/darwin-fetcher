@@ -37,6 +37,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+STARTED_AT="$(date +%s)"; export STARTED_AT
 # shellcheck source=lib/worker.sh
 . "$SCRIPT_DIR/lib/worker.sh"
 # shellcheck source=lib/stats.sh
@@ -188,6 +189,7 @@ dfx::log "SUMMARY (derive) total=$UNITS ok=$OK skip=$SKIP fail=$FAIL"
 # derive's legacy line uses `ok=` and omits empty/other; keep the text, record
 # the same numbers under the shared dimensions for --notify.
 dfx::stats::record_only "$UNITS" "$OK" 0 "$SKIP" "$FAIL" 0
-[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
-[ "$FAIL" -gt 0 ] && exit 1
-exit 0
+FINAL_RC=0
+[ "$FAIL" -gt 0 ] && FINAL_RC=1
+[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result "" "$FINAL_RC" "$STARTED_AT" || true
+exit "$FINAL_RC"

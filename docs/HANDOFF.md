@@ -3949,3 +3949,24 @@ or directory`。
   `test_worker_sleep_field_reaches_pacing`、`test_build_request_maps_page_interval_and_keeps_resolved_rate_limit`；
   `test_sleep_is_forwarded_to_python_only_when_explicit` 取代旧 shell sleep 断言；
   `test_config` 的 rate_limit 四级回落与 finzdata interval 同步更新。
+
+## 31. cron 微信通知接线 + 事件/状态/耗时（2026-12-27）
+
+- **接线（步骤 ①）**：`cron/fetch.cron.example` 的 11 条 `fetch_batch.sh` 抓取行
+  全部加 `--notify`（`WX_ROBOT_KEY` 已由 `.env` 提供，通知 best-effort，
+  发送失败不改 batch 退出码）；维护脚本行不动。
+- **事件语义（步骤 ②）**：`dfx::notify::send_result [event] [exit_code] [started_at]
+  [result_array_name]` 从 `exit_code` 推导事件（0→done、130→interrupt、其余→error），
+  由 `dfx::notify::derive_status` 结合 `RESULT` 中的 `counter.*` 推导状态
+  （fail/other>0→partial，done>0→success，skip>0→skipped，全 0→empty；
+  interrupt→interrupted，error→failed/partial）。向 `RESULT` 注入
+  `counter.script` / `counter.status` / `counter.duration`（`<N>s`）/
+  `counter.exit_code`，经 `dsh::notify::from_result` 渲染 `[OK]/[FAIL]/[STOP]` 事件标记
+  与耗时行。4 个 batch 脚本启动时记录 `STARTED_AT`，结束时把最终 `FINAL_RC`
+  传入通知；`dfx::stats::on_signal` 明确传 `interrupt 130`，并在早期中断尚无
+  `RESULT` 时先补零计数，使中断告警不丢。
+- **测试隔离修正**：`TestNotifyLib.test_no_key_skips_without_error` 原仅 `pop`
+  `WX_ROBOT_KEY`，会被 `common.sh` 从 `.env` 自动补回；改为临时隔离 `DFX_PROJECT_DIR`。
+  新增 `derive_status`、成功/失败端到端 payload（`[OK]`/`[FAIL]`、状态、耗时、
+  退出码、脚本名）、`interrupt` 无前置 RESULT 共 5 个用例；duration 断言允许 ±1s
+  跨秒容差。

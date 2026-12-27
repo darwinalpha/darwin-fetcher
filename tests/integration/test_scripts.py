@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import date
@@ -2248,6 +2249,50 @@ class TestBatchNotify:
         assert r.returncode == 0, r.stderr
         assert "SUMMARY total=" in r.stderr
 
+    def _payload_curl(self, tmp_path: Path) -> Path:
+        stub = tmp_path / "payload_curl.sh"
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            'while [ $# -gt 0 ]; do\n'
+            '  if [ "$1" = "-d" ]; then shift; printf "%s\\n" "$1" > "' +
+            (tmp_path / "payload.json").as_posix() + '"; fi\n'
+            '  shift\n'
+            'done\n'
+            'printf \'{"errcode":0}\\n200\\n\'\n',
+            encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+        return stub
+
+    def test_notify_success_reports_event_status_and_duration(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        e = dict(env)
+        e["DARWIN_NOTIFY_CURL"] = self._payload_curl(tmp_path).as_posix()
+        e["WX_ROBOT_KEY"] = "test-key"
+        r = run(self.BATCH, "--source", "baostock", "--types", "stock_daily",
+                "--date", "2026-11-27", "--notify", "--root", root.as_posix(), env=e)
+        assert r.returncode == 0, r.stderr
+        content = json.loads((tmp_path / "payload.json").read_text(encoding="utf-8"))["text"]["content"]
+        assert "[OK]" in content
+        assert "Status: success" in content
+        assert "Duration: " in content and "s" in content
+        assert "Exit code: 0" in content
+        assert "fetch_batch.sh" in content
+
+    def test_notify_failure_reports_error_event_and_keeps_exit_code(self, tmp_path, stub_bin, env):
+        root = tmp_path / "root"; root.mkdir()
+        e = dict(env)
+        e["DARWIN_NOTIFY_CURL"] = self._payload_curl(tmp_path).as_posix()
+        e["WX_ROBOT_KEY"] = "test-key"
+        e["STUB_EXIT"] = "2"
+        r = run(self.BATCH, "--source", "baostock", "--types", "stock_daily",
+                "--date", "2026-11-27", "--notify", "--root", root.as_posix(), env=e)
+        assert r.returncode == 1, r.stderr
+        content = json.loads((tmp_path / "payload.json").read_text(encoding="utf-8"))["text"]["content"]
+        assert "[FAIL]" in content
+        assert "Status: failed" in content
+        assert "Exit code: 1" in content
+        assert "Duration: " in content
+
 
 class TestNotifyLib:
     """WeCom transport: payload, opt-out, best-effort failures."""
@@ -2281,6 +2326,8 @@ class TestNotifyLib:
 
     def test_no_key_skips_without_error(self, tmp_path, env):
         e = dict(env)
+        # Isolate .env so the project's WX_ROBOT_KEY cannot be re-loaded.
+        e["DFX_PROJECT_DIR"] = tmp_path.as_posix()
         e.pop("WX_ROBOT_KEY", None)
         stub = tmp_path / "stub_curl.sh"
         stub.write_text('#!/usr/bin/env bash\necho CALLED\n', encoding="utf-8", newline="\n")
@@ -2309,6 +2356,71 @@ class TestNotifyLib:
         assert r.returncode == 0, r.stderr
         assert "AFTER" in r.stdout
         assert "curl failed" in r.stderr
+
+    def _payload_curl(self, tmp_path: Path) -> Path:
+        stub = tmp_path / "payload_curl.sh"
+        stub.write_text(
+            '#!/usr/bin/env bash\n'
+            'while [ $# -gt 0 ]; do\n'
+            '  if [ "$1" = "-d" ]; then shift; printf "%s\\n" "$1" > "' +
+            (tmp_path / "payload.json").as_posix() + '"; fi\n'
+            '  shift\n'
+            'done\n'
+            'printf \'{"errcode":0}\\n200\\n\'\n',
+            encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+        return stub
+
+    def test_derive_status_from_event_and_counters(self, env):
+        snippet = (
+            'declare -gA R=([counter.total]=5 [counter.done]=3 [counter.empty]=0 '
+            '[counter.skip]=0 [counter.fail]=2 [counter.other]=0); '
+            'dfx::notify::derive_status done R; '
+            'dfx::notify::derive_status error R; '
+            'dfx::notify::derive_status interrupt R; '
+            'declare -gA R2=([counter.total]=0 [counter.done]=0 [counter.skip]=0 '
+            '[counter.fail]=0 [counter.other]=0); '
+            'dfx::notify::derive_status done R2; '
+            'declare -gA R3=([counter.total]=2 [counter.done]=0 [counter.skip]=2 '
+            '[counter.fail]=0 [counter.other]=0); '
+            'dfx::notify::derive_status done R3'
+        )
+        r = self._run(snippet, env)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == ["partial", "partial", "interrupted", "empty", "skipped"]
+
+    def test_send_result_renders_event_status_duration_and_script(self, tmp_path, env):
+        e = dict(env)
+        e["DARWIN_NOTIFY_CURL"] = self._payload_curl(tmp_path).as_posix()
+        e["WX_ROBOT_KEY"] = "test-key"
+        r = self._run(
+            'dfx::stats::record_only 4 3 0 0 1 0; '
+            'STARTED_AT=$(( $(date +%s) - 42 )); '
+            'DFX_NOTIFY_SCRIPT="fetch_batch.sh"; '
+            'dfx::notify::send_result "" 1 "$STARTED_AT"', e,
+        )
+        assert r.returncode == 0, r.stderr
+        content = json.loads((tmp_path / "payload.json").read_text(encoding="utf-8"))["text"]["content"]
+        assert "[FAIL]" in content
+        assert "Status: partial" in content
+        assert re.search(r"Duration: 4[23]s", content), content
+        assert "Exit code: 1" in content
+        assert "fetch_batch.sh" in content
+
+    def test_send_result_interrupt_without_prior_result(self, tmp_path, env):
+        e = dict(env)
+        e["DARWIN_NOTIFY_CURL"] = self._payload_curl(tmp_path).as_posix()
+        e["WX_ROBOT_KEY"] = "test-key"
+        r = self._run(
+            'STARTED_AT=$(( $(date +%s) - 5 )); '
+            'dfx::notify::send_result "" 130 "$STARTED_AT"', e,
+        )
+        assert r.returncode == 0, r.stderr
+        content = json.loads((tmp_path / "payload.json").read_text(encoding="utf-8"))["text"]["content"]
+        assert "[STOP]" in content
+        assert "Status: interrupted" in content
+        assert re.search(r"Duration: [56]s", content), content
+        assert "Exit code: 130" in content
 
 
 class TestStatsLib:

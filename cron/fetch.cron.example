@@ -23,7 +23,11 @@
 #
 # 使用：crontab -e 后粘贴，按需修改路径与时刻。% 在 crontab 中必须转义为 \%
 # 所有抓取命令均走 scripts/fetch_batch.sh；维护脚本在 scripts/utils/ 下。
-
+#   - 所有抓取行带 --notify：结束后经 WX_ROBOT_KEY 向企业微信推送本次统计
+#     （事件 done/error/interrupt、脚本名、状态 success/partial/failed/skipped/empty/
+#     interrupted、耗时、退出码、total/done/empty/skip/fail/other）；
+#     通知为 best-effort，发送失败不改退出码。
+#
 # ---------- 维护（每日 / 每周） ----------
 # 00:05 日志轮转：昨日 *.log 移到 run/logs/old/<date>/，目录已存在则跳过
 #5 0 * * * cd /opt/darwin && scripts/utils/rotate_logs.sh >> run/cron/rotate.log 2>&1
@@ -33,35 +37,35 @@
 #   --limit 300 每 type 每天推进 300 个未完成 symbol（5610 个约 19 个工作日抓满一轮）
 #   --no-skip-non-trading-day：上月 1 日常非 NYSE 交易日，不能让默认 gate 整批跳过
 #   interval=2 由 finzdata 配置提供，python 层按 unit 执行（无需 --sleep）
-#10 3 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --cat meta --limit 300 --date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --no-skip-non-trading-day >> run/cron/fetch_meta.log 2>&1
+#10 3 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --cat meta --limit 300 --date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --no-skip-non-trading-day --notify >> run/cron/fetch_meta.log 2>&1
 
 # ---------- 历史补全（低频，带 --limit 控制负担） ----------
 # 01:00 hist_5m（baostock 分钟线，单独 cron，故 enabled:false）
-#0 1 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_hist_5m --last-month --limit 300 >> run/cron/fetch_hist_5m.log 2>&1
+#0 1 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_hist_5m --last-month --limit 300 --notify >> run/cron/fetch_hist_5m.log 2>&1
 # 10:30 hist 补漏（10:00 之后美股数据完整；--limit 300 每日期每 type 最多 300 个 symbol）
-#30 10 * * * cd /opt/darwin && scripts/fetch_batch.sh --cat hist --last-month --limit 300 >> run/cron/fetch_hist.log 2>&1
+#30 10 * * * cd /opt/darwin && scripts/fetch_batch.sh --cat hist --last-month --limit 300 --notify >> run/cron/fetch_hist.log 2>&1
 
 # ---------- 开市前（global 指数 + 黄金，取昨天；两类型单独 cron，故 enabled:false） ----------
-#45 8 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_index_global_single,gold_daily --date "$(date -d yesterday +\%F)" >> run/cron/fetch_global_gold.log 2>&1
+#45 8 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_index_global_single,gold_daily --date "$(date -d yesterday +\%F)" --notify >> run/cron/fetch_global_gold.log 2>&1
 
 # ---------- 美股（次日 10:00，一次，多源；日期取昨天） ----------
 # 23/5：OHLC 取 9:30-16:00 ET，volume 取前日 21:00 - 当日 20:00 共 23 小时；
 # 北京 10:00 时 ET 为前一日 21:00/22:00（夏令时差 1 小时），数据已就绪。
 # US daily 两源（massive/ohlcvault）均 disabled，--types 点名放行（--cat 抓不到）。
-#0 10 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_us_daily --date "$(date -d yesterday +\%F)" >> run/cron/fetch_daily_us.log 2>&1
+#0 10 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_us_daily --date "$(date -d yesterday +\%F)" --notify >> run/cron/fetch_daily_us.log 2>&1
 
 # ---------- A 股 ----------
 # 15:15 / 16:15 快照双抓（stock_snapshot 单独 cron，故 enabled:false）
-#15 15 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_snapshot --date "$(date +\%F)" >> run/cron/fetch_snapshot_cn.log 2>&1
-#15 16 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_snapshot --date "$(date +\%F)" >> run/cron/fetch_snapshot_cn.log 2>&1
+#15 15 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_snapshot --date "$(date +\%F)" --notify >> run/cron/fetch_snapshot_cn.log 2>&1
+#15 16 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_snapshot --date "$(date +\%F)" --notify >> run/cron/fetch_snapshot_cn.log 2>&1
 # 15:45 / 17:45 daily + single 通配（--cat 不带 source/types，自动排除所有 disabled 类型）
-#45 15 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --cat daily,single --date "$(date +\%F)" >> run/cron/fetch_daily_cn.log 2>&1
-#45 17 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --cat daily,single --date "$(date +\%F)" >> run/cron/fetch_daily_cn.log 2>&1
+#45 15 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --cat daily,single --date "$(date +\%F)" --notify >> run/cron/fetch_daily_cn.log 2>&1
+#45 17 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --cat daily,single --date "$(date +\%F)" --notify >> run/cron/fetch_daily_cn.log 2>&1
 
 # ---------- 港股 ----------
 # 16:45 / 18:45 daily（日历 HKEX，收盘 16:00 HKT = 北京 16:00；HK daily disabled）
-#45 16 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_hk_daily --date "$(date +\%F)" >> run/cron/fetch_daily_hk.log 2>&1
-#45 18 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_hk_daily --date "$(date +\%F)" >> run/cron/fetch_daily_hk.log 2>&1
+#45 16 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_hk_daily --date "$(date +\%F)" --notify >> run/cron/fetch_daily_hk.log 2>&1
+#45 18 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_hk_daily --date "$(date +\%F)" --notify >> run/cron/fetch_daily_hk.log 2>&1
 
 # ---------- 依赖维护（两层策略） ----------
 # exchange_calendars：build 时由 uv.lock 锁定基线版本（可复现）；

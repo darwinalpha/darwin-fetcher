@@ -83,19 +83,88 @@ dfx::notify::setup() {
   declare -F dsh::notify::send >/dev/null 2>&1
 }
 
+# Coerce a counter to a non-negative integer (handles unset / junk values).
+dfx::notify::_int() {
+  local value="${1:-0}"
+  [[ "$value" =~ ^[0-9]+$ ]] && printf '%s' "$value" || printf '0'
+}
+
+# Derive status from event + counter.* array, mirroring old-fetch's
+# _notify_derive_status: fail/other -> partial, done -> success, skip -> skipped,
+# otherwise empty; interrupt/error map to interrupted/failed.
+# Usage: dfx::notify::derive_status <event> [result_array_name]
+dfx::notify::derive_status() {
+  local event="$1" result_name="${2:-RESULT}"
+  local -n _dfx_notify_status_result="$result_name"
+  local n_done n_fail n_other n_skip
+  n_done="$(dfx::notify::_int "${_dfx_notify_status_result[counter.done]:-0}")"
+  n_fail="$(dfx::notify::_int "${_dfx_notify_status_result[counter.fail]:-0}")"
+  n_other="$(dfx::notify::_int "${_dfx_notify_status_result[counter.other]:-0}")"
+  n_skip="$(dfx::notify::_int "${_dfx_notify_status_result[counter.skip]:-0}")"
+  case "$event" in
+    interrupt) printf '%s\n' interrupted ;;
+    error)
+      if [ "$n_done" -gt 0 ] && { [ "$n_fail" -gt 0 ] || [ "$n_other" -gt 0 ]; }; then
+        printf '%s\n' partial
+      else
+        printf '%s\n' failed
+      fi
+      ;;
+    done)
+      if [ "$n_fail" -gt 0 ] || [ "$n_other" -gt 0 ]; then
+        printf '%s\n' partial
+      elif [ "$n_done" -gt 0 ]; then
+        printf '%s\n' success
+      elif [ "$n_skip" -gt 0 ]; then
+        printf '%s\n' skipped
+      else
+        printf '%s\n' empty
+      fi
+      ;;
+    *) printf '%s\n' "$event" ;;
+  esac
+}
+
 # Send the current dsh::stats result through WeCom. Best-effort: returns 0.
-# Usage: dfx::notify::send_result [result_array_name]  (default: RESULT)
+# Usage: dfx::notify::send_result [event] [exit_code] [started_at] [result_array_name]
+#   event      default derived from exit_code: 130 -> interrupt, !=0 -> error, else done
+#   started_at epoch seconds (defaults to $STARTED_AT); duration is rendered as "<N>s"
+#   result_array_name defaults to RESULT (counter.* keys)
 dfx::notify::send_result() {
-  local result_name="${1:-RESULT}"
+  local event="${1:-}" exit_code="${2:-0}" started_at="${3:-${STARTED_AT:-}}"
+  local result_name="${4:-RESULT}"
   dfx::notify::setup >/dev/null 2>&1 || {
     dfx::log::error "notify: darwin-shell notify module unavailable"
     return 0
   }
-  declare -p "$result_name" >/dev/null 2>&1 || {
-    dfx::log::error "notify: result array $result_name not declared"
-    return 0
-  }
-  dsh::notify::from_result "$result_name" --event done --transport wecom >/dev/null 2>&1 || \
-    dfx::log::error "notify: failed to send WeCom result"
+  if [ -z "$event" ]; then
+    case "$exit_code" in
+      0) event="done" ;;
+      130) event="interrupt" ;;
+      *) event="error" ;;
+    esac
+  fi
+  if declare -p "$result_name" >/dev/null 2>&1; then
+    :
+  else
+    declare -gA "$result_name"
+  fi
+  local -n _dfx_notify_result="$result_name"
+
+  local finished_at duration="unknown"
+  finished_at="$(date +%s)"
+  if [[ "$started_at" =~ ^[0-9]+$ ]] && [ "$started_at" -gt 0 ] && [ "$finished_at" -ge "$started_at" ]; then
+    duration="$((finished_at - started_at))s"
+  fi
+  local status
+  status="$(dfx::notify::derive_status "$event" "$result_name")"
+
+  _dfx_notify_result[counter.script]="${DFX_NOTIFY_SCRIPT:-$(basename "$0")}"
+  _dfx_notify_result[counter.status]="$status"
+  _dfx_notify_result[counter.duration]="$duration"
+  _dfx_notify_result[counter.exit_code]="$exit_code"
+
+  dsh::notify::from_result "$result_name" --event "$event" --transport wecom >/dev/null 2>&1 || \
+    dfx::log::error "notify: failed to send WeCom result ($event/$status)"
   return 0
 }

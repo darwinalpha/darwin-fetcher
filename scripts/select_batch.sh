@@ -42,6 +42,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+STARTED_AT="$(date +%s)"; export STARTED_AT
 # shellcheck source=lib/worker.sh
 . "$SCRIPT_DIR/lib/worker.sh"
 # shellcheck source=lib/stats.sh
@@ -331,7 +332,6 @@ for meta in "$RESULTS_DIR"/unit.*.meta; do
 done
 
 dfx::stats::summary "(select)" "$UNITS" "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER"
-[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
 
 # Slice-cache failures: one line per ct listing the affected dates, so the
 # operator sees the real scope (a few dates) instead of "the whole ct failed".
@@ -354,6 +354,7 @@ fi
 if [ "$WORKER_RC" -ne 0 ] || [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
   FINAL_RC=1
 fi
+[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result "" "$FINAL_RC" "$STARTED_AT" || true
 fi  # end "UNITS -eq 0 or not"
 fi  # end "CHECK -eq 0 or not"
 

@@ -59,7 +59,11 @@ dfx::stats::on_signal() {  # <signal-name>
   local sig="${1:-INT}"
   dfx::log::warn "INTERRUPTED by SIG${sig}: notifying partial result"
   if [ "${NOTIFY:-0}" = "1" ]; then
-    dfx::notify::send_result || true
+    # An early signal may arrive before any stage recorded its counters.
+    if ! declare -p RESULT >/dev/null 2>&1; then
+      dfx::stats::record_only 0 0 0 0 0 0
+    fi
+    dfx::notify::send_result interrupt 130 "${STARTED_AT:-}" || true
   fi
   exit 130
 }

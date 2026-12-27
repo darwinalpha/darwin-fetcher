@@ -40,6 +40,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
+STARTED_AT="$(date +%s)"; export STARTED_AT
 # shellcheck source=lib/done.sh
 . "$SCRIPT_DIR/lib/done.sh"
 # shellcheck source=lib/clean_done.sh
@@ -211,8 +212,9 @@ for src in "${SOURCES[@]}"; do
 done
 
 dfx::stats::summary "" "$UNITS" "$DONE" "$EMPTY" "$SKIP" "$FAILS" "$OTHER"
-[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result || true
+FINAL_RC=0
 if [ "$WORKER_RC" -ne 0 ] || [ "$FAILS" -gt 0 ] || [ "$OTHER" -gt 0 ]; then
-  exit 1
+  FINAL_RC=1
 fi
-exit 0
+[ "${NOTIFY:-0}" = 1 ] && dfx::notify::send_result "" "$FINAL_RC" "$STARTED_AT" || true
+exit "$FINAL_RC"
