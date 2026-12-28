@@ -17,9 +17,9 @@
 # 调度策略：常规抓取每天两抓（首抓 +2h 第二抓），第二抓补前几天数据并复抓当天未完成单元：
 #   - 首抓：`--date`（A/HK/snapshot 取当天，美股/global/gold 取昨天）；
 #   - 第二抓：`--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3`，
-#     A/HK 与美股组显式加 `--end-date "$(date +\%F)"`（含当天，可补救首抓时
-#     未就绪的数据；美股 12:00 当天尚未开盘，空结果由次日 10:00 首抓按预算重试）；
-#     global/gold 组不加 --end-date（默认上界为 WEEKEND 前一工作日，不含当天）。
+#     所有第二抓统一显式加 `--end-date "$(date +\%F)"`（含当天，可补救首抓时
+#     未就绪的数据；海外组 10:45/12:00 当天尚未开盘/收盘，空结果由次日首抓
+#     按跨日 3 次预算重试）。
 #     --limit 3 对 daily/single/snapshot 映射为日期数（limit-outer），日期最新在前，
 #     done./skip. 不计入，取最近 3 个仍有未完成工作的日期。
 #   双抓覆盖：global/gold 08:45→10:45、美股 10:00→12:00、A 股快照 15:15→17:15、
@@ -55,8 +55,8 @@
 
 # ---------- 开市前（global 指数 + 黄金，08:45 / 10:45 双抓，首抓取昨天；两类型单独 cron，故 enabled:false） ----------
 45 8 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_index_global_single,gold_daily --date "$(date -d yesterday +\%F)" --notify >> run/cron/fetch_global_gold.log 2>&1
-# 两个小时后，重复一次，附带补充前几天数据（不含当天）
-45 10 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_index_global_single,gold_daily --start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3 --notify >> run/cron/fetch_global_gold.log 2>&1
+# 两个小时后，重复一次，补前几天并复抓当天（含当天）
+45 10 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_index_global_single,gold_daily --start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --end-date "$(date +\%F)" --limit 3 --notify >> run/cron/fetch_global_gold.log 2>&1
 
 # ---------- 美股（次日 10:00 / 12:00 双抓，多源；首抓取昨天） ----------
 # 23/5：OHLC 取 9:30-16:00 ET，volume 取前日 21:00 - 当日 20:00 共 23 小时；

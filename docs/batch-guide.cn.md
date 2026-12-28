@@ -148,11 +148,9 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
 A 股 daily/single 15:45→17:45、港股 daily 16:45→18:45。
 首抓用 `--date`（A/HK/snapshot 取当天，美股/global/gold 取昨天）；第二抓用
 `--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3`。
-A/HK 组与美股 12:00（snapshot 17:15、daily/single 17:45、HK daily 18:45、
-US daily 12:00）显式加 `--end-date "$(date +\%F)"`，范围含当天，可补救首抓时
-数据未就绪的单元（美股 12:00 时当天尚未开盘，空结果由次日 10:00 首抓按跨日
-预算重试）；global/gold 10:45 不加 `--end-date`，默认上界为 WEEKEND
-前一工作日、**不含当天**（北京 10:45 时海外当天数据尚未就绪）。
+所有第二抓统一显式加 `--end-date "$(date +\%F)"`，范围**含当天**，可补救首抓时
+数据未就绪的单元；海外组（global/gold 10:45、美股 12:00）此时当天尚未开盘/
+收盘，写出的 `empty.` 由次日首抓按跨日 3 次预算自动重试。
 `--limit 3` 对 daily/single/snapshot 映射为日期数（`limit-outer`），日期最新在前，
 `done.`/`skip.` 不计入，因此补最近 3 个仍有未完成工作的日期。
 第二抓依赖断点协议：`done.`/`skip.` 跳过，`fail.` 与 `empty.`

@@ -153,14 +153,11 @@ snapshot 15:15→17:15, A-share daily/single 15:45→17:45, HK daily 16:45→18:
 The first pass uses `--date` (today for A/HK/snapshot, yesterday for US and
 global/gold). The second pass uses
 `--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3`.
-The A/HK group and US daily 12:00 (snapshot 17:15, daily/single 17:45, HK daily
-18:45, US daily 12:00) add an explicit `--end-date "$(date +\%F)"` so **today is
+Every second pass adds an explicit `--end-date "$(date +\%F)"` so **today is
 included**, allowing a second chance when the first pass ran before data was
-ready (at 12:00 Beijing time the US session has not opened yet, so an empty
-result is retried by the next day's 10:00 first pass under the cross-day
-budget). global/gold 10:45 omits `--end-date`, so the upper bound defaults to
-the WEEKEND calendar's **previous workday (never today)** - overseas data for
-today is not ready at 10:45 Beijing time. For
+ready. For the overseas groups (global/gold 10:45, US daily 12:00), today's
+session has not opened/closed yet at that hour, so an `empty.` result is
+retried by the next day's first pass under the cross-day 3-attempt budget. For
 daily/single/snapshot, `--limit 3` maps to `limit-outer` (date count): dates
 are newest-first and `done.`/`skip.` dates do not count, so it backfills the 3
 most recent dates that still have unfinished work. The
