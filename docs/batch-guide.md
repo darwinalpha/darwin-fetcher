@@ -146,9 +146,22 @@ allowlist exemption for enabled types.
 
 ## 6. Scheduling (D16 twice-a-day + D22 empty retry + cumulative budget)
 
-See `cron/fetch.cron.example`: daily/snapshot types run twice per trading
-day - as early as possible after the close, then again later (daily 15:45→17:45
-+2h; snapshot 15:15→16:15 +1h). The
+See `cron/fetch.cron.example`: regular types run twice per trading day - the
+first pass as early as possible, then a catch-up pass 2 hours later. Five groups
+follow this pattern: global/gold 08:45→10:45, US daily 10:00→12:00, A-share
+snapshot 15:15→17:15, A-share daily/single 15:45→17:45, HK daily 16:45→18:45.
+The first pass uses `--date` (today for A/HK/snapshot, yesterday for US and
+global/gold). The second pass uses
+`--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3`.
+The A/HK group (snapshot 17:15, daily/single 17:45, HK daily 18:45) adds an
+explicit `--end-date "$(date +\%F)"` so **today is included**, allowing a
+second chance when the first pass ran before data was ready. The US and
+global/gold group (10:45, 12:00) omits `--end-date`, so the upper bound
+defaults to each exchange's **previous trading day (never today)** - overseas
+data for today is not ready at 10:45/12:00 Beijing time. For
+daily/single/snapshot, `--limit 3` maps to `limit-outer` (date count): dates
+are newest-first and `done.`/`skip.` dates do not count, so it backfills the 3
+most recent dates that still have unfinished work. The
 second pass relies on the checkpoint protocol: `done.`/`skip.` skip; `fail.`
 and `empty.` share a **3-attempt cumulative budget** (default
 `DFX_DONE_MAX_ATTEMPTS=3`, never reset by a new UTC day) and retry while it

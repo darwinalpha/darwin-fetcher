@@ -143,8 +143,18 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
 
 ## 6. 定时调度（D16 双抓 + D22 空结果重试 + 累计预算）
 
-见 `cron/fetch.cron.example`：daily/snapshot 每天两抓——闭市后尽早一次，
-随后复核一次（daily 15:45→17:45 +2h，snapshot 15:15→16:15 +1h）。第二抓依赖断点协议：`done.`/`skip.` 跳过，`fail.` 与 `empty.`
+见 `cron/fetch.cron.example`：常规抓取每天两抓——首抓尽早拿数据，+2h 第二抓补前几天数据。
+覆盖五组：global/gold 08:45→10:45、美股 10:00→12:00、A 股快照 15:15→17:15、
+A 股 daily/single 15:45→17:45、港股 daily 16:45→18:45。
+首抓用 `--date`（A/HK/snapshot 取当天，美股/global/gold 取昨天）；第二抓用
+`--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3`。
+A/HK 组（snapshot 17:15、daily/single 17:45、HK daily 18:45）显式加
+`--end-date "$(date +\%F)"`，范围含当天，可补救首抓时数据未就绪的单元；
+美股/global/gold 组（10:45、12:00）不加 `--end-date`，默认上界为各交易所
+「前一交易日」、**不含当天**（北京 10:45/12:00 时海外当天数据尚未就绪）。
+`--limit 3` 对 daily/single/snapshot 映射为日期数（`limit-outer`），日期最新在前，
+`done.`/`skip.` 不计入，因此补最近 3 个仍有未完成工作的日期。
+第二抓依赖断点协议：`done.`/`skip.` 跳过，`fail.` 与 `empty.`
 共享 **3 次总尝试预算**（默认 `DFX_DONE_MAX_ATTEMPTS=3`，跨日累计不重置），
 未耗尽自动重试，耗尽后永久不再重抓（batch、prefilter、`repair_fetch` 全链路一致）；
 `empty.` 另按 D22 隔日转终态。重试时 wrapper 会强制注入 `--overwrite`
