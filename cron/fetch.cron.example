@@ -17,9 +17,9 @@
 # 调度策略：常规抓取每天两抓（首抓 +2h 第二抓），第二抓补前几天数据并复抓当天未完成单元：
 #   - 首抓：`--date`（A/HK/snapshot 取当天，美股/global/gold 取昨天）；
 #   - 第二抓：`--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3`，
-#     A/HK 组显式加 `--end-date "$(date +\%F)"`（含当天，可补救首抓时未就绪的数据）；
-#     美股/global/gold 组不加 --end-date（默认上界为各交易所「前一交易日」，
-#     北京 10:45/12:00 时当天海外数据尚未就绪，故不含当天）。
+#     A/HK 与美股组显式加 `--end-date "$(date +\%F)"`（含当天，可补救首抓时
+#     未就绪的数据；美股 12:00 当天尚未开盘，空结果由次日 10:00 首抓按预算重试）；
+#     global/gold 组不加 --end-date（默认上界为 WEEKEND 前一工作日，不含当天）。
 #     --limit 3 对 daily/single/snapshot 映射为日期数（limit-outer），日期最新在前，
 #     done./skip. 不计入，取最近 3 个仍有未完成工作的日期。
 #   双抓覆盖：global/gold 08:45→10:45、美股 10:00→12:00、A 股快照 15:15→17:15、
@@ -63,8 +63,8 @@
 # 北京 10:00 时 ET 为前一日 21:00/22:00（夏令时差 1 小时），数据已就绪。
 # US daily 两源（massive/ohlcvault）均 disabled，--types 点名放行（--cat 抓不到）。
 0 10 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_us_daily --date "$(date -d yesterday +\%F)" --notify >> run/cron/fetch_daily_us.log 2>&1
-# 两个小时后，重复一次，附带补充前几天数据（不含当天）
-0 12 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_us_daily --start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3 --notify >> run/cron/fetch_daily_us.log 2>&1
+# 两个小时后，重复一次，补前几天并复抓当天（含当天）
+0 12 * * * cd /opt/darwin && scripts/fetch_batch.sh --types stock_us_daily --start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --end-date "$(date +\%F)" --limit 3 --notify >> run/cron/fetch_daily_us.log 2>&1
 
 # ---------- A 股 ----------
 # 15:15 / 17:15 快照双抓（stock_snapshot 单独 cron，故 enabled:false）
