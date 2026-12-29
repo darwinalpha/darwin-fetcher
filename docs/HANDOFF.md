@@ -4020,3 +4020,25 @@ or directory`。
 - **第二抓语义**：`--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --end-date "$(date +\%F)" --limit 3`，五组第二抓统一**含当天**，可补救首抓时数据未就绪的单元；海外组（global/gold 10:45、美股 12:00）此时当天尚未开盘/收盘，写出的 `empty.` 由次日首抓按跨日 3 次预算自动重试。`--limit 3` 对 daily/single/snapshot 映射为 `limit-outer`（日期数），日期最新在前，`done.`/`skip.` 经统一 unit 预过滤短路且不计入，故只补最近 3 个仍有未完成工作的日期，`fail.`/`empty.` 继续共享跨日 3 次预算。
 - **核查**：16 条非注释行均为标准 5 字段 + 命令，`%` 全部转义为 `\%`，命令行内无连续空格，嵌套 `date -d "$(date +\%Y-\%m-01) -1 month" +\%F` 在 `/bin/sh` 下合法；`--date` 与 `--start-date` 互斥未混用；`--print-tasks` 实测（`DFX_DATEX=2026-12-28`）五条第二抓展开均含 2026-12-28、最新在前。10:30 hist 与 10:45 global/gold 存在 source 重叠，wrapper 的 unit 级 `flock` 锁（exit 8 locked）防止双写，但 `rate_limit.interval` 不跨 cron 进程共享。
 - **文档同步**：`cron/fetch.cron.example` 头注释与分组注释、`docs/batch-guide.cn.md` §6、`docs/batch-guide.md` §6 均更新为新的双抓时刻表与补漏语义；历史变更说明 `docs/change-notes-2026-12-26.cn.md` 保持原样。
+
+## 38. 下一阶段执行计划与覆盖矩阵（2026-12-28）
+
+- **范围修订**：本项目**止于 PostgreSQL 落库**，MCP 服务属于后续其他库的工作。主线顺序：M0 落库契约 + raw → clean 覆盖矩阵（今天）→ M1 select & merge（merge 依赖落库契约）→ M2 PostgreSQL 幂等落库 → M3 每日只读对账与质量保障闭环 → M4 扩张。详见 [`docs/execution-plan-2026-12-28.cn.md`](execution-plan-2026-12-28.cn.md)。
+- **覆盖矩阵已落地**：`scripts/utils/raw_clean_matrix.py` + `raw_clean_matrix_evidence.json` 生成 [`docs/raw-clean-matrix.cn.md`](raw-clean-matrix.cn.md) 与 `data/reports/raw_clean_matrix.json`。原则「每行每列已下载的数据都要落到一个 clean_type，不能轻易遗漏」。配置驱动解析 `cron/fetch.cron.example` 实际调度与 `config.clean_map_for()`（含 DSL 继承）：**类型级 55/55 全覆盖**；字段级 10 个有实测 raw 列证据的类型 **105/127 列落地、21 列未落、1 列豁免**（`ohlcvault/stock_hk_hist:af` 全 None），另 45 个类型待从生产 raw parquet 抽样核实。矩阵 §5 写明主备数据源互校、截面与历史比对、交叉计算验证三类保障措施。
+- **现状实测**：`selector.py` / `derive.py` / `select_batch.sh` / `derive_batch.sh` 已具备多源合并、不扩散抑制写盘与 mtime diff 增量；`select_batch.sh --check` 得 7 个待选单元、`derive_batch.sh --check` 为空；`data/done/load/` 目录已预留但 load 与 PG 驱动仍无实现。
+
+## 39. 真实采样裁决未落列与密钥边界（2026-12-28）
+
+- **密钥安全**：`.env` 本就 gitignore 且无跟踪历史，`common.sh` 仅 `export` 不打印，`build_run.sh` 以 `--env-file` + `/opt/darwin/.env:ro` 注入容器。Git Bash 的 `chmod 600` 在 Windows 上不改变 ACL，已改用 Windows ACL 收紧为仅当前用户 `ReadAndExecute, Write`（移除 Administrators/SYSTEM/Users/Authenticated Users 继承）。全程只读取键名列表，未输出任何 key 值。
+- **真实采样**：在 `--test /tmp/dfx-matrix-sample`（项目根外，`.env` 仍由 `DFX_PROJECT_DIR` 加载、不污染生产断点）用真实 key 抓取 6 个缺口类型：`baostock/stock_daily@2026-12-25`（5225 行）、`stock_hist@2026-12-23..25`（3 行）、`stock_hist_5m@2026-12-25`（48 行）、`ftshare/etf_hist@2026-12-25`（1 行）、`ftshare/stock_snapshot`（5585 行）、`ohlcvault/stock_hk_daily@2026-12-24`（1960 行）。矩阵生成器扩展 `column_stats`（non_null/total/uniq/sample）与 `verification_samples`，文档 §0 增 L3 实测值层、§3 增「实测非空 / 样本」列。
+- **裁决结果**：21 个未落列中，`baostock` 三处 `adjustflag` 全列非空但恒为常量 `3`（不复权标志），已连同 `ohlcvault/stock_hk_hist:af` 登记豁免（共 4 列）；余下 **18 列全部有真实非零变化值**，需按语义裁决补契约列或独立契约：`preclose`/`prev_close` → `close_prev`（主备同源可互校）；`avg` → 均价/交叉验算列；`name`/`board`/`listing_date`/`symbol_id`/`storage`/`ts_millis*` → 元数据契约；`change_rate_day5..120`/`ytd` → 多周期收益契约。
+- **实测保障证据**：`ftshare.avg` 与 `turnover/volume` 5575/5575 行误差 ≤0.01；`baostock.preclose` 与 `close/(1+pctChg/100)` 5217/5217 行误差 ≤0.02；`ftshare.prev_close` 与 `baostock.close(12-25)` 5220/5225 匹配（中位误差 0）。
+- **重要可靠性边界**：`ftshare/stock_snapshot` 是实时快照，`--date` 不约束实际行情日——标称 `--date 2026-12-25` 实测 `ts_millis=2026-12-28 15:59`，故不得用 snapshot 做历史日截面回放或跨日主备比对；生产 cron 已限定 `1-5`，只允许抓当日快照。另注：沙箱路径下仍会打印宿主 `[safe-delete][SAFE_DELETE_INVALID_PATH] embedded drive prefix is not allowed`（不影响 done 结果），后续排查 Windows 混合路径时需一并处理。
+
+## 40. 新增 stk_preclose / stk_change_rate 契约与双算接入（2026-12-29）
+
+- **用户拍板**：`baostock:preclose` 与 `ftshare:prev_close` 统一洗入新契约 `stk_preclose` 的 `close_prev`（即 `close(t-1)`，与 `close_adj` 复权口径语义不同），作为后续阶段比对基础；`ftshare` 的 6 列多周期涨跌幅洗入 `stk_change_rate`（命名由 `stk_ma` 修订）；其余 9 列暂缓裁决；`close_prev` 映射获准。
+- **配置改动**：新增 `clean.d/stk_preclose.json`（`output=[symbol, trade_date, close_prev]`，复用 `stk_base` 的 `price` 类型定义）与 `clean.d/stk_change_rate.json`（6 列 `float`，小数比例）；`cleaners/baostock.json` 的 `stock_daily.outputs` 增 `stk_preclose`（`stock_hist` 经 DSL `merge` 继承）；`cleaners/ftshare.json` 的全局 `field.mapping` 增 `prev_close -> close_prev`，`stock_snapshot.outputs` 增 `stk_preclose`、`stk_change_rate`；`derive.d/stk_close.json` 增 `stk_preclose@lag0` 依赖与 `close_prev.expect_zero = "close_prev - stk_preclose.close_prev"`（容差 0.01，非致命告警）。
+- **真实清洗实证**（复制采样沙箱至 `/tmp/dfx-contract-verify` 后执行）：`stk_preclose` 产出 baostock 5225 行、ftshare 5585 行，`000001.SZ` 两源 `close_prev` 同为 12.06；`stk_change_rate` 产出 5585 行，6 列全非空（如 `change_rate_day5=0.0263381`）。`stk_change_rate` 暂不加强 `expect_zero`，待复权与 YTD 基准口径核实后补。
+- **矩阵同步**：`raw_clean_matrix_evidence.json` 增 `known_deferred`（9 列）与两条落地实证；生成器区分 `dropped`/`deferred`/`exempt`，§0 与 §3 同步为 **114/127 落地、0 待处置、9 暂缓、4 豁免**。契约变更同步至 `docs/execution-plan-2026-12-28.cn.md` §1/§2，M0 决策门第 4 条标记已定稿。
+- **测试**：更新 `tests/unit/test_cleaner.py`  outputs 断言；新增 `test_config.py::test_preclose_and_change_rate_contracts` 与 `test_derive.py::TestClosePrevDoubleCheck`（一致 100% / 单值偏离触发 `expect_zero inconsistent` 告警）；定向 93 passed。

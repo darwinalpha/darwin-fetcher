@@ -1,0 +1,20 @@
+{
+  "help": "源方前收盘清洗契约（客观前收，供 derive 自算 close(t-1) 双算比对）",
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ],
+  "stk_preclose": {
+    "enabled": true,
+    "help": "源方前收盘价 close_prev = close(t-1)，未复权调整，与 close_adj 语义不同；专用于与 derive 自算 close_prev 做 expect_zero 双算比对",
+    "output": [
+      "symbol",
+      "trade_date",
+      "close_prev"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    }
+  }
+}

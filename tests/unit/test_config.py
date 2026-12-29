@@ -708,3 +708,45 @@ def test_tushare_index_dailybasic_renders_trade_date():
     )
     assert req.method == "index_dailybasic"
     assert req.params.get("trade_date") == "20261216"
+
+
+def test_preclose_and_change_rate_contracts():
+    """Source preclose and multi-period returns land in dedicated clean
+    contracts used as downstream comparison baselines."""
+    config.load_config()
+
+    pre = config.clean_type_config("stk_preclose")
+    assert pre["enabled"] is True
+    assert pre["output"] == ["symbol", "trade_date", "close_prev"]
+    assert pre["fields"]["close_prev"]["type"] == "price"
+
+    cr = config.clean_type_config("stk_change_rate")
+    assert cr["enabled"] is True
+    assert cr["output"] == [
+        "symbol",
+        "trade_date",
+        "change_rate_day5",
+        "change_rate_day10",
+        "change_rate_day20",
+        "change_rate_day60",
+        "change_rate_day120",
+        "change_rate_ytd",
+    ]
+    for col in cr["output"][2:]:
+        assert cr["fields"][col]["type"] == "float"
+
+    # Both sources normalize to close_prev = close(t-1), distinct from close_adj.
+    assert config.clean_field_rules("baostock", "stock_daily")["mapping"]["preclose"] == "close_prev"
+    assert config.clean_field_rules("ftshare", "stock_snapshot")["mapping"]["prev_close"] == "close_prev"
+    assert "stk_preclose" in config.clean_map_for("baostock", "stock_daily")
+    assert "stk_preclose" in config.clean_map_for("baostock", "stock_hist")
+    assert "stk_preclose" in config.clean_map_for("ftshare", "stock_snapshot")
+    assert "stk_change_rate" in config.clean_map_for("ftshare", "stock_snapshot")
+
+    # derive compares its self-computed close_prev against the source contract.
+    close_cfg = config.get_config("selector.select_type.stk_close")
+    assert {"clean_type": "stk_preclose", "lag": 0} in close_cfg["depends_on"]
+    assert close_cfg["fields"]["close_prev"]["expect_zero"] == (
+        "close_prev - stk_preclose.close_prev"
+    )
+    assert close_cfg["fields"]["close_prev"]["tolerance"] == 0.01

@@ -5,6 +5,7 @@
     "field": {
       "mapping": {
         "turnover": "amount",
+        "prev_close": "close_prev",
         "change_rate": "change_pct",
         "market_cap": "total_mv",
         "shares": "total_share",
@@ -31,7 +32,7 @@
         "help": "Legacy ftshare/stock_index_hist replay (enabled=false in fetch); old clean mapping restored"
       },
       "stock_snapshot": {
-        "outputs": ["stk_ohlcv", "stk_valuation", "stk_turnover", "stk_scale", "stk_st", "stk_bidask"],
+        "outputs": ["stk_ohlcv", "stk_preclose", "stk_change_rate", "stk_valuation", "stk_turnover", "stk_scale", "stk_st", "stk_bidask"],
         "context": { "trade_date": "unit" },
         "value_map": {
           "trade_status": {

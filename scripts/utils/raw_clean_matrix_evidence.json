@@ -1,0 +1,820 @@
+{
+  "help": "已实测 raw 列清单证据表；key 为 source/fetch_type，columns 为 raw parquet 实际列名，evidence 给出出处。新增实测结果时在此追加，重跑 raw_clean_matrix.py 即可刷新矩阵。",
+  "baostock/stock_hist": {
+    "columns": [
+      "adjustflag",
+      "amount",
+      "close",
+      "code",
+      "date",
+      "high",
+      "isST",
+      "low",
+      "open",
+      "pbMRQ",
+      "pcfNcfTTM",
+      "pctChg",
+      "peTTM",
+      "preclose",
+      "psTTM",
+      "tradestatus",
+      "turn",
+      "volume"
+    ],
+    "evidence": "config/adapters/baostock.json kwargs.fields；docs/baostock-fetch-clean-report.cn.md:51；真实采样 2026-12-23..2026-12-25（沙箱 3 行；baostock/stock_hist/20261223_20261225/000001.SZ.parquet）",
+    "sample_date": "2026-12-23..2026-12-25",
+    "sample_rows": 3,
+    "sample_files": [
+      "baostock/stock_hist/20261223_20261225/000001.SZ.parquet"
+    ],
+    "column_stats": {
+      "adjustflag": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 1,
+        "sample": "3"
+      },
+      "amount": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 3,
+        "sample": 1848142555.68
+      },
+      "close": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 2,
+        "sample": 12.1
+      },
+      "code": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 1,
+        "sample": "sz.000001"
+      },
+      "date": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 3,
+        "sample": "2026-12-23"
+      },
+      "high": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 2,
+        "sample": 12.13
+      },
+      "isST": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 1,
+        "sample": "0"
+      },
+      "low": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 2,
+        "sample": 11.87
+      },
+      "open": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 3,
+        "sample": 11.88
+      },
+      "pbMRQ": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 2,
+        "sample": 0.492576
+      },
+      "pcfNcfTTM": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 2,
+        "sample": 2.065749
+      },
+      "pctChg": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 3,
+        "sample": 1.5101
+      },
+      "peTTM": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 2,
+        "sample": 5.400451
+      },
+      "preclose": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 3,
+        "sample": 11.92
+      },
+      "psTTM": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 2,
+        "sample": 1.753975
+      },
+      "tradestatus": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 1,
+        "sample": "1"
+      },
+      "turn": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 3,
+        "sample": 0.791
+      },
+      "volume": {
+        "non_null": 3,
+        "total": 3,
+        "uniq": 3,
+        "sample": 153492281
+      }
+    }
+  },
+  "baostock/stock_daily": {
+    "columns": [
+      "adjustflag",
+      "amount",
+      "close",
+      "code",
+      "date",
+      "high",
+      "isST",
+      "low",
+      "open",
+      "pbMRQ",
+      "pcfNcfTTM",
+      "pctChg",
+      "peTTM",
+      "preclose",
+      "psTTM",
+      "tradestatus",
+      "turn",
+      "volume"
+    ],
+    "evidence": "docs/baostock-fetch-clean-report.cn.md:58（与 stock_hist 同一列集合）；真实采样 2026-12-25（沙箱 5225 行；baostock/stock_daily/20261225/20261225.parquet）",
+    "sample_date": "2026-12-25",
+    "sample_rows": 5225,
+    "sample_files": [
+      "baostock/stock_daily/20261225/20261225.parquet"
+    ],
+    "column_stats": {
+      "adjustflag": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 1,
+        "sample": "3"
+      },
+      "amount": {
+        "non_null": 5217,
+        "total": 5225,
+        "uniq": 5217,
+        "sample": 438503616.56
+      },
+      "close": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 2851,
+        "sample": 10.9
+      },
+      "code": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 5225,
+        "sample": "sh.600000"
+      },
+      "date": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 1,
+        "sample": "2026-12-25"
+      },
+      "high": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 2892,
+        "sample": 11.0
+      },
+      "isST": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 2,
+        "sample": "0"
+      },
+      "low": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 2815,
+        "sample": 10.81
+      },
+      "open": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 2853,
+        "sample": 10.83
+      },
+      "pbMRQ": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 5223,
+        "sample": 0.478081
+      },
+      "pcfNcfTTM": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 5225,
+        "sample": 5.069453
+      },
+      "pctChg": {
+        "non_null": 5217,
+        "total": 5225,
+        "uniq": 4695,
+        "sample": 0.8326
+      },
+      "peTTM": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 5225,
+        "sample": 7.012433
+      },
+      "preclose": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 2878,
+        "sample": 10.81
+      },
+      "psTTM": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 5225,
+        "sample": 2.018906
+      },
+      "tradestatus": {
+        "non_null": 5225,
+        "total": 5225,
+        "uniq": 2,
+        "sample": "1"
+      },
+      "turn": {
+        "non_null": 5217,
+        "total": 5225,
+        "uniq": 4920,
+        "sample": 0.1204
+      },
+      "volume": {
+        "non_null": 5217,
+        "total": 5225,
+        "uniq": 5209,
+        "sample": 40113771.0
+      }
+    }
+  },
+  "baostock/stock_hist_5m": {
+    "columns": [
+      "adjustflag",
+      "amount",
+      "close",
+      "code",
+      "date",
+      "high",
+      "low",
+      "open",
+      "time",
+      "volume"
+    ],
+    "evidence": "config/adapters/baostock.json kwargs.fields；真实采样 2026-12-25（沙箱 48 行；baostock/stock_hist_5m/20261225_20261225/000001.SZ.parquet）",
+    "sample_date": "2026-12-25",
+    "sample_rows": 48,
+    "sample_files": [
+      "baostock/stock_hist_5m/20261225_20261225/000001.SZ.parquet"
+    ],
+    "column_stats": {
+      "adjustflag": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 1,
+        "sample": "3"
+      },
+      "amount": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 48,
+        "sample": 39433483.4
+      },
+      "close": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 8,
+        "sample": 12.09
+      },
+      "code": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 1,
+        "sample": "sz.000001"
+      },
+      "date": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 1,
+        "sample": "2026-12-25"
+      },
+      "high": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 7,
+        "sample": 12.1
+      },
+      "low": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 8,
+        "sample": 12.05
+      },
+      "open": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 8,
+        "sample": 12.05
+      },
+      "time": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 48,
+        "sample": "20261225093500000"
+      },
+      "volume": {
+        "non_null": 48,
+        "total": 48,
+        "uniq": 48,
+        "sample": 3263340
+      }
+    }
+  },
+  "baostock/stock_index_hist": {
+    "columns": [
+      "date",
+      "code",
+      "open",
+      "high",
+      "low",
+      "close",
+      "preclose",
+      "volume",
+      "amount",
+      "pctChg"
+    ],
+    "evidence": "config/adapters/baostock.json kwargs.fields"
+  },
+  "baostock/stock_index_single": {
+    "columns": [
+      "date",
+      "code",
+      "open",
+      "high",
+      "low",
+      "close",
+      "preclose",
+      "volume",
+      "amount",
+      "pctChg"
+    ],
+    "evidence": "config/adapters/baostock.json kwargs.fields"
+  },
+  "ftshare/stock_snapshot": {
+    "columns": [
+      "amplitude",
+      "avg",
+      "bid_ask_ratio",
+      "board",
+      "change",
+      "change_rate",
+      "change_rate_day10",
+      "change_rate_day120",
+      "change_rate_day20",
+      "change_rate_day5",
+      "change_rate_day60",
+      "change_rate_ytd",
+      "close",
+      "float_a_shares",
+      "high",
+      "listing_date",
+      "low",
+      "market_cap",
+      "name",
+      "open",
+      "pe_ttm",
+      "prev_close",
+      "shares",
+      "st",
+      "status",
+      "symbol",
+      "symbol_id",
+      "tradable_a_market_cap",
+      "ts_millis",
+      "turnover",
+      "turnover_rate",
+      "volume"
+    ],
+    "evidence": "docs/ftshare-fetch-clean-report.cn.md:49-55；真实采样 2026-12-28 (realtime; --date ignored)（沙箱 5585 行；ftshare/stock_snapshot/20261225/20261225.parquet）",
+    "sample_date": "2026-12-28 (realtime; --date ignored)",
+    "sample_rows": 5585,
+    "sample_files": [
+      "ftshare/stock_snapshot/20261225/20261225.parquet"
+    ],
+    "column_stats": {
+      "amplitude": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5325,
+        "sample": 0.010779436152570545
+      },
+      "avg": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5576,
+        "sample": 12.049103779259669
+      },
+      "bid_ask_ratio": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5397,
+        "sample": -0.6829165010963376
+      },
+      "board": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5,
+        "sample": "XsheMain"
+      },
+      "change": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 518,
+        "sample": "0.02"
+      },
+      "change_rate": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 4962,
+        "sample": 0.001658374792703151
+      },
+      "change_rate_day10": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5404,
+        "sample": 0.01003344481605351
+      },
+      "change_rate_day120": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5533,
+        "sample": 0.20426677300368853
+      },
+      "change_rate_day20": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5451,
+        "sample": -0.011456628477905075
+      },
+      "change_rate_day5": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5414,
+        "sample": 0.026338147833474938
+      },
+      "change_rate_day60": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5517,
+        "sample": 0.06902654867256637
+      },
+      "change_rate_ytd": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5558,
+        "sample": 0.10917271141309338
+      },
+      "close": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 2955,
+        "sample": "12.08"
+      },
+      "float_a_shares": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5537,
+        "sample": 19405684991
+      },
+      "high": {
+        "non_null": 5575,
+        "total": 5585,
+        "uniq": 2943,
+        "sample": "12.1"
+      },
+      "listing_date": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 2956,
+        "sample": "1991-04-03"
+      },
+      "low": {
+        "non_null": 5575,
+        "total": 5585,
+        "uniq": 2859,
+        "sample": "11.97"
+      },
+      "market_cap": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5584,
+        "sample": "234423491831.84"
+      },
+      "name": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5585,
+        "sample": "平安银行"
+      },
+      "open": {
+        "non_null": 5575,
+        "total": 5585,
+        "uniq": 2887,
+        "sample": "12.04"
+      },
+      "pe_ttm": {
+        "non_null": 3863,
+        "total": 5585,
+        "uniq": 3858,
+        "sample": 5.3826
+      },
+      "prev_close": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 2938,
+        "sample": "12.06"
+      },
+      "shares": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5427,
+        "sample": 19405918198
+      },
+      "st": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 2,
+        "sample": false
+      },
+      "status": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 2,
+        "sample": "Normal"
+      },
+      "symbol": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5585,
+        "sample": "000001.SZ"
+      },
+      "symbol_id": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5585,
+        "sample": "000001"
+      },
+      "tradable_a_market_cap": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5584,
+        "sample": "234420674691.28"
+      },
+      "ts_millis": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 43,
+        "sample": 1798444773000
+      },
+      "turnover": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5576,
+        "sample": "1052725678.78"
+      },
+      "turnover_rate": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5576,
+        "sample": 0.004502269568970146
+      },
+      "volume": {
+        "non_null": 5585,
+        "total": 5585,
+        "uniq": 5574,
+        "sample": 87369625
+      }
+    }
+  },
+  "ftshare/etf_hist": {
+    "columns": [
+      "close",
+      "high",
+      "low",
+      "open",
+      "ts_millis",
+      "ts_millis_open",
+      "turnover",
+      "volume"
+    ],
+    "evidence": "docs/ftshare-fetch-clean-report.cn.md:65；真实采样 2026-12-25（沙箱 1 行；ftshare/etf_hist/20261225_20261225/158000.SZ.parquet）",
+    "sample_date": "2026-12-25",
+    "sample_rows": 1,
+    "sample_files": [
+      "ftshare/etf_hist/20261225_20261225/158000.SZ.parquet"
+    ],
+    "column_stats": {
+      "close": {
+        "non_null": 1,
+        "total": 1,
+        "uniq": 1,
+        "sample": "1.0300"
+      },
+      "high": {
+        "non_null": 1,
+        "total": 1,
+        "uniq": 1,
+        "sample": "1.0380"
+      },
+      "low": {
+        "non_null": 1,
+        "total": 1,
+        "uniq": 1,
+        "sample": "1.0210"
+      },
+      "open": {
+        "non_null": 1,
+        "total": 1,
+        "uniq": 1,
+        "sample": "1.0290"
+      },
+      "ts_millis": {
+        "non_null": 1,
+        "total": 1,
+        "uniq": 1,
+        "sample": 1798182000000
+      },
+      "ts_millis_open": {
+        "non_null": 1,
+        "total": 1,
+        "uniq": 1,
+        "sample": 1798162200000
+      },
+      "turnover": {
+        "non_null": 1,
+        "total": 1,
+        "uniq": 1,
+        "sample": "2595630.2750"
+      },
+      "volume": {
+        "non_null": 1,
+        "total": 1,
+        "uniq": 1,
+        "sample": 2514316
+      }
+    }
+  },
+  "ftshare/etf_adj_hist": {
+    "columns": [
+      "symbol",
+      "trade_date",
+      "adj_factor",
+      "ex_adj_factor"
+    ],
+    "evidence": "docs/ftshare-fetch-clean-report.cn.md:75"
+  },
+  "ohlcvault/stock_hk_daily": {
+    "columns": [
+      "amount",
+      "close",
+      "d",
+      "high",
+      "low",
+      "open",
+      "storage",
+      "symbol",
+      "volume"
+    ],
+    "evidence": "docs/ohlcvault-fetch-clean-report.cn.md:43；真实采样 2026-12-24（沙箱 1960 行；ohlcvault/stock_hk_daily/20261224/20261224.parquet）",
+    "sample_date": "2026-12-24",
+    "sample_rows": 1960,
+    "sample_files": [
+      "ohlcvault/stock_hk_daily/20261224/20261224.parquet"
+    ],
+    "column_stats": {
+      "amount": {
+        "non_null": 1960,
+        "total": 1960,
+        "uniq": 1918,
+        "sample": 4461118473
+      },
+      "close": {
+        "non_null": 1960,
+        "total": 1960,
+        "uniq": 1260,
+        "sample": 258.8
+      },
+      "d": {
+        "non_null": 1960,
+        "total": 1960,
+        "uniq": 1,
+        "sample": 20261224
+      },
+      "high": {
+        "non_null": 1960,
+        "total": 1960,
+        "uniq": 1261,
+        "sample": 263.8
+      },
+      "low": {
+        "non_null": 1960,
+        "total": 1960,
+        "uniq": 1257,
+        "sample": 249.2
+      },
+      "open": {
+        "non_null": 1960,
+        "total": 1960,
+        "uniq": 1218,
+        "sample": 254.0
+      },
+      "storage": {
+        "non_null": 1960,
+        "total": 1960,
+        "uniq": 1960,
+        "sample": "hk.00100"
+      },
+      "symbol": {
+        "non_null": 1960,
+        "total": 1960,
+        "uniq": 1960,
+        "sample": "00100.HK"
+      },
+      "volume": {
+        "non_null": 1960,
+        "total": 1960,
+        "uniq": 1339,
+        "sample": 17370643
+      }
+    }
+  },
+  "ohlcvault/stock_hk_hist": {
+    "columns": [
+      "date",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume",
+      "amount",
+      "af"
+    ],
+    "evidence": "docs/ohlcvault-fetch-clean-report.cn.md:50；af 全 None，见 7.2"
+  },
+  "known_exemptions": {
+    "ohlcvault/stock_hk_hist:af": "SDK 全 None；cleaner 映射 af→adj_factor 但 stk_ohlcv_hk output 无 adj_factor（docs/ohlcvault-fetch-clean-report.cn.md:131），无实际数据可落",
+    "baostock/stock_daily:adjustflag": "真实采样 2026-12-25：全列非空但恒为常量 3（不复权标志），无逐行信息量；仅作清洗上下文，不落 clean 契约",
+    "baostock/stock_hist:adjustflag": "真实采样 2026-12-25：全列非空但恒为常量 3（不复权标志），无逐行信息量；仅作清洗上下文，不落 clean 契约",
+    "baostock/stock_hist_5m:adjustflag": "真实采样 2026-12-25：全列非空但恒为常量 3（不复权标志），无逐行信息量；仅作清洗上下文，不落 clean 契约"
+  },
+  "verification_samples": {
+    "sampled_at": "2026-12-28",
+    "method": "--test /tmp/dfx-matrix-sample 沙箱真实采样（沿用项目 .env；不污染生产断点）",
+    "findings": [
+      "主备互校：baostock/stock_daily@2026-12-25（5225 行）与 ftshare/stock_snapshot 实测 2026-12-28 15:59 实时截面（5585 行）按标准代码对齐 5225 对；ftshare.prev_close 与 baostock.close(12-25) 匹配 5220/5225（中位绝对误差 0），证明两源价格准确但**快照的 --date 不约束实际行情日**。",
+      "交叉计算验证：ftshare avg 与 turnover/volume 在 5575/5575 行内绝对误差 ≤0.01（中位数 0）；baostock preclose 与 close/(1+pctChg/100) 在 5217/5217 行内误差 ≤0.02（中位 2.6e-6）。",
+      "可靠性边界：ftshare/stock_snapshot 为实时快照，任何按 --date 补历史日的调用都会把执行时刻行情写入历史日期路径；只允许在当日交易时段/收盘后抓取当日快照，不得用于历史日截面回放或跨日主备比对。",
+      "新契约落地实证：baostock:preclose 与 ftshare:prev_close 统一映射为 close_prev（close(t-1)，与 close_adj 复权口径语义不同），洗入 stk_preclose；真实清洗产出 baostock 5225 行、ftshare 5585 行，000001.SZ 两源 close_prev 同为 12.06。derive.d/stk_close.json 增加 stk_preclose@lag0 依赖与 close_prev.expect_zero = close_prev - stk_preclose.close_prev（容差 0.01）。",
+      "新契约落地实证：ftshare:change_rate_day5/10/20/60/120、change_rate_ytd 共 6 列洗入 stk_change_rate（5585 行全非空，小数比例），仅沉淀源值，待复权与 YTD 基准口径核实后再接自算 expect_zero；其余 9 列标记 deferred。"
+    ]
+  },
+  "known_deferred": {
+    "ftshare/etf_hist:ts_millis": "暂缓：真实时间戳（09:30 开市），待元数据契约 stk_meta 定稿后裁决",
+    "ftshare/etf_hist:ts_millis_open": "暂缓：真实时间戳（15:00 收盘），待元数据契约 stk_meta 定稿后裁决",
+    "ftshare/stock_snapshot:avg": "暂缓：可由 turnover/volume 自算交叉验证（5575/5575 误差≤0.01），暂不进主契约",
+    "ftshare/stock_snapshot:board": "暂缓：静态属性，待 stk_code 元数据契约定稿",
+    "ftshare/stock_snapshot:listing_date": "暂缓：静态属性，待 stk_code 元数据契约定稿",
+    "ftshare/stock_snapshot:name": "暂缓：静态属性，待 stk_code 元数据契约定稿",
+    "ftshare/stock_snapshot:symbol_id": "暂缓：可由 symbol 推导，待 stk_code 元数据契约定稿",
+    "ftshare/stock_snapshot:ts_millis": "暂缓：实时快照时间戳（2026-12-28 15:59），且快照忽略 --date，待元数据契约定稿",
+    "ohlcvault/stock_hk_daily:storage": "暂缓：1960/1960 与 symbol 一一对应（hk.00100），可由 symbol 推导，暂不落盘"
+  }
+}

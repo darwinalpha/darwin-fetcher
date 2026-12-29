@@ -1,0 +1,51 @@
+{
+  "help": "多周期涨跌幅清洗契约（源方返回值，供后续阶段自算基准比对）",
+  "mount": "cleaner.clean_type",
+  "import": [
+    "./stk_base.json"
+  ],
+  "stk_change_rate": {
+    "enabled": true,
+    "help": "源方多周期涨跌幅（小数比例，0.0263 = 2.63%；当前仅 ftshare/stock_snapshot 实时快照提供，无历史回放，用于后续自算基准比对）",
+    "output": [
+      "symbol",
+      "trade_date",
+      "change_rate_day5",
+      "change_rate_day10",
+      "change_rate_day20",
+      "change_rate_day60",
+      "change_rate_day120",
+      "change_rate_ytd"
+    ],
+    "sort": {
+      "trade_date": "descending",
+      "symbol": "ascending"
+    },
+    "fields": {
+      "change_rate_day5": {
+        "type": "float",
+        "help": "近 5 日涨跌幅（小数比例）"
+      },
+      "change_rate_day10": {
+        "type": "float",
+        "help": "近 10 日涨跌幅（小数比例）"
+      },
+      "change_rate_day20": {
+        "type": "float",
+        "help": "近 20 日涨跌幅（小数比例）"
+      },
+      "change_rate_day60": {
+        "type": "float",
+        "help": "近 60 日涨跌幅（小数比例）"
+      },
+      "change_rate_day120": {
+        "type": "float",
+        "help": "近 120 日涨跌幅（小数比例）"
+      },
+      "change_rate_ytd": {
+        "type": "float",
+        "help": "年初至今涨跌幅（小数比例）"
+      }
+    }
+  }
+}

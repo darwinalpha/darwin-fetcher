@@ -23,7 +23,7 @@
       }
     },
     "types": {
-      "stock_daily": { "outputs": ["stk_ohlcv", "stk_valuation", "stk_turnover", "stk_st"] },
+      "stock_daily": { "outputs": ["stk_ohlcv", "stk_preclose", "stk_valuation", "stk_turnover", "stk_st"] },
       "stock_hist": { "merge": "${this.clean.types.stock_daily}" },
       "stock_adj_daily": {
         "outputs": ["stk_adj"],

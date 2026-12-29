@@ -386,3 +386,52 @@ class TestDeriveEndToEnd:
         result = derive(custom_contract, "20261203", select_tree)
         assert list(result.df["symbol"]) == ["000001.SZ"]
         assert any("prev_close_custom" in w for w in result.warnings)
+
+
+class TestClosePrevDoubleCheck:
+    def test_close_prev_expect_zero_against_stk_preclose(self, select_tree: Path):
+        """Self-computed close(t-1) is checked against the source stk_preclose
+        contract rather than silently trusted."""
+        _write_select_parquet(
+            select_tree,
+            "20261203",
+            "stk_preclose",
+            pd.DataFrame(
+                {
+                    "symbol": ["000001.SZ", "600000.SH"],
+                    "trade_date": ["20261203"] * 2,
+                    "close_prev": [10.0, 20.0],
+                }
+            ),
+        )
+        contract = {
+            "clean_type": "stk_close_min",
+            "depends_on": [
+                {"clean_type": "stk_ohlcv", "lag": 0, "source": True},
+                {"clean_type": "stk_ohlcv", "lag": 1},
+                {"clean_type": "stk_preclose", "lag": 0},
+            ],
+            "output": ["symbol", "trade_date", "close", "close_prev"],
+            "sort": {"symbol": "ascending"},
+            "first_row_policy": "keep_with_flag",
+            "on_prev_missing": "skip",
+            "fields": {
+                "close_prev": {
+                    "formula": "stk_ohlcv(t-1).close",
+                    "expect_zero": "close_prev - stk_preclose.close_prev",
+                    "tolerance": 0.01,
+                }
+            },
+        }
+        result = derive(contract, "20261203", select_tree)
+        assert result.consistency["close_prev"]["nonzero"] == 0
+        assert result.consistency["close_prev"]["zero_pct"] == 100.0
+
+        # A divergent source value is reported, not fatal.
+        path = select_tree / "20261203" / "stk_preclose" / "stk_preclose.parquet"
+        frame = pd.read_parquet(path)
+        frame.loc[frame["symbol"] == "000001.SZ", "close_prev"] = 9.5
+        frame.to_parquet(path, compression="zstd", index=False)
+        result2 = derive(contract, "20261203", select_tree)
+        assert result2.consistency["close_prev"]["nonzero"] == 1
+        assert any("expect_zero inconsistent: close_prev" in w for w in result2.warnings)

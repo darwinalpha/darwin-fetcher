@@ -452,16 +452,20 @@ def test_us_source_middleware():
 def test_clean_map_for():
     assert config.clean_map_for("baostock", "stock_daily") == [
         "stk_ohlcv",
+        "stk_preclose",
         "stk_valuation",
         "stk_turnover",
         "stk_st",
     ]
     assert config.clean_map_for("baostock", "stock_hist") == [
         "stk_ohlcv",
+        "stk_preclose",
         "stk_valuation",
         "stk_turnover",
         "stk_st",
     ]
+    assert "stk_preclose" in config.clean_map_for("ftshare", "stock_snapshot")
+    assert "stk_change_rate" in config.clean_map_for("ftshare", "stock_snapshot")
     assert config.clean_map_for("tushare", "stock_daily") == ["stk_ohlcv"]
     assert config.clean_map_for("massive", "stock_us_daily") == ["stk_ohlcv_us"]
     assert config.clean_map_for("yfinance", "stock_us_info") == ["stk_us_profile"]
@@ -496,9 +500,10 @@ def test_run_clean_end_to_end(tmp_path):
     assert marker == cleaner.CLEAN_RESULT_MARKER and exit_str == "0"
     assert unit == "baostock/stock_daily@2026-11-27"
     outputs = json.loads(outputs_json)
-    # baostock stock_daily maps to four contracts sharing one raw frame.
+    # baostock stock_daily maps to five contracts sharing one raw frame.
     assert [o["clean_type"] for o in outputs] == [
         "stk_ohlcv",
+        "stk_preclose",
         "stk_valuation",
         "stk_turnover",
         "stk_st",
