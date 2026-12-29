@@ -230,6 +230,19 @@ def rate_limit(source: str, type_config: Optional[Dict[str, Any]] = None) -> Dic
     return resolved
 
 
+def suspicious_empty_exempt() -> frozenset[str]:
+    """``source/type`` pairs whose 0-row result is an expected event/history gap.
+
+    Event-driven types (suspensions, adjustments, fundamentals, valuations,
+    profile) and history-range types legitimately return no rows when nothing
+    happened in the window. They log at INFO and do not write the batch's
+    SUSPICIOUS-EMPTY marker, so readiness alerts stay focused on current-day
+    market data.
+    """
+    items = setting("fetcher.suspicious_empty_exempt", []) or []
+    return frozenset(str(x) for x in items if isinstance(x, str))
+
+
 def auth_config(source: str) -> Dict[str, Any]:
     """Return the auth declaration for a source (empty dict if none)."""
     value = get_config(f"adapter.{source.lower()}.auth") or {}

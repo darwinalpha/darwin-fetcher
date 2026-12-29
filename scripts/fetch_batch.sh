@@ -418,9 +418,10 @@ fetch_run_unit() {  # <src> <ftype> <date_label> <date_args> [unit args...]
   # SUSPICIOUS-EMPTY is a log-only warning from run_fetch (0 rows can be a
   # holiday, but it is also how a wrong request looks). Surface its count in
   # the batch summary so it cannot be missed just because nobody read per-unit
-  # logs -- see §15.8 of HANDOFF.
+  # logs -- see §15.8 of HANDOFF. Event/history-range types exempted in
+  # fetcher.json log at INFO (no marker), so only [WARNING] lines count here.
   [ -d "$RESULTS_DIR" ] || return 130
-  if { [ -n "$suspicious_marker" ] && [ -s "$suspicious_marker" ]; } || grep -aq 'SUSPICIOUS-EMPTY' "$out"; then
+  if { [ -n "$suspicious_marker" ] && [ -s "$suspicious_marker" ]; } || grep -aq '\[WARNING\].*SUSPICIOUS-EMPTY' "$out"; then
     printf '%s\t%s\n' "$src" "$task_id" >> "$RESULTS_DIR/suspicious_empty.tsv"
   fi
   [ -n "$suspicious_marker" ] && rm -f "$suspicious_marker"

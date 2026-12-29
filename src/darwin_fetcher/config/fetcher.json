@@ -17,6 +17,23 @@
     "base_dir": "${root.storage.data}/raw",
     "done_dir": "${root.storage.done_root}/fetch"
   },
+  "suspicious_empty_exempt": [
+    "baostock/stock_adj_daily",
+    "baostock/stock_adj_hist",
+    "finzdata/stock_us_adj_hist",
+    "finzdata/stock_us_fundamentals",
+    "finzdata/stock_us_profile",
+    "finzdata/stock_us_valuation",
+    "ftshare/etf_hist",
+    "massive/stock_us_hist",
+    "ohlcvault/stock_hk_hist",
+    "tickflow/stock_hk_adj_hist",
+    "tickflow/stock_hk_hist",
+    "tickflow/stock_us_hist",
+    "tushare/stock_fundamentals_hist",
+    "tushare/stock_limit_hist",
+    "tushare/stock_suspend_hist"
+  ],
   "cli": {
     "cli_args": {
       "source": {

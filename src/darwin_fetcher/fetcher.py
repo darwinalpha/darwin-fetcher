@@ -461,8 +461,8 @@ def run_fetch(
         )
         # Per-write details (row count, emptiness, target parquet path) are
         # DEBUG: the unit's terminal state is already reported at INFO by
-        # fetch-wrapper, and a 0-row result still raises SUSPICIOUS-EMPTY at
-        # WARNING with its full params.
+        # fetch-wrapper, and a 0-row result still raises SUSPICIOUS-EMPTY with
+        # its full params (WARNING for current-day data, INFO for event types).
         LOG.debug(
             "fetch %s/%s: rows=%d empty=%s -> %s",
             source,
@@ -474,26 +474,33 @@ def run_fetch(
         # An empty frame is a legitimate outcome (holiday, no listing yet), but
         # it is also how a *wrong* request looks: a bad symbol, a mistyped
         # parameter, a date outside the listing. Those must not pass silently
-        # as "no data today". Log only -- the exit code and the record keep
-        # their meaning; a human (or the run summary) decides.
+        # as "no data today". Event/history-range types in
+        # fetcher.suspicious_empty_exempt are expected to be empty: log INFO
+        # and skip the batch marker so they do not dilute readiness alerts.
         if write.empty and not dry_run:
-            LOG.warning(
+            exempt = f"{source}/{fetch_type}" in config.suspicious_empty_exempt()
+            log_fn = LOG.info if exempt else LOG.warning
+            log_fn(
                 "SUSPICIOUS-EMPTY %s/%s: 0 rows for params=%s -- confirm the "
-                "date/symbol are inside the source's coverage",
+                "date/symbol are inside the source's coverage%s",
                 source,
                 fetch_type,
                 {k: v for k, v in fetch_params.items() if k not in ("root",)},
+                " (event/history-range type: expected empty)"
+                if exempt
+                else "",
             )
             # A resident worker's stderr goes to its own log, not the wrapper's
             # stdout, so the batch's grep of the wrapper output misses this
             # warning. A marker file gives the batch an exact per-unit signal.
-            marker = os.environ.get("DFX_SUSPICIOUS_EMPTY_MARKER")
-            if marker:
-                try:
-                    with open(marker, "a", encoding="utf-8") as fh:
-                        fh.write("1\n")
-                except OSError:
-                    pass
+            if not exempt:
+                marker = os.environ.get("DFX_SUSPICIOUS_EMPTY_MARKER")
+                if marker:
+                    try:
+                        with open(marker, "a", encoding="utf-8") as fh:
+                            fh.write("1\n")
+                    except OSError:
+                        pass
         return EXIT_OK
 
     except KeyboardInterrupt:

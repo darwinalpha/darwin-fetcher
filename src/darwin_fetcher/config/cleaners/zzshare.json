@@ -27,7 +27,8 @@
       "stock_lhb_daily": {
         "outputs": ["stk_lhb"],
         "mapping": { "merge": "${this.clean.field.mapping}" },
-        "transform": { "merge": "${this.clean.field.transform}" }
+        "transform": { "merge": "${this.clean.field.transform}" },
+        "context": { "trade_date": "unit" }
       },
       "stock_plate_rank_daily": {
         "outputs": ["stk_plate_rank"],

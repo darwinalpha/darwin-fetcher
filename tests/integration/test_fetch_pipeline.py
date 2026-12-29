@@ -482,3 +482,32 @@ def test_empty_result_writes_suspicious_empty_marker(tmp_path, monkeypatch):
     monkeypatch.setenv("DFX_SUSPICIOUS_EMPTY_MARKER", str(marker))
     assert fetcher_module.run_fetch(_args(tmp_path)) == EXIT_OK
     assert marker.read_text(encoding="utf-8").strip() == "1"
+
+
+def test_exempt_event_type_empty_logs_info_without_marker(tmp_path, monkeypatch, caplog):
+    import pandas as pd
+    from tests.fakes.fake_adapter import FakeAdapter
+    from darwin_fetcher import config
+
+    config.load_config()
+    assert "baostock/stock_adj_hist" in config.suspicious_empty_exempt()
+
+    def fake_register(manager):
+        manager.register("baostock", lambda: FakeAdapter(pd.DataFrame()))
+
+    monkeypatch.setattr(fetcher_module, "_register_adapters", fake_register)
+    marker = tmp_path / "suspicious.marker"
+    monkeypatch.setenv("DFX_SUSPICIOUS_EMPTY_MARKER", str(marker))
+    args = _args(
+        tmp_path,
+        type="stock_adj_hist",
+        symbol="000001.SZ",
+        **{"start-date": "2026-11-01", "end-date": "2026-11-30"},
+    )
+    with caplog.at_level("INFO", logger="darwin_fetcher.fetcher"):
+        assert fetcher_module.run_fetch(args) == EXIT_OK
+    assert not marker.exists()
+    matches = [r for r in caplog.records if "SUSPICIOUS-EMPTY" in r.getMessage()]
+    assert len(matches) == 1
+    assert matches[0].levelname == "INFO"
+    assert "expected empty" in matches[0].getMessage()

@@ -364,7 +364,7 @@ def render_markdown(
     a("")
     a("### 5.2 截面与历史比对")
     a("")
-    a("- 同一 `(source, type)` 的截面日与历史区间重叠日必须逐行相等（例如 `stock_snapshot` 15:15 首抓 vs 17:15 补抓、global/gold 08:45 vs 10:45、美股 10:00 vs 12:00）；")
+    a("- 同一 `(source, type)` 的截面日与历史区间重叠日必须逐行相等（例如 `stock_snapshot` 16:15 首抓 vs 17:15 补抓、global/gold 08:45 vs 10:45、美股 10:00 vs 12:00）；")
     a("- `select` 阶段按 `(date, clean_type)` 合并时，校验 `data/select/.../_manifest.json` v2 的 `rows` 与 `source_rows`、`conflicts`、`intra_source_inconsistent`，行数变化必须可解释；")
     a("- 每日与上一交易日比对行数与标的集合，异常波动（如全市场行数骤降、symbol 集合缺头部标的）触发告警而非静默入库。")
     a("")
