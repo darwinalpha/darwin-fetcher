@@ -757,6 +757,7 @@ def test_suspicious_empty_exempt_and_lhb_trade_date_context():
     assert "tushare/stock_suspend_hist" in exempt
     assert "baostock/stock_adj_hist" in exempt
     assert "finzdata/stock_us_valuation" in exempt
+    assert "fuyao/stock_adj_event_hist" in exempt
     # Current-day market data must stay as WARNING readiness signals.
     assert "baostock/stock_daily" not in exempt
     assert "zzshare/stock_lhb_daily" not in exempt

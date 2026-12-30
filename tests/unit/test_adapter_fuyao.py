@@ -152,3 +152,32 @@ def test_requires_a_key():
     adapter = FuyaoAdapter()
     with pytest.raises(AdapterAuthError):
         adapter.ensure_ready({"api_key": ""})
+
+
+def test_no_adjustment_events_is_an_empty_frame_not_a_fail():
+    """code=3002 'No adjustment events' means the thscode never had a
+    corporate action; the fetch tier must write `empty.` rather than burn
+    the cross-day fail budget on a permanently eventless symbol."""
+    payload = _envelope(
+        [],
+        code=3002,
+        message="No adjustment events for thscode=001239.SZ",
+    )
+    adapter, _ = _adapter(payload)
+    df = adapter.collect_once("adjustment_factors", thscode="001239.SZ")
+    assert df.empty
+
+
+@pytest.mark.parametrize(
+    "method, message",
+    [
+        ("trading_days", "No adjustment events"),
+        ("adjustment_factors", "some other business error"),
+    ],
+)
+def test_unrelated_3002_still_raises(method, message):
+    """Keep the business-empty carve-out narrow: any other 3002 must stay
+    a visible AdapterDataError."""
+    adapter, _ = _adapter(_envelope([], code=3002, message=message))
+    with pytest.raises(AdapterDataError):
+        adapter.collect_once(method)

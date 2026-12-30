@@ -25,6 +25,7 @@
     "finzdata/stock_us_profile",
     "finzdata/stock_us_valuation",
     "ftshare/etf_hist",
+    "fuyao/stock_adj_event_hist",
     "massive/stock_us_hist",
     "ohlcvault/stock_hk_hist",
     "tickflow/stock_hk_adj_hist",

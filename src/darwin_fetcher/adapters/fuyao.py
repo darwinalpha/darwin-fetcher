@@ -54,6 +54,15 @@ _RATE_CODES = {4001}
 _PARAM_CODES = {1001, 1002, 1003, 1004}
 _UPSTREAM_CODES = {5001, 5002, 5003}
 
+# Business-empty responses: `adjustment_factors` returns code=3002 with
+# "No adjustment events" when a thscode has no corporate-action events at all.
+# That is a legitimate empty result (like a sparse adjustment factor day), not
+# an upstream failure; treating it as empty avoids burning the cross-day
+# fail/empty attempt budget on permanently eventless symbols.
+_EMPTY_EVENT_METHODS = frozenset({"adjustment_factors"})
+_EMPTY_EVENT_CODES = frozenset({3002})
+_EMPTY_EVENT_MESSAGE = "no adjustment events"
+
 
 class FuyaoAdapter(BaseAdapter):
     pagination_mode = PaginationMode.NONE
@@ -211,6 +220,8 @@ class FuyaoAdapter(BaseAdapter):
 
             code = body.get("code")
             if code != 0:
+                if self._is_business_empty(method, code, body):
+                    return pd.DataFrame()
                 raise self._business_error(method, code, body)
 
             return self._to_frame(body.get("data"))
@@ -252,6 +263,17 @@ class FuyaoAdapter(BaseAdapter):
             if not isinstance(value, (list, dict))
         }
         return self._to_dataframe([scalar]) if scalar else pd.DataFrame()
+
+    @staticmethod
+    def _is_business_empty(method: str, code: Any, body: Dict[str, Any]) -> bool:
+        """Return True only for the documented 'no events' business-empty case.
+
+        Scoped to method + code + message so an unrelated 3002 from another
+        endpoint (or with a different message) still surfaces as an error.
+        """
+        if method not in _EMPTY_EVENT_METHODS or code not in _EMPTY_EVENT_CODES:
+            return False
+        return _EMPTY_EVENT_MESSAGE in str(body.get("message") or "").lower()
 
     def _business_error(self, method: str, code: Any, body: Dict[str, Any]) -> Exception:
         message = str(body.get("message") or "")
