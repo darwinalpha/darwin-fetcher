@@ -8,6 +8,11 @@
 #   bash scripts/utils/build_run.sh            # 执行完整更新
 #   bash scripts/utils/build_run.sh --check    # 只比对指纹，不 pull / 不 build
 #
+# 安全闸门（在 do_pull / rebuild / 替换容器之前）：
+#   检测容器内是否仍有抓取/清洗/select/derive/维护任务在运行；若有则在
+#   命令行打印 WARN 与进程清单并立即退出，避免替换容器时中断正在进行的
+#   任务或让代码与运行中任务错配。
+#
 # 变动分类（关键设计）：
 #   1. 代码指纹 —— src/ scripts/ docker/Dockerfile pyproject.toml uv.lock git HEAD
 #      这些走 COPY 进镜像，变化必须 rebuild + 替换容器。
@@ -23,6 +28,7 @@
 #   DFX_DEPLOY_ENV_FILE / DFX_DEPLOY_DATA_DIR / DFX_DEPLOY_LOG_DIR
 #   DFX_DEPLOY_CRON_LOG_DIR / DFX_DEPLOY_CRON_DIR / DFX_DEPLOY_STATE
 #   DFX_DEPLOY_STOP_TIMEOUT / DFX_DEPLOY_OLD_DATA_DIR
+#   DFX_DEPLOY_TASK_PATTERN（容器内任务进程正则，默认覆盖全部业务脚本/入口）
 
 set -euo pipefail
 
@@ -39,9 +45,13 @@ DFX_DEPLOY_STATE="${DFX_DEPLOY_STATE:-/data/work/.darwin-fetcher-deploy-state}"
 DFX_DEPLOY_STOP_TIMEOUT="${DFX_DEPLOY_STOP_TIMEOUT:-60}"
 # 可选历史数据挂载：宿主机目录存在才挂，不存在则跳过（不报致命错）
 DFX_DEPLOY_OLD_DATA_DIR="${DFX_DEPLOY_OLD_DATA_DIR:-/data/backup/data/raw}"
+# 容器内「业务任务」进程特征：一次性编排脚本、wrapper、常驻消费脚本与 python 入口。
+# 不按「所有 python 进程」判定，避免把 supervisord / cron / cron-watch 误当成任务。
+DFX_DEPLOY_TASK_PATTERN="${DFX_DEPLOY_TASK_PATTERN:-scripts/(fetch_batch|fetch_wrapper|clean_batch|clean_wrapper|clean_consumer|clean_event_consumer|select_batch|select_wrapper|derive_batch|derive_wrapper|slice_hist|repair_fetch|rotate_logs)\\.sh|darwin_fetcher\\.(share|fetcher|cleaner|selector|derive)|darwin-(fetch|clean|select)\\b}"
 # ================================================
 
 log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
+warn() { log "WARN: $*" >&2; }
 die() { log "ERROR: $*" >&2; exit 1; }
 
 # 代码指纹：进入镜像的内容，变化需 rebuild + 替换容器
@@ -105,6 +115,21 @@ preflight() {
   [ -f "$DFX_DEPLOY_PROJECT_DIR/docker/Dockerfile" ] || die "缺少 docker/Dockerfile"
   [ -d "$DFX_DEPLOY_CRON_DIR" ] || die "缺少 cron 目录: $DFX_DEPLOY_CRON_DIR"
   mkdir -p "$DFX_DEPLOY_DATA_DIR" "$DFX_DEPLOY_LOG_DIR" "$DFX_DEPLOY_CRON_LOG_DIR"
+}
+
+# 安全闸门：容器仍有业务任务运行时拒绝更新（含 git pull / rebuild / 换容器）。
+assert_no_active_tasks() {
+  local running
+  # 容器不存在时 docker exec 失败，running 为空 -> 首次部署放行
+  running="$(docker exec "$DFX_DEPLOY_CONTAINER" ps -eo pid,args 2>/dev/null \
+    | grep -E "$DFX_DEPLOY_TASK_PATTERN" \
+    | grep -vE 'grep -E|ps -eo' \
+    | cut -c1-200 || true)"
+  [ -n "$running" ] || return 0
+
+  warn "build_run 已中止：容器 $DFX_DEPLOY_CONTAINER 仍有任务在运行，请等待结束后重试"
+  printf '%s\n' "$running" >&2
+  die "容器 $DFX_DEPLOY_CONTAINER 有任务在运行，已退出（未 pull / 未 rebuild / 未替换容器）"
 }
 
 do_pull() {
@@ -200,6 +225,7 @@ main() {
     return 0
   fi
 
+  assert_no_active_tasks
   do_pull
   code_after="$(code_fingerprint "$DFX_DEPLOY_PROJECT_DIR")"
   config_after="$(config_fingerprint)"
