@@ -30,7 +30,7 @@ M0 落库契约定稿 + raw→clean 覆盖矩阵（今天落实）
 | --- | --- | --- |
 | fetch | 8 源 / 50 type；统一 unit 预过滤、跨日 3 次预算、`--notify`；16 条 cron 全量启用 | 首日全量 cron 待观察（10:45/12:00 第二抓含当天的 `empty.` 预算行为） |
 | clean | 56 个 `clean.d/*.json` 契约、48 个 enabled（新增 `stk_preclose` / `stk_change_rate`）；本地已有 `stk_adj` / `etf_ohlcv` / `etf_turnover` 输出 | 覆盖矩阵已出：类型级 55/55 全覆盖，字段级 10 个实测类型 114/127 列落地、9 列暂缓、4 列豁免，45 个类型待实测 |
-| select & merge | `selector.py` 已实现 stage-1 多源合并（`darwin-merger` 加权证据、manifest v2、不扩散抑制写盘）；`derive.py` 已实现 stage-2；`select_batch.sh` 已实现 mtime diff 增量、worker、断点、notify。实测 `--check` 得 **7 个待选 `(date, ct)` 单元**，`derive_batch.sh --check` 为空 | 生产 cron 无 clean/select/derive 行；merge 输出与落库契约未对齐；全量数据未验证 |
+| select & merge | `selector.py` 已实现 select 多源合并（`darwin-merger` 加权证据、manifest v2、不扩散抑制写盘）；`derive.py` 已实现 derive；`select_batch.sh` 已实现 mtime diff 增量、worker、断点、notify。实测 `--check` 得 **7 个待选 `(date, ct)` 单元**，`derive_batch.sh --check` 为空 | 生产 cron 无 clean/select/derive 行；merge 输出与落库契约未对齐；全量数据未验证 |
 | load | `data/done/load/` 目录契约已预留 | 无 loader、batch/wrapper、DDL、PostgreSQL 驱动与连接配置 |
 
 ---
@@ -61,8 +61,8 @@ M0 落库契约定稿 + raw→clean 覆盖矩阵（今天落实）
 
 ## 3. M1 — select & merge 按日新增可用（依赖 M0 契约）
 
-1. **本地实跑基线**：用 `select_batch.sh --check` 的 7 个单元实跑，验证 `data/select/{date}/{ct}/{ct}.parquet`、`_manifest.json`、`SELECT_RESULT` 末行与 `data/done/select` 断点；二次运行 `--check` 为空、文件与 manifest mtime 不变（不扩散生效）。
-2. **契约成文**：把「按日新增」判据与 `docs/HANDOFF.md` §16 遗留的「两个 select 阶段共用判据」补入 `docs/NON_PROPAGATION.md`、`docs/done-contract.cn.md`，与 M0 落库契约的主键/日界一致。
+1. **本地实跑基线（已完成，2026-12-29）**：清空本地 `data/` 后用 8 源真实小样本（41 raw / 52 clean）实跑 select 与 derive，产出 34 个 select parquet（28 类 × 2 日）+ `stk_close@20261228`；三源 `stk_ohlcv@20261228` 仲裁审计完整，`close_prev` 双算一致率 94.16%；强制重跑输出 `changed=false` 且 parquet/manifest mtime 不变；`slice_hist.sh` 修复 Windows 路径归一并补 `--mode all`，拆日缓存实证命中。**DB 相关步骤（下文的 DDL / loader / 调度接线）按约定暂缓。**
+2. **契约成文**：把「按日新增」判据与 `docs/HANDOFF.md` §16 遗留的「select/derive 共用判据」补入 `docs/NON_PROPAGATION.md`、`docs/done-contract.cn.md`，与 M0 落库契约的主键/日界一致。
 3. **merge 输出对齐落库**：确认 `selector.py` 输出列顺序/类型与宽表 DDL 一致；`_manifest.json` v2 中 `rows`、`source_rows`、`conflicts` 字段可被 M2 loader 直接消费。
 4. **调度接线**：`cron/fetch.cron.example` 增补 clean → select → derive 行（fetch 第二抓窗口之后，建议 19:30 select、20:00 derive，带 `--notify`）；部署前核对生产容器原有调度，避免重复行。
 5. **回归测试**：新增「select 幂等重跑不写盘」「按日新增只触发变更单元」「manifest v2 字段完整」用例，保持 675 passed / 1 skipped 基线。

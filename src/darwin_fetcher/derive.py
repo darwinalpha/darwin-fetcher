@@ -34,8 +34,8 @@ bare self field -> ``_self["field"]``).
 
 Exit codes follow the select protocol: 0 ok / 2 config error (bad contract)
 / 1 formula evaluation failure / 5 skip (no usable base table for this date).
-The last stdout line is the same ``SELECT_RESULT`` machine record the stage-1
-engine emits, so the wrapper and batch tiers are stage-agnostic.
+The last stdout line is the same ``SELECT_RESULT`` machine record the select
+engine emits, so the wrapper and batch tiers are tier-agnostic.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ from .writer import atomic_write_json, hash_data_file, write_parquet_atomic
 
 LOG = get_logger(__name__)
 
-#: Machine-readable last-stdout line (same contract as stage 1).
+#: Machine-readable last-stdout line (same contract as select).
 SELECT_RESULT_MARKER = "SELECT_RESULT"
 
 #: Manifest schema of this stage.
@@ -314,7 +314,7 @@ def topo_sort_fields(formula_map: Dict[str, str]) -> List[str]:
 
 
 def _select_parquet_path(select_base: Path, trade_date: str, ct: str) -> Path:
-    """data/select/{date}/{ct}/{ct}.parquet (stage-1 output layout)."""
+    """data/select/{date}/{ct}/{ct}.parquet (select output layout)."""
     return select_base / trade_date / ct / f"{ct}.parquet"
 
 

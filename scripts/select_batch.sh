@@ -188,20 +188,20 @@ if [ "$CHECK" -eq 1 ]; then
   fi
 fi
 
-# ---- 2. Stage 0: prepare the time-slice cache for the involved cts ----
+# ---- 2. prepare the time-slice cache for the involved cts ----
 # select reads ONLY data/cache, never falls back to N symbol files (the full
 # range is TB-scale IO). slice_hist.sh is a no-op scan when the cache is
 # already up to date. Failure is non-fatal: units with a missing cache exit 7
 # in the engine and the quarantine below skips the rest of that ct.
 CTS_CSV="$(cut -f2 "$TASKS_FILE" | sort -u | paste -sd, -)"
 if [ -n "$CTS_CSV" ] && [ "$CHECK" -eq 0 ]; then
-  dfx::log::debug "Stage 0: prepare slice cache for ct: $CTS_CSV"
+  dfx::log::debug "slice cache: prepare for ct: $CTS_CSV"
   SLICE_RC=0
-  bash "$SLICE_HIST" --clean-type "$CTS_CSV" --root "$ROOT" >>"${DFX_LOG_FILE:-/dev/null}" 2>&1 || SLICE_RC=$?
+  bash "$SLICE_HIST" --mode all --clean-type "$CTS_CSV" --root "$ROOT" >>"${DFX_LOG_FILE:-/dev/null}" 2>&1 || SLICE_RC=$?
   case "$SLICE_RC" in
-    0) dfx::log::debug "Stage 0: slice cache ready" ;;
-    7) dfx::log::warn "Stage 0: another slice_hist is running (rc=7); missing caches will exit 7 in select" ;;
-    *) dfx::log::warn "Stage 0: slice_hist returned $SLICE_RC; missing caches will exit 7 in select" ;;
+    0) dfx::log::debug "slice cache: ready" ;;
+    7) dfx::log::warn "slice cache: another slice_hist is running (rc=7); missing caches will exit 7 in select" ;;
+    *) dfx::log::warn "slice cache: slice_hist returned $SLICE_RC; missing caches will exit 7 in select" ;;
   esac
 fi
 

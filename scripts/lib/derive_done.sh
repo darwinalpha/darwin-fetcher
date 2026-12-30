@@ -12,7 +12,7 @@
 #   previous trade date). The unit must re-run when any dep's select output
 #   changed. The batch scan (derive_done_scan.py) defines:
 #     input_latest_mtime = max dep parquet mtime covering this unit
-#   and the diff test stays the stage-1 shape "dep_mtime > recorded -> run",
+#   and the diff test stays the select shape "dep_mtime > recorded -> run",
 #   so a stale unit is one whose deps moved after the last derive ran.
 #   skip. is always terminal; fail. is never terminal.
 #

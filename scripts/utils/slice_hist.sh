@@ -254,6 +254,11 @@ if [ "$NO_REQUIRE_COMPLETE" -eq 1 ]; then
 fi
 
 # Post-parse validation beyond dsh::cli's reach (ranges and enums).
+# find normalises a Windows root to POSIX separators on output, so the scan and
+# cache bases must use "/" for index(dir, base "/") in list_slice_dirs to match
+# on Windows hosts (production containers already use POSIX paths).
+CLEAN_BASE_DIR="${CLEAN_BASE_DIR//\\//}"
+CACHE_BASE_DIR="${CACHE_BASE_DIR//\\//}"
 CLEAN_BASE_DIR="${CLEAN_BASE_DIR%/}"
 CACHE_BASE_DIR="${CACHE_BASE_DIR%/}"
 

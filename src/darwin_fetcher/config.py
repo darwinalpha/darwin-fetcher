@@ -35,9 +35,9 @@ _MOUNTED_FILES = (
     # contract never needs a code edit (order matters: the "cleaner" root must
     # exist before submounts onto "cleaner.clean_type" / "cleaner.{source}").
     "cleaner.json",
-    # Select stage (stage 1 multi-source merge): global settings only. The
-    # derive-stage contracts live in derive.d/ and are NOT mounted here --
-    # they are globbed after clean.d so the derive stage can read them.
+    # Select tier (multi-source merge): global settings only. The
+    # derive contracts live in derive.d/ and are NOT mounted here --
+    # they are globbed after clean.d so derive can read them.
     "selector.json",
 )
 
@@ -525,11 +525,11 @@ def derive_contract(clean_type: str) -> Dict[str, Any]:
 def select_contract(clean_type: str) -> Dict[str, Any]:
     """Return the select contract view for one clean type.
 
-    Stage 1 consumes a clean contract only: the row key is the clean
+    select consumes a clean contract only: the row key is the clean
     contract's ``sort`` (its keys are the row identity columns) and the value
-    columns are its ``output``. The derive-stage declaration
+    columns are its ``output``. The derive declaration
     (``selector.select_type.<ct>``) is intentionally not read here -- the
-    derive config is mounted by the derive stage, not the select stage.
+    derive config is mounted by derive, not by select.
     """
     return clean_type_config(clean_type)
 

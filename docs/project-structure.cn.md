@@ -44,9 +44,9 @@ darwin-fetcher/
 │   ├── errors.py                      # 异常 → 退出码映射
 │   ├── share/fetch.py                 # 三层第三层：darwin-fetch 入口（CliApp + Actions）
 │   ├── fetcher.py                     # 编排：渲染配置 → 采集 → 写入
-│   ├── selector.py                    # Stage 1 多源合并 + 按契约路由 Stage 2
-│   ├── derive.py                      # Stage 2 派生引擎 + run_derive_unit 编排
-│   ├── equivalence.py                 # 两阶段共用：df_equal / sort_for_output / relative_to_root
+│   ├── selector.py                    # select 多源合并 + 按契约路由 derive
+│   ├── derive.py                      # derive 派生引擎 + run_derive_unit 编排
+│   ├── equivalence.py                 # select/derive 共用：df_equal / sort_for_output / relative_to_root
 │   ├── request.py                     # CollectRequest 构造（委托 darwin-collector）
 │   ├── writer.py                      # 原子写 parquet + manifest
 │   ├── dates.py                       # 薄封装 darwin-calendar + 数据就绪规则

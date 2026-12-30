@@ -183,7 +183,7 @@ class TestSelectBatchDiff:
         assert run(SELECT_BATCH, "--clean-type", "stk_ohlcv", "--jobs", "1",
                    "--root", root.as_posix(), env=env).returncode == 0
         # touch 20261124's clean parquet NEWER and refresh its slice marker so
-        # Stage 0 stays a no-op scan
+        # slice-cache prep stays a no-op scan
         newer = root / "data/clean/stk_ohlcv/baostock/20261124/20261124.parquet"
         os.utime(newer, (1705000000, 1705000000))
         write_slice_marker(

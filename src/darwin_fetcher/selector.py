@@ -1,5 +1,5 @@
 #src/darwin_fetcher/selector.py
-"""Select stage python tier (stage 1: multi-source merge).
+"""Select tier: multi-source merge (formerly "stage 1").
 
 Unit of work = one (clean_type, trade_date). The stage reads every clean
 output that covers that trade date, normalises them to the clean contract's
@@ -34,10 +34,11 @@ can outvote a lone high-priority source. ``selector.arbitration.source_priority`
 therefore read as a *weight ladder* rather than a hard order -- see
 ``_source_weights``.
 
-Two stages, routed by contract. A clean type whose ``selector.select_type``
-declaration carries ``depends_on`` is a *derived* type and runs the derive tier (the
-derive engine in :mod:`.derive`); everything else runs stage 1 (multi-source
-merge). ``--stage``, when passed, must match the contract-derived stage.
+Two tiers, routed by contract: select and derive. A clean type whose
+``selector.select_type`` declaration carries ``depends_on`` is a *derived* type
+and runs derive (the engine in :mod:`.derive`); everything else runs select
+(multi-source merge). ``--stage`` (1=select, 2=derive), when passed, must match
+the contract-derived tier.
 """
 
 from __future__ import annotations
@@ -800,7 +801,7 @@ def run_select(args: Dict[str, Any]) -> int:
 
     # Stage is contract-driven, mirroring old-fetch's selector: a clean type
     # whose derive declaration carries depends_on is a derived type;
-    # everything else is a merge type (stage 1). --stage, when passed, must
+    # everything else is a select (merge) type. --stage, when passed, must
     # agree with the contract, else the unit is mis-declared.
     derive_cfg = config.derive_contract(clean_type)
     is_derived = bool(derive_cfg.get("depends_on"))

@@ -19,7 +19,7 @@ Notes:
 
 SKIP_MTIME:
     The sentinel for skip.* meaning "never re-run". It is the epoch of
-    9999-12-31 23:59:59 UTC. The stage-1 diff test is
+    9999-12-31 23:59:59 UTC. The select diff test is
     "max_mtime > input_latest_mtime -> run", so SKIP_MTIME can never satisfy it.
 """
 

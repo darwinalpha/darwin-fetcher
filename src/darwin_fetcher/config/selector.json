@@ -12,7 +12,7 @@
     },
     "stage": {
       "type": "int",
-      "help": "执行阶段：1 多源合并（默认，按契约自动判定）/ 2 派生；不传则按契约 is_derived 自动判定"
+      "help": "执行层：1 select 多源合并（默认，按契约自动判定）/ 2 derive 派生；不传则按契约 depends_on 自动判定"
     },
     "root": {
       "type": "str",

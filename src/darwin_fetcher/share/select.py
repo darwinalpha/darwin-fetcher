@@ -26,7 +26,7 @@ def build_app() -> CliApp:
             "cli_args": config.setting("selector.cli_args") or {},
         },
         prog="darwin-select",
-        help="darwin-fetcher: stage-1 multi-source select of clean outputs",
+        help="darwin-fetcher: select (multi-source merge) of clean outputs",
         registry=ActionRegistry(),
     )
 

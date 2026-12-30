@@ -160,7 +160,7 @@ def scan_derive_tasks(
             count += 1
             tasks.append((date, ct, max_mtime))
 
-    # date DESC, ct ASC (same ordering convention as the stage-1 task list).
+    # date DESC, ct ASC (same ordering convention as the select task list).
     tasks.sort(key=lambda item: item[0], reverse=True)
     tasks.sort(key=lambda item: item[1])
     return tasks

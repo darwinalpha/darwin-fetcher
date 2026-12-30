@@ -56,8 +56,8 @@ fetch_batch.sh        编排层：全局匹配 (source,type) → 按源分组并
   都不投；只有生产者，暂无消费者（D25）。
 - **配置驱动与职责单一**：交易所日历从 clean 契约的 `exchange` 读取（不写死 `SSE`），
   `derive` 的首行丢弃按 `lag > 0` 依赖动态判定（不写死 `close_prev`）；
-  `selector.py` 只做 Stage 1 合并与路由，Stage 2 编排在 `derive.py::run_derive_unit`，
-  两阶段共用的等价比较/排序/路径渲染收敛到 `equivalence.py`（无模块级全局状态）。
+  `selector.py` 只做 select 多源合并与路由，derive 编排在 `derive.py::run_derive_unit`，
+  select/derive 共用的等价比较/排序/路径渲染收敛到 `equivalence.py`（无模块级全局状态）。
 - **检查点零冷启动**：`done.sh` / `clean_done.sh` / `stage_done.sh` 统一用 jq（系统 PATH，
   可用 `DARWIN_SH_TOOL_JQ` 覆盖）原子写记录、统计 outputs 行数，`stage_done.sh` 是
   select/derive 的共用层。jq 是运行前置依赖，不再随仓库附带二进制。
