@@ -166,3 +166,24 @@ def test_auto_symbol_failure_fails_fast_with_clear_error(stub: Path) -> None:
     finally:
         import shutil
         shutil.rmtree(sandbox, ignore_errors=True)
+
+
+def test_last_month_anchors_on_first_of_month(tmp_path: Path) -> None:
+    """--last-month on Dec 31 resolves to November, not December (GNU date overflow)."""
+    e = _env(tmp_path / "unused_stub")
+    # darwin-shell honours DARWIN_SH_NOW for a frozen "today" (epoch seconds).
+    ts = subprocess.run(
+        ["date", "-d", "2026-12-31 12:00:00", "+%s"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    e["DARWIN_SH_NOW"] = ts
+    r = subprocess.run(
+        ["bash", BATCH.as_posix(), "--test", tmp_path.as_posix(),
+         "--source", "baostock", "--types", "stock_hist_5m",
+         "--last-month", "--symbols", "000001.SZ", "--limit", "1",
+         "--print-tasks"],
+        env=e, cwd=REPO, capture_output=True, text=True, timeout=120,
+    )
+    assert r.returncode == 0, r.stderr
+    assert "2026-11-01" in r.stdout and "2026-11-30" in r.stdout, r.stdout
+    assert "2026-12-01" not in r.stdout, r.stdout

@@ -239,7 +239,10 @@ fi
 # GNU-only `date -d` in the shell tier (BSD/macOS fall back inside the library).
 if [ "$LAST_MONTH" -eq 1 ]; then
   local_today="$(dsh::datetime::today)" || exit 2
-  shifted="$(dsh::datetime::add "$local_today" "-1 month")" || exit 2
+  # Anchor on the 1st of the current month: GNU `date -d "2026-12-31 -1 month"`
+  # overflows to 2026-12-01, which would silently resolve to THIS month.
+  month_start="${local_today:0:7}-01"
+  shifted="$(dsh::datetime::add "$month_start" "-1 month")" || exit 2
   MONTH_SPEC="${shifted:0:7}"
 fi
 if [ -n "$MONTH_SPEC" ]; then

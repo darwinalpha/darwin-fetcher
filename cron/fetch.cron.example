@@ -17,11 +17,12 @@
 # 调度策略：常规抓取每天两抓（首抓 +1h 第二抓），第二抓补前几天数据并复抓当天未完成单元：
 #   - 首抓：`--date`（A/HK/snapshot 取当天，美股/global/gold 取昨天）；
 #   - 第二抓：`--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3`，
-#     所有第二抓统一显式加 `--end-date`：
-#       * A/HK/snapshot 取当天 `"$(date +\%F)"`（补救首抓时未就绪的数据）；
+#     除 snapshot 外均显式加 `--end-date`：
+#       * A/HK 取当天 `"$(date +\%F)"`（补救首抓时未就绪的数据）；
 #       * 海外组 global/gold 10:45 与美股 12:00 取昨天 `"$(date -d yesterday +\%F)"`
-#         （对应市场当日尚未开盘/收盘，含当天只会产生必然空结果）。
-#     --limit 3 对 daily/single/snapshot 映射为日期数（limit-outer），日期最新在前，
+#         （对应市场当日尚未开盘/收盘，含当天只会产生必然空结果）；
+#       * snapshot 例外：实时快照忽略 --date，不可补抓历史，两抓均用 `--date "$(date +\%F)"`。
+#     --limit 3 对 daily/single 映射为日期数（limit-outer），日期最新在前，
 #     done./skip. 不计入，取最近 3 个仍有未完成工作的日期。
 #   双抓覆盖：global/gold 08:45→10:45、美股 10:00→12:00、A 股快照 16:15→17:15、
 #   A 股 daily/single 16:45→17:45、港股 daily 17:45→18:45。
@@ -69,9 +70,9 @@
 
 # ---------- A 股 ----------
 # 16:15 / 17:15 快照双抓（stock_snapshot 单独 cron，故 enabled:false）
+# 实时快照忽略 --date，只能用当日 --date 两抓，不能套用第二抓的日期范围补抓历史
 15 16 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_snapshot --date "$(date +\%F)" --notify >> run/cron/fetch_snapshot_cn.log 2>&1
-# 一小时后，重复一次，补前几天并复抓当天（含当天）
-15 17 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_snapshot --start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --end-date "$(date +\%F)" --limit 3 --notify >> run/cron/fetch_snapshot_cn.log 2>&1
+15 17 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --types stock_snapshot --date "$(date +\%F)" --notify >> run/cron/fetch_snapshot_cn.log 2>&1
 # 16:45 / 17:45 daily + single 通配（--cat 不带 source/types，自动排除所有 disabled 类型）
 45 16 * * 1-5 cd /opt/darwin && scripts/fetch_batch.sh --cat daily,single --date "$(date +\%F)" --notify >> run/cron/fetch_daily_cn.log 2>&1
 # 一小时后，重复一次，补前几天并复抓当天（含当天）

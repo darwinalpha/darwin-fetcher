@@ -149,11 +149,12 @@ SUMMARY 中以 `config_skips` / `config_skip=N` 计数。这避免此类类型�
 A 股 daily/single 16:45→17:45、港股 daily 17:45→18:45。
 首抓用 `--date`（A/HK/snapshot 取当天，美股/global/gold 取昨天）；第二抓用
 `--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3`。
-所有第二抓统一显式加 `--end-date`：A/HK/snapshot 取当天 `"$(date +\%F)"`，
+除 snapshot 外均显式加 `--end-date`：A/HK 取当天 `"$(date +\%F)"`，
 补救首抓时数据未就绪的单元；海外组（global/gold 10:45、美股 12:00）取昨天
 `"$(date -d yesterday +\%F)"`，因对应市场当天尚未开盘/收盘，含当天只会产生
-必然空结果。
-`--limit 3` 对 daily/single/snapshot 映射为日期数（`limit-outer`），日期最新在前，
+必然空结果。snapshot 是实时快照、忽略 `--date`，两抓均用 `--date "$(date +\%F)"`，
+不能套用第二抓的日期范围补抓历史日期。
+`--limit 3` 对 daily/single 映射为日期数（`limit-outer`），日期最新在前，
 `done.`/`skip.` 不计入，因此补最近 3 个仍有未完成工作的日期。
 第二抓依赖断点协议：`done.`/`skip.` 跳过，`fail.` 与 `empty.`
 共享 **3 次总尝试预算**（默认 `DFX_DONE_MAX_ATTEMPTS=3`，跨日累计不重置），

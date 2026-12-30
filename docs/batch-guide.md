@@ -153,13 +153,15 @@ daily 10:00→12:00, A-share snapshot 16:15→17:15, A-share daily/single
 16:45→17:45, HK daily 17:45→18:45. The first pass uses `--date` (today for
 A/HK/snapshot, yesterday for US and global/gold). The second pass uses
 `--start-date "$(date -d "$(date +\%Y-\%m-01) -1 month" +\%F)" --limit 3`.
-Every second pass adds an explicit `--end-date`: `"$(date +\%F)"` (today
-included) for A/HK/snapshot to recover units that were not ready on the first
-pass, and `"$(date -d yesterday +\%F)"` for the overseas groups
+Every second pass except snapshot adds an explicit `--end-date`:
+`"$(date +\%F)"` (today included) for A/HK to recover units that were not ready
+on the first pass, and `"$(date -d yesterday +\%F)"` for the overseas groups
 (global/gold 10:45, US daily 12:00), whose same-day session has not
 opened/closed yet at that hour (including today would only produce guaranteed
-empty results). For
-daily/single/snapshot, `--limit 3` maps to `limit-outer` (date count): dates
+empty results). `stock_snapshot` is a live snapshot that ignores `--date`, so
+both passes use `--date "$(date +\%F)"` and never backfill historical dates via
+the second-pass range. For
+daily/single, `--limit 3` maps to `limit-outer` (date count): dates
 are newest-first and `done.`/`skip.` dates do not count, so it backfills the 3
 most recent dates that still have unfinished work. The
 second pass relies on the checkpoint protocol: `done.`/`skip.` skip; `fail.`
