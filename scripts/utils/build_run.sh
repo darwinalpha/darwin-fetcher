@@ -28,6 +28,7 @@
 #   DFX_DEPLOY_ENV_FILE / DFX_DEPLOY_DATA_DIR / DFX_DEPLOY_LOG_DIR
 #   DFX_DEPLOY_CRON_LOG_DIR / DFX_DEPLOY_CRON_DIR / DFX_DEPLOY_STATE
 #   DFX_DEPLOY_STOP_TIMEOUT / DFX_DEPLOY_OLD_DATA_DIR
+#   DFX_DEPLOY_RESTART_POLICY（容器重启策略，默认 unless-stopped）
 #   DFX_DEPLOY_TASK_PATTERN（容器内任务进程正则，默认覆盖全部业务脚本/入口）
 
 set -euo pipefail
@@ -45,6 +46,8 @@ DFX_DEPLOY_STATE="${DFX_DEPLOY_STATE:-/data/work/.darwin-fetcher-deploy-state}"
 DFX_DEPLOY_STOP_TIMEOUT="${DFX_DEPLOY_STOP_TIMEOUT:-60}"
 # 可选历史数据挂载：宿主机目录存在才挂，不存在则跳过（不报致命错）
 DFX_DEPLOY_OLD_DATA_DIR="${DFX_DEPLOY_OLD_DATA_DIR:-/data/backup/data/raw}"
+# 容器重启策略：系统重启后 daemon 会自动拉起容器；维护时手工 docker stop 不会自启
+DFX_DEPLOY_RESTART_POLICY="${DFX_DEPLOY_RESTART_POLICY:-unless-stopped}"
 # 容器内「业务任务」进程特征：一次性编排脚本、wrapper、常驻消费脚本与 python 入口。
 # 不按「所有 python 进程」判定，避免把 supervisord / cron / cron-watch 误当成任务。
 DFX_DEPLOY_TASK_PATTERN="${DFX_DEPLOY_TASK_PATTERN:-scripts/(fetch_batch|fetch_wrapper|clean_batch|clean_wrapper|clean_consumer|clean_event_consumer|select_batch|select_wrapper|derive_batch|derive_wrapper|slice_hist|repair_fetch|rotate_logs)\\.sh|darwin_fetcher\\.(share|fetcher|cleaner|selector|derive)|darwin-(fetch|clean|select)\\b}"
@@ -109,6 +112,7 @@ save_state() {
 
 preflight() {
   command -v docker >/dev/null || die "docker 命令不可用"
+  docker info >/dev/null 2>&1 || die "Docker daemon 不可用（请检查 systemctl status docker）"
   command -v git >/dev/null || die "git 命令不可用"
   [ -d "$DFX_DEPLOY_PROJECT_DIR/.git" ] || die "不是 git 仓库: $DFX_DEPLOY_PROJECT_DIR"
   [ -f "$DFX_DEPLOY_ENV_FILE" ] || die "缺少 .env: $DFX_DEPLOY_ENV_FILE"
@@ -161,9 +165,10 @@ replace_container() {
     log "跳过历史数据挂载（宿主机不存在: $DFX_DEPLOY_OLD_DATA_DIR）"
   fi
 
-  log "starting $name ..."
+  log "starting $name (restart=$DFX_DEPLOY_RESTART_POLICY) ..."
   docker run -d \
     --name "$name" \
+    --restart "$DFX_DEPLOY_RESTART_POLICY" \
     --env-file "$DFX_DEPLOY_ENV_FILE" \
     -v "$DFX_DEPLOY_ENV_FILE:/opt/darwin/.env:ro" \
     -v "$DFX_DEPLOY_DATA_DIR:/opt/darwin/data" \
@@ -234,8 +239,22 @@ main() {
   [ "$state_code" = "$code_after" ] || code_changed=1
   [ "$state_config" = "$config_after" ] || config_changed=1
 
+  # 指纹只是「期望状态」；宿主机重启等情况下容器可能已 Exited/被删而指纹未变，
+  # 此时仍须拉起容器，不能被「无变动，跳过」短路（不 rebuild，直接复用现有镜像）。
+  local container_running=0
+  if docker ps --format '{{.Names}}' | grep -qx "$DFX_DEPLOY_CONTAINER"; then
+    container_running=1
+  fi
+
   if [ "$code_changed" -eq 0 ] && [ "$config_changed" -eq 0 ]; then
-    log "无变动，跳过"
+    if [ "$container_running" -eq 1 ]; then
+      log "无变动，跳过"
+      return 0
+    fi
+    log "无变动但容器 $DFX_DEPLOY_CONTAINER 未运行 -> 用现有镜像拉起（不 rebuild）"
+    replace_container
+    verify
+    log "完成"
     return 0
   fi
 
